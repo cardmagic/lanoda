@@ -1,0 +1,16 @@
+# typed: strong
+import { reject } from "./errors.lsh"
+import { check_fuel_step } from "./guards.lsh"
+
+declare -gi remaining=50000
+
+export function reset_fuel(limit: number): boolean {
+  remaining="$limit"
+}
+
+export function spend(): boolean {
+  (( remaining > 0 )) || reject "kernel fuel exhausted"
+  (( ${#FUNCNAME[@]} < 130 )) || reject "recursion limit exceeded"
+  check_fuel_step "$remaining"
+  remaining=$((remaining-1))
+}

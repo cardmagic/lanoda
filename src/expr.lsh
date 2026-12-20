@@ -1,0 +1,98 @@
+# typed: strong
+import { check_shift, check_lower } from "./debruijn.lsh"
+import { instantiate_level } from "./levels.lsh"
+import { reject } from "./errors.lsh"
+import { spend } from "./budget.lsh"
+
+declare -ga kind first second third
+declare -gi resultId
+
+export function node(tag: string, left: number, right: string = "", extra: string = ""): boolean {
+  resultId=${#kind[@]}
+  kind[resultId]="$tag"
+  first[resultId]="$left"
+  second[resultId]="$right"
+  third[resultId]="$extra"
+}
+
+function rewrite_variable(index: number, operation: string, cutoff: number, value: number): boolean {
+  local variable: number = "${first[index]}"
+  resultId="$index"
+  (( variable >= cutoff )) || return 0
+  if [[ "$operation" == lift ]]; then
+    local shifted: number = "$((variable+value))"
+    check_shift "$variable" "$cutoff" "$value" "$shifted"
+    node bvar "$shifted"
+    return
+  fi
+  if (( variable == cutoff )); then
+    lift "$value" "$cutoff"
+    return
+  fi
+  local lowered: number = "$((variable-1))"
+  check_lower "$variable" "$cutoff" "$lowered"
+  node bvar "$lowered"
+}
+
+function specialize(index: number, parameters: string, arguments: string): boolean {
+  if [[ "${kind[index]}" == sort ]]; then
+    instantiate_level "${first[index]}" "$parameters" "$arguments"
+    node sort "$resultId"
+    return
+  fi
+  local -a before after
+  read -r -a before <<< "${second[index]}"
+  for universe in "${before[@]}"; do
+    instantiate_level "$universe" "$parameters" "$arguments"
+    after+=("$resultId")
+  done
+  node const "${first[index]}" "${after[*]}"
+}
+
+function rewrite(index: number, operation: string, cutoff: number, value: string, arguments: string): boolean {
+  spend
+  resultId="$index"
+  local tag: string = "${kind[index]}"
+  case "$tag" in
+    natVal) return 0 ;;
+    sort|const)
+      [[ "$operation" == instantiate ]] || return 0
+      specialize "$index" "$value" "$arguments"
+      return
+      ;;
+    bvar)
+      [[ "$operation" != instantiate ]] || return 0
+      rewrite_variable "$index" "$operation" "$cutoff" "$value"
+      return
+      ;;
+    app|lam|forallE|letE) ;;
+    *) reject "unknown expression $index" ;;
+  esac
+  rewrite "${first[index]}" "$operation" "$cutoff" "$value" "$arguments"
+  local left: number = "$resultId"
+  local extra: string = ""
+  if [[ "$tag" == letE ]]; then
+    rewrite "${third[index]}" "$operation" "$cutoff" "$value" "$arguments"
+    extra="$resultId"
+  fi
+  local depth: number = "$cutoff"
+  [[ "$tag" == app ]] || depth=$((cutoff+1))
+  rewrite "${second[index]}" "$operation" "$depth" "$value" "$arguments"
+  node "$tag" "$left" "$resultId" "$extra"
+}
+
+export function lift(index: number, distance: number): boolean {
+  resultId="$index"
+  (( distance != 0 )) || return 0
+  rewrite "$index" lift 0 "$distance" ""
+}
+
+export function substitute(body: number, replacement: number): boolean {
+  rewrite "$body" substitute 0 "$replacement" ""
+}
+
+export function instantiate(index: number, parameters: string, arguments: string): boolean {
+  resultId="$index"
+  [[ -n "$parameters" ]] || return 0
+  rewrite "$index" instantiate 0 "$parameters" "$arguments"
+}
