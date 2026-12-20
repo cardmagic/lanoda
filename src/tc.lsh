@@ -51,7 +51,7 @@ function check_value(value: number, expected: number, depth: number): boolean {
 
 function infer(index: number, depth: number): boolean {
   spend
-  local left: number = "${first[index]}"
+  local left: string = "${first[index]}"
   local right: string = "${second[index]}"
   case "${kind[index]}" in
     bvar)

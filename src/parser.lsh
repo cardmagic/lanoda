@@ -67,7 +67,12 @@ function read_expression(index: string, tag: string, payload: string): boolean {
   [[ "$index" == "${#kind[@]}" ]] || invalid "nonsequential expression index"
   kind[index]="$tag"
   case "$tag" in
-    bvar|natVal) natural "$payload"; first[index]="$payload"; return 0 ;;
+    natVal)
+      [[ "$payload" =~ ^(0|[1-9][0-9]*)$ ]] || invalid "expected a decimal natural literal"
+      first[index]="$payload"
+      return 0
+      ;;
+    bvar) natural "$payload"; first[index]="$payload"; return 0 ;;
     sort) reference "$payload" "${#levelKind[@]}"; first[index]="$payload"; return 0 ;;
     const|app|lam|forallE|letE) ;;
     *) invalid "unsupported expression $tag" ;;

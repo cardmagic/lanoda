@@ -26,7 +26,7 @@ done
 it "substitutes through forall and let, protecting a free variable" do
   node bvar 0
   node bvar 2
-  node bvar 3
+  node bvar 4
   node app 1 2
   node letE 0 3 0
   node forallE 0 4
@@ -34,7 +34,7 @@ it "substitutes through forall and let, protecting a free variable" do
   local binding: number = "${second[resultId]}"
   local body: number = "${second[binding]}"
   expect "${first[${first[body]}]}" to-be 2
-  expect "${first[${second[body]}]}" to-be 2
+  expect "${first[${second[body]}]}" to-be 3
   expect "${third[binding]}" to-be 0
 done
 

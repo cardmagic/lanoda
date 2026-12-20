@@ -35,7 +35,7 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          gh release download "$VERSION" --repo cardmagic/lucash -p "$archive.tar.gz" -p "$archive.sha256"
+          gh release download "$VERSION" --repo lucash-org/lucash -p "$archive.tar.gz" -p "$archive.sha256"
           shasum -a 256 --check "$archive.sha256"
           mkdir tools
           tar -xzf "$archive.tar.gz" -C tools

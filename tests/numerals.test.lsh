@@ -1,0 +1,57 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+
+function compare_successor(predecessor: string, successor: string): boolean {
+  local scratch: string = "$(mktemp)"
+  cat fixtures/nat.ndjson > "$scratch"
+  cat >> "$scratch" <<ROWS
+{"in":26,"str":{"pre":0,"str":"numeral"}}
+{"ie":88,"natVal":"$predecessor"}
+{"ie":89,"natVal":"$successor"}
+{"ie":90,"app":{"fn":11,"arg":88}}
+{"ie":91,"app":{"fn":75,"arg":90}}
+{"ie":92,"app":{"fn":91,"arg":89}}
+{"ie":93,"app":{"fn":84,"arg":89}}
+{"thm":{"all":[26],"levelParams":[],"name":26,"type":92,"value":93}}
+ROWS
+  run { lucash bin/lanoda.lsh "$scratch" }
+  rm -f "$scratch"
+}
+
+it "checks decimal successors beyond machine precision" do
+  compare_successor 999999999999999999999999 1000000000000000000000000
+  expect "$status" to-be 0
+  expect "$output" to-contain "2 theorem"
+done
+
+it "distinguishes adjacent large literals" do
+  compare_successor 999999999999999999999999 1000000000000000000000001
+  expect "$status" to-be 1
+  expect "$stderr" to-contain "type mismatch"
+done
+
+it "rejects negative or noncanonical numerals" do
+  compare_successor -1 0
+  expect "$status" to-be 1
+  compare_successor 01 2
+  expect "$status" to-be 1
+done
+
+it "checks zero and nested constructors against a literal" do
+  local scratch: string = "$(mktemp)"
+  cat fixtures/nat.ndjson > "$scratch"
+  cat >> "$scratch" <<'ROWS'
+{"in":26,"str":{"pre":0,"str":"two"}}
+{"ie":88,"app":{"fn":11,"arg":6}}
+{"ie":89,"app":{"fn":11,"arg":88}}
+{"ie":90,"natVal":"2"}
+{"ie":91,"app":{"fn":75,"arg":90}}
+{"ie":92,"app":{"fn":91,"arg":89}}
+{"ie":93,"app":{"fn":84,"arg":90}}
+{"thm":{"all":[26],"levelParams":[],"name":26,"type":92,"value":93}}
+ROWS
+  run { lucash bin/lanoda.lsh "$scratch" }
+  rm -f "$scratch"
+  expect "$status" to-be 0
+  expect "$output" to-contain "2 theorem"
+done

@@ -9,7 +9,7 @@ export function whnf(index: number): boolean {
   local current: number = "$index"
   while true; do
     spend
-    local left: number = "${first[current]}"
+    local left: string = "${first[current]}"
     local right: string = "${second[current]}"
     case "${kind[current]}" in
       letE) substitute "$right" "${third[current]}" ;;

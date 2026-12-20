@@ -1,7 +1,7 @@
 # lanoda
 
 lanoda independently type-checks small Lean 4 NDJSON 3.1.0 exports.
-The checker is written in [Lucash](https://github.com/cardmagic/lucash)
+The checker is written in [Lucash](https://github.com/lucash-org/lucash)
 with gradual typing. It runs without Lean, a separate JSON parser or a solver.
 
 The examples cover polymorphic reflexivity, composition of implications and
@@ -70,8 +70,8 @@ including malformed JSON.
   and reports the name and type index on stderr. It does not authenticate the
   type against Lean's standard library. Inspect any reported assumptions.
   All three positive examples use zero axioms.
-* The input subset uses ordinary name components, natural literals and indices
-  of up to eight decimal digits, and bounded recursion. Use trusted small files.
+* The input subset uses ordinary name components, decimal natural literals,
+  indices of up to eight decimal digits and bounded recursion. Use trusted small files.
   This is an experimental checker, unsuitable as a security boundary.
 
 ## Check the checker
