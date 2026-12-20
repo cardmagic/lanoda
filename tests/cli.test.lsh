@@ -1,0 +1,29 @@
+# typed: strong
+import { it, expect, run } from "gh:cardmagic/lest@^0"
+
+it "describes the supported format and size" do
+  run -0 { lucash bin/lanoda.lsh --help }
+  expect "$output" to-contain "small"
+  expect "$output" to-contain "3.1.0"
+done
+
+it "reports declarations in verbose mode" do
+  run -0 { lucash bin/lanoda.lsh --file fixtures/nat.ndjson --verbose }
+  expect "$output" to-contain "keepSuccessor"
+  expect "$output" to-contain "0 axiom"
+done
+
+it "rejects bad options and ambiguous input" do
+  run -2 { lucash bin/lanoda.lsh --what }
+  run -2 { lucash bin/lanoda.lsh --file }
+  run -2 { lucash bin/lanoda.lsh --fuel -1 fixtures/nat.ndjson }
+  run -2 { lucash bin/lanoda.lsh fixtures/nat.ndjson fixtures/broken.ndjson }
+  run -2 { lucash bin/lanoda.lsh }
+done
+
+it "reports missing input and fuel exhaustion" do
+  run -1 { lucash bin/lanoda.lsh --file fixtures/missing.ndjson }
+  expect "$stderr" to-contain "cannot read"
+  run -1 { lucash bin/lanoda.lsh --fuel 1 fixtures/nat.ndjson }
+  expect "$stderr" to-contain "fuel exhausted"
+done

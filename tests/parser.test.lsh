@@ -17,8 +17,8 @@ it "rejects a forward reference" do
 done
 
 it "rejects malformed JSON and string indices" do
-  local scratch: string = "$(mktemp)"
   for record in '{' '{"ie":"0","sort":0}'; do
+    local scratch: string = "$(mktemp)"
     head -1 fixtures/parser.ndjson > "$scratch"
     echo "$record" >> "$scratch"
     run -2 { parse_export "$scratch" }

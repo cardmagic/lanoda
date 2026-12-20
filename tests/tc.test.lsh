@@ -55,3 +55,20 @@ done
 it "requires a theorem to state a proposition" do
   reject_edit parser 's/"def"/"thm"/' "proposition"
 done
+
+it "also accepts Eq.refl itself as the polymorphic proof" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"value":52/"value":48/' fixtures/eq_refl.ndjson > "$scratch"
+  run -0 { lucash bin/lanoda.lsh "$scratch" }
+  rm -f "$scratch"
+  expect "$output" to-contain "1 theorem"
+done
+
+it "reports every admitted assumption" do
+  local scratch: string = "$(mktemp)"
+  sed 's/sorryAx/propext/' fixtures/axiom.ndjson > "$scratch"
+  run -0 { lucash bin/lanoda.lsh "$scratch" }
+  rm -f "$scratch"
+  expect "$stderr" to-contain "Assumption: propext"
+  expect "$output" to-contain "1 axiom"
+done
