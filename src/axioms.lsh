@@ -1,0 +1,75 @@
+# typed: strong
+import { reject } from "./errors.lsh"
+import { spend } from "./budget.lsh"
+import { is_allowed_axiom } from "./guards.lsh"
+
+declare -ga axiomTokens
+
+# Serialize only the kernel expression shapes present in the three pinned
+# Lean 4.34.0 signatures (Init/Core.lean and Init/Prelude.lean). Binder names
+# are irrelevant with de Bruijn indices. The sole universe parameter is
+# alpha-renamed to u, but constants retain both name and universe arguments.
+# No reduction or name-only matching is used.
+function describe_level(index: number, universe: string): boolean {
+  spend
+  case "${levelKind[index]}" in
+    zero) axiomTokens+=(0) ;;
+    succ)
+      [[ "${levelLeft[index]}" == 0 ]] || reject "wrong axiom universe"
+      axiomTokens+=(1)
+      ;;
+    param)
+      [[ -n "$universe" && "${levelLeft[index]}" == "$universe" ]] || reject "wrong axiom universe"
+      axiomTokens+=(u)
+      ;;
+    *) reject "wrong axiom universe" ;;
+  esac
+}
+
+function describe_signature(index: number, universe: string): boolean {
+  spend
+  (( ${#axiomTokens[@]} < 100 )) || reject "oversized axiom signature"
+  local left: number = "${first[index]}"
+  axiomTokens+=("${kind[index]}")
+  case "${kind[index]}" in
+    sort) describe_level "$left" "$universe" ;;
+    bvar) axiomTokens+=("$left") ;;
+    const)
+      axiomTokens+=("${names[left]}")
+      local arguments: string = "${second[index]}"
+      if [[ -z "$arguments" ]]; then
+        axiomTokens+=(none)
+      else
+        [[ "$arguments" =~ ^[0-9]+$ ]] || reject "wrong axiom universe arity"
+        describe_level "$arguments" "$universe"
+      fi
+      ;;
+    forallE|app)
+      describe_signature "$left" "$universe"
+      describe_signature "${second[index]}" "$universe"
+      ;;
+    *) reject "invalid axiom signature expression" ;;
+  esac
+}
+
+export function verify_axiom_signature(name: string, index: number, universes: string): boolean {
+  is_allowed_axiom "$name" || reject "disallowed axiom $name"
+  local expected: string = ""
+  case "$name" in
+    propext)
+      [[ -z "$universes" ]] || reject "wrong universe parameters for axiom $name"
+      expected="forallE sort 0 forallE sort 0 forallE app app const Iff none bvar 1 bvar 0 app app app const Eq 1 sort 0 bvar 2 bvar 1"
+      ;;
+    Classical.choice)
+      [[ "$universes" =~ ^[1-9][0-9]*$ ]] || reject "wrong universe parameters for axiom $name"
+      expected="forallE sort u forallE app const Nonempty u bvar 0 bvar 1"
+      ;;
+    Quot.sound)
+      [[ "$universes" =~ ^[1-9][0-9]*$ ]] || reject "wrong universe parameters for axiom $name"
+      expected="forallE sort u forallE forallE bvar 0 forallE bvar 1 sort 0 forallE bvar 1 forallE bvar 2 forallE app app bvar 2 bvar 1 bvar 0 app app app const Eq u app app const Quot u bvar 4 bvar 3 app app app const Quot.mk u bvar 4 bvar 3 bvar 2 app app app const Quot.mk u bvar 4 bvar 3 bvar 1"
+      ;;
+  esac
+  axiomTokens=()
+  describe_signature "$index" "$universes"
+  [[ "${axiomTokens[*]}" == "$expected" ]] || reject "wrong signature for axiom $name"
+}

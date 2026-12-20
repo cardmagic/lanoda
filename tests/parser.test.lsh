@@ -25,3 +25,40 @@ it "rejects malformed JSON and string indices" do
     rm -f "$scratch"
   done
 done
+
+it "rejects unsupported expression and quotient records with clear errors" do
+  for tag in proj strVal mdata quot; do
+    local record: string = ""
+    case "$tag" in
+      proj) record='{"ie":2,"proj":{"typeName":1,"idx":0,"struct":0}}' ;;
+      strVal) record='{"ie":2,"strVal":"hello"}' ;;
+      mdata) record='{"ie":2,"mdata":{"expr":0,"data":{}}}' ;;
+      quot) record='{"quot":{"name":1,"levelParams":[],"type":0,"kind":"type"}}' ;;
+    esac
+    local scratch: string = "$(mktemp)"
+    cat fixtures/parser.ndjson > "$scratch"
+    echo "$record" >> "$scratch"
+    run -1 { parse_export "$scratch" }
+    rm -f "$scratch"
+    case "$tag" in
+      quot) expect "$stderr" to-contain "unsupported declaration quot" ;;
+      *) expect "$stderr" to-contain "unsupported expression $tag" ;;
+    esac
+  done
+done
+
+it "bounds numeric name components separately from expression indices" do
+  local scratch: string = "$(mktemp)"
+  cat fixtures/parser.ndjson > "$scratch"
+  echo '{"in":2,"num":{"pre":1,"i":4294967295}}' >> "$scratch"
+  run -0 { parse_export "$scratch" }
+  cat fixtures/parser.ndjson > "$scratch"
+  echo '{"in":2,"num":{"pre":1,"i":10000000000}}' >> "$scratch"
+  run -1 { parse_export "$scratch" }
+  expect "$stderr" to-contain "bounded numeric name"
+  cat fixtures/parser.ndjson > "$scratch"
+  echo '{"ie":2,"bvar":100000000}' >> "$scratch"
+  run -1 { parse_export "$scratch" }
+  expect "$stderr" to-contain "bounded natural"
+  rm -f "$scratch"
+done

@@ -1,5 +1,8 @@
 # typed: strong
 import { it, run, expect } from "gh:lucash-org/lest@^0"
+import { verify_axiom_signature } from "../src/axioms.lsh"
+import { parse_export } from "../src/parser.lsh"
+import { reset_fuel } from "../src/budget.lsh"
 
 it "checks polymorphic reflexivity" do
   run -0 { lucash bin/lanoda.lsh fixtures/eq_refl.ndjson }
@@ -64,11 +67,61 @@ it "also accepts Eq.refl itself as the polymorphic proof" do
   expect "$output" to-contain "1 theorem"
 done
 
-it "reports every admitted assumption" do
-  local scratch: string = "$(mktemp)"
-  sed 's/sorryAx/propext/' fixtures/axiom.ndjson > "$scratch"
-  run -0 { lucash bin/lanoda.lsh "$scratch" }
-  rm -f "$scratch"
-  expect "$stderr" to-contain "Assumption: propext"
-  expect "$output" to-contain "1 axiom"
+it "rejects an axiom named propext that proves anything" do
+  run -1 { lucash bin/lanoda.lsh fixtures/forged-propext.ndjson }
+  expect "$stderr" to-contain "wrong signature for axiom propext"
+  expect "$stderr" to-be "lanoda: wrong signature for axiom propext"
+done
+
+it "rejects a permitted axiom name with the wrong formula" do
+  reject_edit axiom 's/sorryAx/propext/' "wrong signature for axiom propext"
+done
+
+function check_signature(name: string, type_id: number, universe_ids: string): boolean {
+  parse_export fixtures/axiom-signatures.ndjson
+  reset_fuel 50000
+  verify_axiom_signature "$name" "$type_id" "$universe_ids"
+}
+
+# These synthetic trees independently encode the exact three Lean signatures,
+# without registering their dependencies in the proof environment. Real export
+# tests also check admitted axioms, and reject unsupported quotient records.
+it "recognizes every exact whitelist signature with an alpha-renamed universe" do
+  run -0 { check_signature propext 13 "" }
+  run -0 { check_signature Classical.choice 18 "1" }
+  run -0 { check_signature Quot.sound 41 "1" }
+done
+
+it "rejects near misses for each whitelist signature" do
+  run -1 { check_signature propext 45 "" }
+  expect "$stderr" to-contain "wrong signature for axiom propext"
+  run -1 { check_signature Classical.choice 49 "1" }
+  expect "$stderr" to-contain "wrong axiom universe"
+  run -1 { check_signature Quot.sound 55 "1" }
+  expect "$stderr" to-contain "wrong signature for axiom Quot.sound"
+done
+
+it "rejects extra duplicate absent and substituted axiom universe parameters" do
+  run -1 { check_signature propext 13 "1" }
+  expect "$stderr" to-contain "wrong universe parameters"
+  for name in Classical.choice Quot.sound; do
+    local signature: number = 18
+    [[ "$name" != Quot.sound ]] || signature=41
+    for parameters in "" "1 2" "1 1" "2 1" "0"; do
+      run -1 { check_signature "$name" "$signature" "$parameters" }
+      expect "$stderr" to-contain "wrong universe parameters"
+    done
+    run -1 { check_signature "$name" "$signature" "2" }
+    expect "$stderr" to-contain "wrong axiom universe"
+  done
+done
+
+it "rejects ordinary declarations masquerading as axiom dependency primitives" do
+  for name in Eq Iff Nonempty OfNat Quot; do
+    reject_edit parser "s/\"T\"/\"$name\"/" "reserved primitive name $name"
+  done
+done
+
+it "rejects an OfNat projection on an expression of the wrong type" do
+  reject_edit audit-zeroEq 's/"idx":0,"struct":1,"typeName":23/"idx":0,"struct":43,"typeName":23/' "invalid OfNat projection"
 done

@@ -6,7 +6,7 @@ import { lanoda } from "../mod.lsh"
 function usage(): boolean {
   echo 'Usage: lanoda [--verbose] [--fuel N] [--file] FILE'
   echo 'Independently type-check small Lean 4 NDJSON 3.1.0 exports.'
-  echo 'Supports Eq, Nat and a subset of Lean terms. Assumed axioms are reported.'
+  echo 'Supports small Prelude inductives and a subset of Lean terms. Checked axiom signatures are reported.'
   echo '  --verbose   Print each checked declaration'
   echo '  --fuel N    Limit kernel work (default 50000, maximum 999999)'
   echo '  --file FILE Read a single export from FILE'

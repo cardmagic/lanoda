@@ -1,7 +1,7 @@
 # typed: strong
 import { reject } from "./errors.lsh"
 import { spend, reset_fuel } from "./budget.lsh"
-import { is_allowed_axiom } from "./guards.lsh"
+import { verify_axiom_signature } from "./axioms.lsh"
 import { register_inductive } from "./primitives.lsh"
 import { level, equal_levels } from "./levels.lsh"
 import { instantiate, lift, node, substitute } from "./expr.lsh"
@@ -76,6 +76,20 @@ function infer(index: number, depth: number): boolean {
       check_value "$right" "${first[functionType]}" "$depth"
       substitute "${second[functionType]}" "$right"
       ;;
+    proj)
+      # The only supported projection is the single field of the exact
+      # registered OfNat inductive: OfNat α n -> α.
+      [[ "${names[right]}" == OfNat && -n "${signatures[right]}" ]] || reject "unsupported projection at $index"
+      infer "$left" "$depth"
+      whnf "$resultId"
+      local structureType: number = "$resultId"
+      [[ "${kind[structureType]}" == app ]] || reject "invalid OfNat projection at $index"
+      local family: number = "${first[structureType]}"
+      [[ "${kind[family]}" == app ]] || reject "invalid OfNat projection at $index"
+      local head: number = "${first[family]}"
+      [[ "${kind[head]}" == const && "${first[head]}" == "$right" && "${second[head]}" =~ ^[0-9]+$ ]] || reject "invalid OfNat projection at $index"
+      resultId="${second[family]}"
+      ;;
     lam|forallE)
       infer_sort "$left" "$depth"
       local domain: number = "$resultId"
@@ -103,6 +117,12 @@ function verify_declaration(tag: string, entry: Record<string, unknown>): boolea
   local identifier: number = "${entry[name]}"
   local name: string = "${names[identifier]}"
   [[ -n "$name" && -z "${signatures[identifier]}" ]] || reject "invalid or repeated declaration $name"
+  # Never let a regular declaration counterfeit a kernel primitive or its
+  # constructor; axiom signatures rely on their validated identities.
+  case "$name" in
+    Eq|Eq.refl|Nat|Nat.zero|Nat.succ|True|True.intro|False|Bool|Bool.false|Bool.true|And|And.intro|Iff|Iff.intro|Nonempty|Nonempty.intro|OfNat|OfNat.mk|Quot|Quot.mk|Quot.lift|Quot.ind)
+      reject "reserved primitive name $name" ;;
+  esac
   local universes: number[] = "${entry[levelParams]}"
   active=()
   for parameter in "${universes[@]}"; do
@@ -112,8 +132,10 @@ function verify_declaration(tag: string, entry: Record<string, unknown>): boolea
   done
   case "$tag" in
     axiom)
-      is_allowed_axiom "$name" || reject "disallowed axiom $name"
       [[ "${entry[isUnsafe]}" == false ]] || reject "unsafe axiom $name"
+      verify_axiom_signature "$name" "${entry[type]}" "${universes[*]}"
+      # Even a correctly shaped Quot.sound uses unsupported quotient primitives.
+      [[ "$name" != Quot.sound ]] || reject "unsupported quotient axiom Quot.sound"
       ;;
     def) [[ "${entry[safety]}" == safe ]] || reject "unsafe definition $name" ;;
     opaque) [[ "${entry[isUnsafe]}" == false ]] || reject "unsafe opaque $name" ;;

@@ -4,9 +4,10 @@ lanoda independently type-checks small Lean 4 NDJSON 3.1.0 exports.
 The checker is written in [Lucash](https://github.com/lucash-org/lucash)
 with gradual typing. It runs without Lean, a separate JSON parser or a solver.
 
-The examples cover polymorphic reflexivity, composition of implications and
-a theorem about `Nat.succ`. They range from 1.8 to 6.8 KB. This experimental
-subset cannot check full Mathlib or multi-GB exports.
+The examples cover polymorphic reflexivity, composition of implications,
+natural numerals and a small set of Prelude inductives. The checked-in real
+exports range from 1.3 to 11.3 KB. This experimental subset cannot check full
+Mathlib or multi-GB exports.
 
 ## Run from a checkout
 
@@ -60,19 +61,28 @@ including malformed JSON.
   It compares universe levels by splitting parameters into zero and positive
   cases and comparing maxima of successor offsets. A comparison supports
   up to six distinct parameters.
-* The only supported inductive groups are `Eq` and `Nat`. Built-in signatures
-  constrain the types and constructors. The checker ignores recursor rules
-  and redundant metadata and never registers those recursors. It does not
-  implement general inductives, recursion, projections, quotients, string
-  literals, η reduction or proof irrelevance. Valid Lean exports can fail.
-* **Axioms are assumptions.** Only `propext`, `Classical.choice` and `Quot.sound`
-  can be admitted. The checker validates that the supplied type is well-formed
-  and reports the name and type index on stderr. It does not authenticate the
-  type against Lean's standard library. Inspect any reported assumptions.
-  All three positive examples use zero axioms.
+* Supported inductive groups are `Eq`, `Nat`, `True`, `False`, `Bool`, `And`,
+  `Iff`, `Nonempty` and `OfNat`. The checker validates the exact types and
+  constructor signatures, rejects repeated/reserved declarations and never
+  registers recursors or their rules. The only implemented projection is field
+  0 of the validated `OfNat` structure, used by Lean's elaborated natural
+  numerals. Other projections, general inductives, recursion, quotients,
+  string literals, metadata expressions, η reduction and proof irrelevance
+  are unsupported. The parser reports unsupported records explicitly.
+  Valid Lean exports can fail.
+* **Axioms are assumptions.** The checker pins the exact Lean 4.34.0 signatures
+  of `propext`, `Classical.choice` and `Quot.sound`, including the number and
+  positions of universe parameters. It compares expression structure and
+  universe arguments, not just names; binder names and the name of the one
+  bound universe parameter may differ. It also checks the admitted type and
+  reports the name and type index on stderr. `propext` and `Classical.choice`
+  can be admitted; even a matching `Quot.sound` is rejected because the
+  quotient primitives are not implemented. Inspect all reported assumptions.
 * The input subset uses ordinary name components, decimal natural literals,
-  indices of up to eight decimal digits and bounded recursion. Use trusted small files.
-  This is an experimental checker, unsuitable as a security boundary.
+  indices of up to eight decimal digits, numeric name components of up to ten
+  digits (including Lean's hygienic binder names), and bounded kernel work.
+  Use small files; this experimental checker is unsuitable as a security
+  boundary or a replacement for Lean's kernel.
 
 ## Check the checker
 
@@ -87,6 +97,7 @@ full suite with `lvx lest tests`. For a focused run use `lucash tests/tc.test.ls
 | --- | --- |
 | Function and contract types, literal preconditions | Static checks by `lsc` |
 | Child indices, positive fuel, axiom names | Runtime contracts in `src/guards.lsh` |
+| Exact axiom/primitive signatures and restricted projections | Runtime checks and positive and adversarial negative tests; not statically proven |
 | Shift and decrement bounds | Runtime contracts in `src/debruijn.lsh` on the computed indices |
 | Substitution, level comparison, reduction and proof checking | Positive and negative tests |
 | Z3 proofs | Unavailable on 0.5.0 |
@@ -128,3 +139,26 @@ cmp composeProof.ndjson "$fixtures/composition.ndjson"
 `broken.ndjson` changes the reflexivity theorem's proof index from 52 to 51,
 removing the outer binder. The remaining small parser and axiom cases are
 synthetic.
+
+The additional audit fixtures in `fixtures/Audit.lean` are produced by the
+same exact Lean and exporter versions. They cover real hygienic names,
+numerals, Prelude inductives and valid axiom signatures, as well as deliberately
+unsupported constructs. From the exporter checkout used above:
+
+```sh
+cp "$fixtures/Audit.lean" .
+lean -o Audit.olean Audit.lean
+for declaration in unusedBinder zeroEq succEq trueTrivial falseIdentity boolRefl andIntro iffIntro usePropext choiceWitness quotientSound projectionRefl; do
+  LEAN_PATH=. lake env .lake/build/bin/lean4export Audit -- "$declaration" > "audit-$declaration.ndjson"
+  cmp "audit-$declaration.ndjson" "$fixtures/audit-$declaration.ndjson"
+done
+LEAN_PATH=. lake env .lake/build/bin/lean4export Audit -- stringRefl > audit-stringRefl.ndjson
+```
+
+The last export is much larger and is not checked in. Lanoda rejects it;
+the tests also exercise a small explicit `strVal` record and a forged
+`propext` axiom intended to prove an arbitrary proposition.
+
+## License
+
+[MIT](LICENSE).
