@@ -1,0 +1,49 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+import { check_shift, check_lower } from "../src/debruijn.lsh"
+import { node, lift, substitute } from "../src/expr.lsh"
+
+it "respects the cutoff and checks lower bounds" do
+  run -0 { check_shift 1 2 3 1 }
+  run -0 { check_shift 2 2 3 5 }
+  run -0 { check_lower 3 1 2 }
+  local bad: string = "1"
+  run -2 { check_lower "$bad" 1 0 }
+done
+
+it "lifts through a lambda without shifting the bound variable" do
+  node bvar 0
+  node bvar 1
+  node app 0 1
+  node lam 0 2
+  lift 3 2
+  expect "${first[${first[resultId]}]}" to-be 2
+  local body: number = "${second[resultId]}"
+  expect "${first[body]}" to-be 0
+  expect "${first[${second[body]}]}" to-be 3
+done
+
+it "substitutes through forall and let, protecting a free variable" do
+  node bvar 0
+  node bvar 2
+  node bvar 4
+  node app 1 2
+  node letE 0 3 0
+  node forallE 0 4
+  substitute 5 0
+  local binding: number = "${second[resultId]}"
+  local body: number = "${second[binding]}"
+  expect "${first[${first[body]}]}" to-be 2
+  expect "${first[${second[body]}]}" to-be 3
+  expect "${third[binding]}" to-be 0
+done
+
+it "lowers free variables above the substituted index only" do
+  node bvar 0
+  node bvar 4
+  node sort 0
+  node app 0 1
+  substitute 3 2
+  expect "${first[resultId]}" to-be 2
+  expect "${first[${second[resultId]}]}" to-be 3
+done

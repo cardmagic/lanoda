@@ -1,0 +1,70 @@
+# typed: strong
+import { equal_levels } from "./levels.lsh"
+import { whnf } from "./whnf.lsh"
+
+function same_arguments(left: string, right: string): boolean {
+  local -a a b
+  read -r -a a <<< "$left"
+  read -r -a b <<< "$right"
+  [[ "${#a[@]}" == "${#b[@]}" ]] || return 1
+  for position in "${!a[@]}"; do
+    equal_levels "${a[position]}" "${b[position]}" || return 1
+  done
+  return 0
+}
+
+function matches_numeral(decimal: string, expression: number): boolean {
+  local digits: string = "$decimal"
+  local current: number = "$expression"
+  while [[ "${kind[current]}" == app ]]; do
+    [[ "$digits" != 0 ]] || return 1
+    whnf "${first[current]}"
+    [[ "${kind[resultId]}" == const && "${names[${first[resultId]}]}" == Nat.succ ]] || return 1
+    [[ "$digits" =~ ^([0-9]*)([1-9])(0*)$ ]] || return 1
+    local prefix: string = "${BASH_REMATCH[1]}"
+    local last: number = "${BASH_REMATCH[2]}"
+    local zeros: string = "${BASH_REMATCH[3]}"
+    digits="$prefix$((last-1))${zeros//0/9}"
+    if [[ "$digits" == 0?* ]]; then
+      digits="${digits#0}"
+    fi
+    whnf "${second[current]}"
+    current="$resultId"
+  done
+  if [[ "${kind[current]}" == natVal ]]; then
+    [[ "$digits" == "${first[current]}" ]]
+    return
+  fi
+  [[ "$digits" == 0 && "${kind[current]}" == const && "${names[${first[current]}]}" == Nat.zero ]]
+}
+
+export function defeq(left: number, right: number): boolean {
+  (( left != right )) || return 0
+  whnf "$left"
+  local lhs: number = "$resultId"
+  whnf "$right"
+  local rhs: number = "$resultId"
+  (( lhs != rhs )) || return 0
+  if [[ "${kind[lhs]}" == natVal ]]; then
+    matches_numeral "${first[lhs]}" "$rhs"
+    return
+  fi
+  if [[ "${kind[rhs]}" == natVal ]]; then
+    matches_numeral "${first[rhs]}" "$lhs"
+    return
+  fi
+  [[ "${kind[lhs]}" == "${kind[rhs]}" ]] || return 1
+  case "${kind[lhs]}" in
+    bvar) [[ "${first[lhs]}" == "${first[rhs]}" ]] ;;
+    sort) equal_levels "${first[lhs]}" "${first[rhs]}" ;;
+    const)
+      [[ "${first[lhs]}" == "${first[rhs]}" ]] || return 1
+      same_arguments "${second[lhs]}" "${second[rhs]}"
+      ;;
+    lam|forallE|app)
+      defeq "${first[lhs]}" "${first[rhs]}" || return 1
+      defeq "${second[lhs]}" "${second[rhs]}"
+      ;;
+    *) return 1 ;;
+  esac
+}

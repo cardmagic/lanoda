@@ -1,0 +1,47 @@
+#!/usr/bin/env lucash
+# typed: strong
+needs lucash ">=0.5"
+import { lanoda } from "../mod.lsh"
+
+function usage(): boolean {
+  echo 'Usage: lanoda [--verbose] [--fuel N] [--file] FILE'
+  echo 'Independently type-check small Lean 4 NDJSON 3.1.0 exports.'
+  echo 'Supports Eq, Nat and a subset of Lean terms. Assumed axioms are reported.'
+  echo '  --verbose   Print each checked declaration'
+  echo '  --fuel N    Limit kernel work (default 50000, maximum 999999)'
+  echo '  --file FILE Read a single export from FILE'
+}
+
+function misuse(message: string): boolean {
+  echo "lanoda: $message" >&2
+  usage >&2
+  exit 2
+}
+
+var input: string = ""
+var verbosity: string = "quiet"
+var limit: string = "50000"
+while (( $# )); do
+  case "$1" in
+    --help|-h) usage; exit 0 ;;
+    --verbose|-v) verbosity="verbose" ;;
+    --fuel)
+      [[ "${2:-}" =~ ^[1-9][0-9]{0,5}$ ]] || misuse "expected a positive fuel limit up to 999999"
+      limit="$2"
+      shift
+      ;;
+    --file|--)
+      [[ -z "$input" && -n "${2:-}" ]] || misuse "expected one file"
+      input="$2"
+      shift
+      ;;
+    -*) misuse "unknown option $1" ;;
+    *)
+      [[ -z "$input" ]] || misuse "expected one file"
+      input="$1"
+      ;;
+  esac
+  shift
+done
+[[ -n "$input" ]] || misuse "missing export file"
+lanoda "$input" "$limit" "$verbosity"

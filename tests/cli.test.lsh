@@ -1,0 +1,44 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+
+it "describes the supported format and size" do
+  run -0 { lucash bin/lanoda.lsh --help }
+  expect "$output" to-contain "small"
+  expect "$output" to-contain "3.1.0"
+done
+
+it "reports declarations in verbose mode" do
+  run -0 { lucash bin/lanoda.lsh --file fixtures/nat.ndjson --verbose }
+  expect "$output" to-contain "keepSuccessor"
+  expect "$output" to-contain "0 axiom"
+done
+
+it "rejects bad options and ambiguous input" do
+  run -2 { lucash bin/lanoda.lsh --what }
+  run -2 { lucash bin/lanoda.lsh --file }
+  run -2 { lucash bin/lanoda.lsh --fuel -1 fixtures/nat.ndjson }
+  run -2 { lucash bin/lanoda.lsh fixtures/nat.ndjson fixtures/broken.ndjson }
+  run -2 { lucash bin/lanoda.lsh }
+done
+
+it "reports missing input and fuel exhaustion" do
+  run -1 { lucash bin/lanoda.lsh --file fixtures/missing.ndjson }
+  expect "$stderr" to-contain "cannot read"
+  run -1 { lucash bin/lanoda.lsh --fuel 1 fixtures/nat.ndjson }
+  expect "$stderr" to-contain "fuel exhausted"
+done
+
+it "charges fuel for unused universe parameters" do
+  local scratch: string = "$(mktemp)"
+  head -1 fixtures/parser.ndjson > "$scratch"
+  cat >> "$scratch" <<'ROWS'
+{"in":1,"str":{"pre":0,"str":"propext"}}
+{"in":2,"str":{"pre":0,"str":"u"}}
+{"ie":0,"sort":0}
+{"axiom":{"isUnsafe":false,"levelParams":[2],"name":1,"type":0}}
+ROWS
+  run { lucash bin/lanoda.lsh --fuel 3 "$scratch" }
+  rm -f "$scratch"
+  expect "$status" to-be 1
+  expect "$stderr" to-contain "fuel exhausted"
+done

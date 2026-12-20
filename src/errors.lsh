@@ -1,0 +1,5 @@
+# typed: strong
+export function reject(message: string): boolean {
+  echo "lanoda: $message" >&2
+  exit 1
+}

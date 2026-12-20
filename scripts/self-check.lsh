@@ -1,0 +1,32 @@
+#!/usr/bin/env lucash
+# typed: strong
+needs lucash ">=0.5"
+set -e
+cd "${BASH_SOURCE[0]%/*}/.."
+lsc --level strong mod.lsh bin/*.lsh src/*.lsh scripts/*.lsh tests/*.lsh
+lvx lest tests
+if ! lsc --help 2>&1 | grep -q -- '--verify'; then
+  echo "Static proof unavailable with $(lsc --version). Strong checks and runtime tests passed."
+  [[ "${1:-}" != --require-verify ]] || exit 1
+  exit 0
+fi
+command -v z3 >/dev/null || { echo 'Install Z3 to verify contracts.' >&2; exit 1; }
+var scratch: string = "$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+if ! lsc --level strong --verify src/guards.lsh src/debruijn.lsh > "$scratch/guards" 2>&1; then
+  cat "$scratch/guards" >&2
+  exit 1
+fi
+cat "$scratch/guards"
+if grep -Eiq 'skip|unsupported|unverified|unavailable' "$scratch/guards"; then
+  echo "Incomplete guard verification" >&2
+  exit 1
+fi
+sed 's/ensures result == true/ensures result == false/' src/guards.lsh > "$scratch/broken.lsh"
+lsc --level strong "$scratch/broken.lsh"
+if lsc --level strong --verify "$scratch/broken.lsh" > "$scratch/report" 2>&1; then
+  echo "Expected a counterexample for the inverted postcondition" >&2
+  exit 1
+fi
+cat "$scratch/report"
+grep -qi counterexample "$scratch/report"

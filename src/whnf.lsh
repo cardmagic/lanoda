@@ -1,0 +1,42 @@
+# typed: strong
+import { spend } from "./budget.lsh"
+import { instantiate, node, substitute } from "./expr.lsh"
+
+declare -ga definitions parameters
+declare -gi resultId
+
+export function whnf(index: number): boolean {
+  local current: number = "$index"
+  while true; do
+    spend
+    local left: string = "${first[current]}"
+    local right: string = "${second[current]}"
+    case "${kind[current]}" in
+      letE) substitute "$right" "${third[current]}" ;;
+      const)
+        if [[ -z "${definitions[left]}" ]]; then
+          resultId="$current"
+          return 0
+        fi
+        instantiate "${definitions[left]}" "${parameters[left]}" "$right"
+        ;;
+      app)
+        whnf "$left"
+        if [[ "${kind[resultId]}" != lam ]]; then
+          if (( resultId == left )); then
+            resultId="$current"
+          else
+            node app "$resultId" "$right"
+          fi
+          return 0
+        fi
+        substitute "${second[resultId]}" "$right"
+        ;;
+      *)
+        resultId="$current"
+        return 0
+        ;;
+    esac
+    current="$resultId"
+  done
+}

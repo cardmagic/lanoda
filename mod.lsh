@@ -1,0 +1,8 @@
+# typed: strong
+import { parse_export } from "./src/parser.lsh"
+import { verify } from "./src/tc.lsh"
+
+export function lanoda(path: string, limit: number = 50000, verbosity: string = quiet): boolean {
+  parse_export "$path"
+  verify "$limit" "$verbosity"
+}

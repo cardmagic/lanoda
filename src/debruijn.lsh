@@ -1,0 +1,21 @@
+# typed: strong
+export function check_shift(index: number, cutoff: number, delta: number, shifted: number): boolean
+  requires index >= 0 && cutoff >= 0 && delta >= 0
+  requires (index < cutoff && shifted == index) || (index >= cutoff && shifted == index + delta)
+  ensures result && shifted >= index && shifted <= index + delta
+{
+  if (shifted >= index && shifted <= index + delta) {
+    return 0
+  }
+  return 1
+}
+
+export function check_lower(index: number, cutoff: number, lowered: number): boolean
+  requires cutoff >= 0 && index >= cutoff + 1 && lowered == index - 1
+  ensures result && lowered >= cutoff && lowered < index
+{
+  if (lowered >= cutoff && lowered < index) {
+    return 0
+  }
+  return 1
+}

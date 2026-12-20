@@ -1,0 +1,24 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+import { check_dag_order, check_fuel_step, is_allowed_axiom } from "../src/guards.lsh"
+
+it "checks back references and positive fuel" do
+  run -0 { check_dag_order 1 0 }
+  run -0 { check_fuel_step 1 }
+done
+
+it "rejects self references and spent fuel at runtime" do
+  local input: string = "0"
+  run -2 { check_dag_order 1 "$((input+1))" }
+  expect "$stderr" to-contain "requires"
+  run -2 { check_fuel_step "$input" }
+  expect "$stderr" to-contain "requires"
+done
+
+it "matches exact axiom names" do
+  run -0 { is_allowed_axiom propext }
+  run -0 { is_allowed_axiom Classical.choice }
+  run -0 { is_allowed_axiom Quot.sound }
+  run -1 { is_allowed_axiom sorryAx }
+  run -1 { is_allowed_axiom prefix.propext }
+done

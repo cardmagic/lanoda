@@ -1,0 +1,163 @@
+# typed: strong
+import { reject } from "./errors.lsh"
+import { spend, reset_fuel } from "./budget.lsh"
+import { is_allowed_axiom } from "./guards.lsh"
+import { register_inductive } from "./primitives.lsh"
+import { level, equal_levels } from "./levels.lsh"
+import { instantiate, lift, node, substitute } from "./expr.lsh"
+import { whnf } from "./whnf.lsh"
+import { defeq } from "./defeq.lsh"
+
+declare -ga context signatures definitions parameters active
+declare -gi resultId naturalName theoremCount axiomCount
+
+function scope_level(index: number): boolean {
+  spend
+  case "${levelKind[index]}" in
+    param) [[ -n "${active[${levelLeft[index]}]}" ]] || reject "unbound universe parameter" ;;
+    succ) scope_level "${levelLeft[index]}" ;;
+    max|imax)
+      scope_level "${levelLeft[index]}"
+      scope_level "${levelRight[index]}"
+      ;;
+    zero) ;;
+    *) reject "unknown universe level" ;;
+  esac
+}
+
+function constant_type(identifier: number, arguments: string): boolean {
+  [[ -n "${signatures[identifier]}" ]] || reject "unknown constant ${names[identifier]}"
+  local -a required supplied
+  read -r -a required <<< "${parameters[identifier]}"
+  read -r -a supplied <<< "$arguments"
+  [[ "${#required[@]}" == "${#supplied[@]}" ]] || reject "wrong universe arity for ${names[identifier]}"
+  for item in "${supplied[@]}"; do
+    scope_level "$item"
+  done
+  instantiate "${signatures[identifier]}" "${parameters[identifier]}" "$arguments"
+}
+
+function infer_sort(index: number, depth: number): boolean {
+  infer "$index" "$depth"
+  whnf "$resultId"
+  [[ "${kind[resultId]}" == sort ]] || reject "expected a type at expression $index"
+  resultId="${first[resultId]}"
+}
+
+function check_value(value: number, expected: number, depth: number): boolean {
+  infer "$value" "$depth"
+  defeq "$resultId" "$expected" || reject "type mismatch at expression $value (expected $expected)"
+}
+
+function infer(index: number, depth: number): boolean {
+  spend
+  local left: string = "${first[index]}"
+  local right: string = "${second[index]}"
+  case "${kind[index]}" in
+    bvar)
+      (( left < depth )) || reject "unbound variable $left at expression $index"
+      lift "${context[depth-left-1]}" "$((left+1))"
+      ;;
+    sort)
+      scope_level "$left"
+      level succ "$left"
+      node sort "$resultId"
+      ;;
+    const) constant_type "$left" "$right" ;;
+    natVal)
+      (( naturalName > 0 )) || reject "missing Nat declaration"
+      node const "$naturalName"
+      ;;
+    app)
+      infer "$left" "$depth"
+      whnf "$resultId"
+      local functionType: number = "$resultId"
+      [[ "${kind[functionType]}" == forallE ]] || reject "application of a non-function at $index"
+      check_value "$right" "${first[functionType]}" "$depth"
+      substitute "${second[functionType]}" "$right"
+      ;;
+    lam|forallE)
+      infer_sort "$left" "$depth"
+      local domain: number = "$resultId"
+      context[depth]="$left"
+      if [[ "${kind[index]}" == lam ]]; then
+        infer "$right" "$((depth+1))"
+        node forallE "$left" "$resultId"
+        return
+      fi
+      infer_sort "$right" "$((depth+1))"
+      level imax "$domain" "$resultId"
+      node sort "$resultId"
+      ;;
+    letE)
+      infer_sort "$left" "$depth"
+      check_value "${third[index]}" "$left" "$depth"
+      substitute "$right" "${third[index]}"
+      infer "$resultId" "$depth"
+      ;;
+    *) reject "unknown expression $index" ;;
+  esac
+}
+
+function verify_declaration(tag: string, entry: Record<string, unknown>): boolean {
+  local identifier: number = "${entry[name]}"
+  local name: string = "${names[identifier]}"
+  [[ -n "$name" && -z "${signatures[identifier]}" ]] || reject "invalid or repeated declaration $name"
+  local universes: number[] = "${entry[levelParams]}"
+  active=()
+  for parameter in "${universes[@]}"; do
+    spend
+    [[ "$parameter" != 0 && -z "${active[parameter]}" ]] || reject "invalid universe parameter"
+    active[parameter]=1
+  done
+  case "$tag" in
+    axiom)
+      is_allowed_axiom "$name" || reject "disallowed axiom $name"
+      [[ "${entry[isUnsafe]}" == false ]] || reject "unsafe axiom $name"
+      ;;
+    def) [[ "${entry[safety]}" == safe ]] || reject "unsafe definition $name" ;;
+    opaque) [[ "${entry[isUnsafe]}" == false ]] || reject "unsafe opaque $name" ;;
+    thm) ;;
+    *) reject "unsupported declaration $tag" ;;
+  esac
+  infer_sort "${entry[type]}" 0
+  if [[ "$tag" == thm ]]; then
+    equal_levels "$resultId" 0 || reject "theorem $name must state a proposition"
+    theoremCount=$((theoremCount+1))
+  fi
+  if [[ "$tag" == axiom ]]; then
+    axiomCount=$((axiomCount+1))
+    echo "Assumption: $name (type ${entry[type]})" >&2
+  else
+    check_value "${entry[value]}" "${entry[type]}" 0
+  fi
+  signatures[identifier]="${entry[type]}"
+  parameters[identifier]="${universes[*]}"
+  if [[ "$tag" == def ]]; then
+    definitions[identifier]="${entry[value]}"
+  fi
+}
+
+export function verify(limit: number, verbosity: string): boolean {
+  reset_fuel "$limit"
+  signatures=()
+  parameters=()
+  definitions=()
+  naturalName=0
+  theoremCount=0
+  axiomCount=0
+  for record in "${declarations[@]}"; do
+    local tag: string = "${record%% *}"
+    local payload: string = "${record#* }"
+    if [[ "$tag" == inductive ]]; then
+      register_inductive "$payload"
+      continue
+    fi
+    verify_declaration "$tag" "$payload"
+    if [[ "$verbosity" == verbose ]]; then
+      local entry: Record<string, unknown> = "$payload"
+      echo "Checked $tag ${names[${entry[name]}]}"
+    fi
+  done
+  echo "Checked $theoremCount theorem(s), $axiomCount axiom assumption(s)"
+}

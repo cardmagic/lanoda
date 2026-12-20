@@ -1,0 +1,141 @@
+# typed: strong
+import { reject } from "./errors.lsh"
+import { spend } from "./budget.lsh"
+
+declare -ga levelKind levelLeft levelRight
+declare -gi resultId
+declare -gA parameterBits visited offsets
+declare -gi assignment
+
+export function level(tag: string, left: number = 0, right: number = 0): boolean {
+  resultId=${#levelKind[@]}
+  levelKind[resultId]="$tag"
+  levelLeft[resultId]="$left"
+  levelRight[resultId]="$right"
+}
+
+export function instantiate_level(index: number, parameters: string, arguments: string): boolean {
+  spend
+  local left: number = "${levelLeft[index]:-0}"
+  local right: number = "${levelRight[index]:-0}"
+  resultId="$index"
+  case "${levelKind[index]}" in
+    zero) return 0 ;;
+    param)
+      local -a keys values
+      read -r -a keys <<< "$parameters"
+      read -r -a values <<< "$arguments"
+      for position in "${!keys[@]}"; do
+        spend
+        if [[ "${keys[position]}" == "$left" ]]; then
+          resultId="${values[position]}"
+          return 0
+        fi
+      done
+      reject "undeclared universe parameter"
+      ;;
+    succ|max|imax)
+      instantiate_level "$left" "$parameters" "$arguments"
+      local replacement: number = "$resultId"
+      if [[ "${levelKind[index]}" != succ ]]; then
+        instantiate_level "$right" "$parameters" "$arguments"
+        right="$resultId"
+      fi
+      level "${levelKind[index]}" "$replacement" "$right"
+      ;;
+    *) reject "unknown level" ;;
+  esac
+}
+
+function collect_parameters(index: number): boolean {
+  [[ -z "${visited[$index]}" ]] || return 0
+  spend
+  visited[$index]=1
+  local left: number = "${levelLeft[index]:-0}"
+  case "${levelKind[index]}" in
+    zero) ;;
+    param)
+      if [[ -z "${parameterBits[$left]}" ]]; then
+        (( ${#parameterBits[@]} < 6 )) || reject "too many universe parameters"
+        parameterBits[$left]=$((1 << ${#parameterBits[@]}))
+      fi
+      ;;
+    succ) collect_parameters "$left" ;;
+    max|imax)
+      collect_parameters "$left"
+      collect_parameters "${levelRight[index]}"
+      ;;
+    *) reject "unknown level" ;;
+  esac
+}
+
+function positive(index: number): boolean {
+  spend
+  local left: number = "${levelLeft[index]:-0}"
+  case "${levelKind[index]}" in
+    zero) return 1 ;;
+    succ) return 0 ;;
+    param) (( assignment & ${parameterBits[$left]} )) ;;
+    max) positive "$left" || positive "${levelRight[index]}" ;;
+    imax) positive "${levelRight[index]}" ;;
+  esac
+}
+
+function record_offset(key: number, height: number): boolean {
+  if (( height > ${offsets[$key]:--1} )); then
+    offsets[$key]="$height"
+  fi
+  if (( height > ${offsets[0]:-0} )); then
+    offsets[0]="$height"
+  fi
+}
+
+function normalize(index: number, height: number): boolean {
+  spend
+  local left: number = "${levelLeft[index]:-0}"
+  case "${levelKind[index]}" in
+    zero) record_offset 0 "$height" ;;
+    param)
+      if positive "$index"; then
+        record_offset "$left" "$((height+1))"
+      else
+        record_offset 0 "$height"
+      fi
+      ;;
+    succ) normalize "$left" "$((height+1))" ;;
+    max|imax)
+      local right: number = "${levelRight[index]}"
+      if [[ "${levelKind[index]}" == imax ]] && ! positive "$right"; then
+        record_offset 0 "$height"
+        return 0
+      fi
+      normalize "$left" "$height"
+      normalize "$right" "$height"
+      ;;
+  esac
+}
+
+export function equal_levels(left: number, right: number): boolean {
+  (( left != right )) || return 0
+  parameterBits=()
+  visited=()
+  collect_parameters "$left"
+  collect_parameters "$right"
+  local combinations: number = "$((1 << ${#parameterBits[@]}))"
+  local -A previous
+  for ((assignment=0; assignment<combinations; assignment++)); do
+    offsets=()
+    normalize "$left" 0
+    previous=()
+    for key in "${!offsets[@]}"; do
+      previous[$key]="${offsets[$key]}"
+    done
+    offsets=()
+    normalize "$right" 0
+    [[ "${#offsets[@]}" == "${#previous[@]}" ]] || return 1
+    for key in "${!offsets[@]}"; do
+      [[ "${offsets[$key]}" == "${previous[$key]}" ]] || return 1
+    done
+  done
+  return 0
+}

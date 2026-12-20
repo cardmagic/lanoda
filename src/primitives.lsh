@@ -1,0 +1,80 @@
+# typed: strong
+import { reject } from "./errors.lsh"
+import { spend } from "./budget.lsh"
+
+declare -ga signatures parameters tokens
+declare -gi naturalName
+
+function describe_type(index: number, universe: string): boolean {
+  spend
+  local left: number = "${first[index]}"
+  case "${kind[index]}" in
+    sort)
+      case "${levelKind[left]}" in
+        param)
+          [[ "${levelLeft[left]}" == "$universe" ]] || reject "unexpected universe"
+          tokens+=(Sort)
+          ;;
+        zero) tokens+=(Prop) ;;
+        succ)
+          [[ "${levelLeft[left]}" == 0 ]] || reject "expected Type"
+          tokens+=(Type)
+          ;;
+        *) reject "unsupported primitive sort" ;;
+      esac
+      ;;
+    const)
+      local argument: string = "${second[index]}"
+      if [[ -n "$universe" ]]; then
+        [[ "$argument" =~ ^[0-9]+$ ]] || reject "expected one level"
+        [[ "${levelKind[argument]}" == param && "${levelLeft[argument]}" == "$universe" ]] || reject "wrong universe"
+      else
+        [[ -z "$argument" ]] || reject "unexpected universe argument"
+      fi
+      tokens+=("${names[left]}")
+      ;;
+    bvar) tokens+=("$left") ;;
+    forallE|app)
+      tokens+=("${kind[index]}")
+      describe_type "$left" "$universe"
+      describe_type "${second[index]}" "$universe"
+      ;;
+    *) reject "invalid primitive type" ;;
+  esac
+}
+
+function register(entry: Record<string, unknown>, expected: string, universe: string, shape: string): boolean {
+  local identifier: number = "${entry[name]}"
+  local declared: number[] = "${entry[levelParams]}"
+  [[ "${entry[isUnsafe]}" == false && "${names[identifier]}" == "$expected" ]] || reject "expected safe $expected"
+  [[ "${declared[*]}" == "$universe" && -z "${signatures[identifier]}" ]] || reject "invalid primitive $expected"
+  tokens=()
+  describe_type "${entry[type]}" "$universe"
+  [[ "${tokens[*]}" == "$shape" ]] || reject "wrong signature for $expected"
+  signatures[identifier]="${entry[type]}"
+  parameters[identifier]="$universe"
+}
+
+export function register_inductive(group: Record<string, unknown>): boolean {
+  local types: Record<string, unknown>[] = "${group[types]}"
+  local constructors: Record<string, unknown>[] = "${group[ctors]}"
+  [[ "${#types[@]}" == 1 ]] || reject "unsupported mutual inductive"
+  local base: Record<string, unknown> = "${types[0]}"
+  local identifier: number = "${base[name]}"
+  local universes: number[] = "${base[levelParams]}"
+  case "${names[identifier]}" in
+    Nat)
+      [[ "${#constructors[@]}" == 2 ]] || reject "invalid Nat constructors"
+      register "${types[0]}" Nat "" Type
+      register "${constructors[0]}" Nat.zero "" Nat
+      register "${constructors[1]}" Nat.succ "" "forallE Nat Nat"
+      naturalName="$identifier"
+      ;;
+    Eq)
+      [[ "${#constructors[@]}" == 1 && "${#universes[@]}" == 1 ]] || reject "invalid Eq group"
+      register "${types[0]}" Eq "${universes[0]}" "forallE Sort forallE 0 forallE 1 Prop"
+      register "${constructors[0]}" Eq.refl "${universes[0]}" "forallE Sort forallE 0 app app app Eq 1 0 0"
+      ;;
+    *) reject "unsupported inductive ${names[identifier]}" ;;
+  esac
+}

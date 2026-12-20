@@ -1,0 +1,33 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+import { level, equal_levels, instantiate_level } from "../src/levels.lsh"
+
+it "compares successors, max and imax including zero assignments" do
+  level zero
+  level param 4
+  level succ 0
+  level max 1 2
+  level max 2 1
+  level imax 2 1
+  level imax 1 0
+  level imax 1 2
+  run -0 { equal_levels 3 4 }
+  run -1 { equal_levels 5 4 }
+  run -0 { equal_levels 6 0 }
+  run -0 { equal_levels 7 3 }
+  level succ 1
+  level max 8 2
+  run -0 { equal_levels 9 8 }
+done
+
+it "instantiates parameters simultaneously" do
+  level zero
+  level param 4
+  level param 5
+  level succ 2
+  level max 1 3
+  level succ 0
+  level max 2 5
+  instantiate_level 4 "4 5" "2 0"
+  run -0 { equal_levels "$resultId" 6 }
+done
