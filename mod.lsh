@@ -1,0 +1,7 @@
+# typed: strong
+import { parse_export } from "./src/parser.lsh"
+
+export function lanoda(path: string): boolean {
+  parse_export "$path"
+  echo "Parsed ${#declarations[@]} declarations and ${#kind[@]} expressions"
+}

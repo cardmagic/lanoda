@@ -1,0 +1,29 @@
+# typed: strong
+export function check_dag_order(parent_id: number, child_id: number): boolean
+  requires parent_id > 0 && child_id >= 0 && child_id < parent_id
+  ensures result == true
+{
+  if (child_id < parent_id) {
+    return 0
+  }
+  return 1
+}
+
+export function check_fuel_step(fuel: number): boolean
+  requires fuel > 0
+  ensures result == true
+{
+  if (fuel > 0) {
+    return 0
+  }
+  return 1
+}
+
+export function is_allowed_axiom(name: string): boolean
+  ensures result == (name == "propext" || name == "Classical.choice" || name == "Quot.sound")
+{
+  if (name == "propext" || name == "Classical.choice" || name == "Quot.sound") {
+    return 0
+  }
+  return 1
+}

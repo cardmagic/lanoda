@@ -1,0 +1,27 @@
+# typed: strong
+import { it, expect, run } from "gh:cardmagic/lest@^0"
+import { parse_export } from "../src/parser.lsh"
+
+it "parses names, levels, expressions and declarations" do
+  run -0 { parse_export fixtures/parser.ndjson }
+done
+
+it "rejects a future format" do
+  run -1 { parse_export fixtures/version.ndjson }
+  expect "$stderr" to-contain "3.1.0"
+done
+
+it "rejects a forward reference" do
+  run -1 { parse_export fixtures/forward.ndjson }
+  expect "$stderr" to-contain "child"
+done
+
+it "rejects malformed JSON and string indices" do
+  local scratch: string = "$(mktemp)"
+  for record in '{' '{"ie":"0","sort":0}'; do
+    head -1 fixtures/parser.ndjson > "$scratch"
+    echo "$record" >> "$scratch"
+    run -2 { parse_export "$scratch" }
+    rm -f "$scratch"
+  done
+done

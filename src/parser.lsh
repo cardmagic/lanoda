@@ -1,0 +1,184 @@
+# typed: strong
+import { reject } from "./errors.lsh"
+import { check_dag_order } from "./guards.lsh"
+
+declare -ga names levelKind levelLeft levelRight kind first second third declarations
+declare -gA nameIds
+declare -gi lineNumber
+
+function invalid(reason: string): boolean {
+  reject "line $lineNumber: $reason"
+}
+
+function natural(value: string): boolean {
+  [[ "$value" =~ ^(0|[1-9][0-9]{0,7})$ ]] || invalid "expected a bounded natural number"
+}
+
+function reference(value: string, limit: number): boolean {
+  natural "$value"
+  (( value < limit )) || invalid "child $value must precede index $limit"
+  check_dag_order "$limit" "$value"
+}
+
+function read_name(index: string, tag: string, payload: string): boolean {
+  [[ "$index" == "${#names[@]}" ]] || invalid "nonsequential name index"
+  local part: Record<string, unknown> = "$payload"
+  reference "${part[pre]}" "$index"
+  local suffix: string = "${part[str]}"
+  if [[ "$tag" == num ]]; then
+    natural "${part[i]}"
+    suffix="#${part[i]}"
+  else
+    [[ -n "$suffix" && "$suffix" != *[.#[:space:]]* && "$suffix" != *[\[\]\$\`]* ]] || invalid "unsupported name component"
+  fi
+  local prefix: string = "${names[${part[pre]}]}"
+  local full: string = "${prefix:+$prefix.}$suffix"
+  [[ -z "${nameIds[$full]}" ]] || invalid "duplicate name"
+  nameIds[$full]="$index"
+  names[index]="$full"
+}
+
+function read_level(index: string, tag: string, payload: string): boolean {
+  [[ "$index" == "${#levelKind[@]}" ]] || invalid "nonsequential level index"
+  levelKind[index]="$tag"
+  case "$tag" in
+    max|imax)
+      local pair: number[] = "$payload"
+      [[ "${#pair[@]}" == 2 ]] || invalid "expected a level pair"
+      reference "${pair[0]}" "$index"
+      reference "${pair[1]}" "$index"
+      levelLeft[index]="${pair[0]}"
+      levelRight[index]="${pair[1]}"
+      ;;
+    succ)
+      reference "$payload" "$index"
+      levelLeft[index]="$payload"
+      ;;
+    param)
+      reference "$payload" "${#names[@]}"
+      [[ "$payload" != 0 ]] || invalid "anonymous universe"
+      levelLeft[index]="$payload"
+      ;;
+    *) invalid "unsupported level $tag" ;;
+  esac
+}
+
+function read_expression(index: string, tag: string, payload: string): boolean {
+  [[ "$index" == "${#kind[@]}" ]] || invalid "nonsequential expression index"
+  kind[index]="$tag"
+  case "$tag" in
+    bvar|natVal) natural "$payload"; first[index]="$payload"; return 0 ;;
+    sort) reference "$payload" "${#levelKind[@]}"; first[index]="$payload"; return 0 ;;
+    const|app|lam|forallE|letE) ;;
+    *) invalid "unsupported expression $tag" ;;
+  esac
+  local fields: Record<string, unknown> = "$payload"
+  if [[ "$tag" == app ]]; then
+    reference "${fields[fn]}" "$index"
+    reference "${fields[arg]}" "$index"
+    first[index]="${fields[fn]}"
+    second[index]="${fields[arg]}"
+    return 0
+  fi
+  reference "${fields[name]}" "${#names[@]}"
+  if [[ "$tag" == const ]]; then
+    local levels: number[] = "${fields[us]}"
+    for item in "${levels[@]}"; do
+      reference "$item" "${#levelKind[@]}"
+    done
+    first[index]="${fields[name]}"
+    second[index]="${levels[*]}"
+    return 0
+  fi
+  reference "${fields[type]}" "$index"
+  reference "${fields[body]}" "$index"
+  first[index]="${fields[type]}"
+  second[index]="${fields[body]}"
+  if [[ "$tag" == letE ]]; then
+    reference "${fields[value]}" "$index"
+    third[index]="${fields[value]}"
+  fi
+}
+
+function read_declaration(tag: string, payload: string): boolean {
+  local fields: Record<string, unknown> = "$payload"
+  if [[ "$tag" != inductive ]]; then
+    reference "${fields[name]}" "${#names[@]}"
+    reference "${fields[type]}" "${#kind[@]}"
+    local parameters: number[] = "${fields[levelParams]}"
+    for item in "${parameters[@]}"; do
+      reference "$item" "${#names[@]}"
+    done
+    if [[ "$tag" != axiom ]]; then
+      reference "${fields[value]}" "${#kind[@]}"
+    fi
+  fi
+  declarations+=("$tag $payload")
+}
+
+type Binder = { name: number; type: number; body: number; binderInfo: "default" | "implicit" | "strictImplicit" | "instImplicit" }
+type Proof = { name: number; type: number; value: number; levelParams: number[]; all: number[] }
+type Entry = { name: number; type: number; levelParams: number[]; isUnsafe: boolean }
+type IndexedName = { in: number; str: { pre: number; str: string } } | { in: number; num: { pre: number; i: number } }
+type Level = { il: number; succ: number } | { il: number; param: number } | { il: number; max: number[] } | { il: number; imax: number[] }
+type Atom = { ie: number; sort: number } | { ie: number; bvar: number } | { ie: number; natVal: string } | { ie: number; const: { name: number; us: number[] } }
+type Compound = { ie: number; app: { fn: number; arg: number } } | { ie: number; lam: Binder } | { ie: number; forallE: Binder } | { ie: number; letE: { name: number; type: number; value: number; body: number; nondep: boolean } }
+type Declaration = { thm: Proof } | { def: Proof } | { opaque: Proof } | { axiom: Entry } | { inductive: { types: Entry[]; ctors: Entry[]; recs: Entry[] } }
+
+function read_record(row: IndexedName | Level | Atom | Compound | Declaration): boolean {
+  local tag: string = ""
+  for key in "${!row[@]}"; do
+    case "$key" in
+      in|il|ie) continue ;;
+    esac
+    [[ -z "$tag" ]] || invalid "ambiguous record"
+    tag="$key"
+  done
+  [[ -n "$tag" ]] || invalid "missing record tag"
+  if [[ "${#row[@]}" == 1 ]]; then
+    case "$tag" in
+      def|thm|opaque|axiom|inductive) read_declaration "$tag" "${row[$tag]}"; return ;;
+    esac
+  fi
+  [[ "${#row[@]}" == 2 ]] || invalid "unsupported record $tag"
+  if [[ -n "${row[in]}" && ( "$tag" == str || "$tag" == num ) ]]; then
+    read_name "${row[in]}" "$tag" "${row[$tag]}"
+  elif [[ -n "${row[il]}" ]]; then
+    read_level "${row[il]}" "$tag" "${row[$tag]}"
+  elif [[ -n "${row[ie]}" ]]; then
+    read_expression "${row[ie]}" "$tag" "${row[$tag]}"
+  else
+    invalid "bad indexed record"
+  fi
+}
+
+function header(row: { meta: { format: { version: string }; lean: { version: string; githash: string }; exporter: { name: string; version: string } } }): boolean {
+  local metadata: Record<string, unknown> = "${row[meta]}"
+  local format: Record<string, string> = "${metadata[format]}"
+  [[ "${#row[@]}" == 1 && "${format[version]}" == 3.1.0 ]] || invalid "expected Lean NDJSON 3.1.0"
+}
+
+export function parse_export(path: string): boolean {
+  [[ -f "$path" && -r "$path" ]] || reject "cannot read $path"
+  names=("")
+  nameIds=()
+  levelKind=(zero)
+  levelLeft=()
+  levelRight=()
+  kind=()
+  first=()
+  second=()
+  third=()
+  declarations=()
+  lineNumber=0
+  local line: string = ""
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    (( ++lineNumber ))
+    if (( lineNumber == 1 )); then
+      header "$line"
+    else
+      read_record "$line"
+    fi
+  done < "$path" || reject "read failed"
+  (( lineNumber > 1 && ${#declarations[@]} > 0 )) || reject "no declarations"
+}

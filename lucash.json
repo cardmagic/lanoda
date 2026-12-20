@@ -1,0 +1,7 @@
+{
+  "name": "lanoda",
+  "main": "mod.lsh",
+  "bin": { "lanoda": "bin/lanoda.lsh" },
+  "types": { "level": "strong" },
+  "dependencies": { "lest": "gh:cardmagic/lest@^0" }
+}
