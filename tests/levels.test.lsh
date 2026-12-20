@@ -1,5 +1,5 @@
 # typed: strong
-import { it, expect, run } from "gh:cardmagic/lest@^0"
+import { it, expect, run } from "gh:lucash-org/lest@^0"
 import { level, equal_levels, instantiate_level } from "../src/levels.lsh"
 
 it "compares successors, max and imax including zero assignments" do

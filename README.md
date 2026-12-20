@@ -19,7 +19,7 @@ lv sync
 lv run bin/lanoda.lsh --file fixtures/nat.ndjson --verbose
 ```
 
-`lv sync` installs the locked test dependency, [lest](https://github.com/cardmagic/lest).
+`lv sync` installs the locked test dependency, [lest](https://github.com/lucash-org/lest).
 The CLI also runs directly from the checkout. The package has no published tag.
 Lucash 0.5 reads `lucash.toml`. The accompanying `lucash.json` mirrors the entry points.
 

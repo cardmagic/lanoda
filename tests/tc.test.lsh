@@ -1,5 +1,5 @@
 # typed: strong
-import { it, run, expect } from "gh:cardmagic/lest@^0"
+import { it, run, expect } from "gh:lucash-org/lest@^0"
 
 it "checks polymorphic reflexivity" do
   run -0 { lucash bin/lanoda.lsh fixtures/eq_refl.ndjson }

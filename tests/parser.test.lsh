@@ -1,5 +1,5 @@
 # typed: strong
-import { it, expect, run } from "gh:cardmagic/lest@^0"
+import { it, expect, run } from "gh:lucash-org/lest@^0"
 import { parse_export } from "../src/parser.lsh"
 
 it "parses names, levels, expressions and declarations" do

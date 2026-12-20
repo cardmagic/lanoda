@@ -1,5 +1,5 @@
 # typed: strong
-import { it, expect, run } from "gh:cardmagic/lest@^0"
+import { it, expect, run } from "gh:lucash-org/lest@^0"
 import { check_dag_order, check_fuel_step, is_allowed_axiom } from "../src/guards.lsh"
 
 it "checks back references and positive fuel" do

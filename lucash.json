@@ -3,5 +3,5 @@
   "main": "mod.lsh",
   "bin": { "lanoda": "bin/lanoda.lsh" },
   "types": { "level": "strong" },
-  "dependencies": { "lest": "gh:cardmagic/lest@^0" }
+  "dependencies": { "lest": "gh:lucash-org/lest@^0" }
 }

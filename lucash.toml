@@ -8,4 +8,4 @@ lanoda = "bin/lanoda.lsh"
 level = "strong"
 
 [dependencies]
-lest = "gh:cardmagic/lest@^0"
+lest = "gh:lucash-org/lest@^0"

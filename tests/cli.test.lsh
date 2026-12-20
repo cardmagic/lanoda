@@ -1,5 +1,5 @@
 # typed: strong
-import { it, expect, run } from "gh:cardmagic/lest@^0"
+import { it, expect, run } from "gh:lucash-org/lest@^0"
 
 it "describes the supported format and size" do
   run -0 { lucash bin/lanoda.lsh --help }

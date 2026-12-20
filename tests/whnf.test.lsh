@@ -1,5 +1,5 @@
 # typed: strong
-import { it, run, expect } from "gh:cardmagic/lest@^0"
+import { it, run, expect } from "gh:lucash-org/lest@^0"
 import { node } from "../src/expr.lsh"
 import { whnf } from "../src/whnf.lsh"
 import { reset_fuel } from "../src/budget.lsh"
