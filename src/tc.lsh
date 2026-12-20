@@ -106,6 +106,7 @@ function verify_declaration(tag: string, entry: Record<string, unknown>): boolea
   local universes: number[] = "${entry[levelParams]}"
   active=()
   for parameter in "${universes[@]}"; do
+    spend
     [[ "$parameter" != 0 && -z "${active[parameter]}" ]] || reject "invalid universe parameter"
     active[parameter]=1
   done

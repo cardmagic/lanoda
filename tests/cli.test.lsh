@@ -27,3 +27,18 @@ it "reports missing input and fuel exhaustion" do
   run -1 { lucash bin/lanoda.lsh --fuel 1 fixtures/nat.ndjson }
   expect "$stderr" to-contain "fuel exhausted"
 done
+
+it "charges fuel for unused universe parameters" do
+  local scratch: string = "$(mktemp)"
+  head -1 fixtures/parser.ndjson > "$scratch"
+  cat >> "$scratch" <<'ROWS'
+{"in":1,"str":{"pre":0,"str":"propext"}}
+{"in":2,"str":{"pre":0,"str":"u"}}
+{"ie":0,"sort":0}
+{"axiom":{"isUnsafe":false,"levelParams":[2],"name":1,"type":0}}
+ROWS
+  run { lucash bin/lanoda.lsh --fuel 3 "$scratch" }
+  rm -f "$scratch"
+  expect "$status" to-be 1
+  expect "$stderr" to-contain "fuel exhausted"
+done

@@ -26,6 +26,7 @@ export function instantiate_level(index: number, parameters: string, arguments: 
       read -r -a keys <<< "$parameters"
       read -r -a values <<< "$arguments"
       for position in "${!keys[@]}"; do
+        spend
         if [[ "${keys[position]}" == "$left" ]]; then
           resultId="${values[position]}"
           return 0
