@@ -1,0 +1,37 @@
+# typed: strong
+import { equal_levels } from "./levels.lsh"
+import { whnf } from "./whnf.lsh"
+
+function same_arguments(left: string, right: string): boolean {
+  local -a a b
+  read -r -a a <<< "$left"
+  read -r -a b <<< "$right"
+  [[ "${#a[@]}" == "${#b[@]}" ]] || return 1
+  for position in "${!a[@]}"; do
+    equal_levels "${a[position]}" "${b[position]}" || return 1
+  done
+  return 0
+}
+
+export function defeq(left: number, right: number): boolean {
+  (( left != right )) || return 0
+  whnf "$left"
+  local lhs: number = "$resultId"
+  whnf "$right"
+  local rhs: number = "$resultId"
+  (( lhs != rhs )) || return 0
+  [[ "${kind[lhs]}" == "${kind[rhs]}" ]] || return 1
+  case "${kind[lhs]}" in
+    bvar|natVal) [[ "${first[lhs]}" == "${first[rhs]}" ]] ;;
+    sort) equal_levels "${first[lhs]}" "${first[rhs]}" ;;
+    const)
+      [[ "${first[lhs]}" == "${first[rhs]}" ]] || return 1
+      same_arguments "${second[lhs]}" "${second[rhs]}"
+      ;;
+    lam|forallE|app)
+      defeq "${first[lhs]}" "${first[rhs]}" || return 1
+      defeq "${second[lhs]}" "${second[rhs]}"
+      ;;
+    *) return 1 ;;
+  esac
+}

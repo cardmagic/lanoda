@@ -1,0 +1,57 @@
+# typed: strong
+import { it, run, expect } from "gh:cardmagic/lest@^0"
+
+it "checks polymorphic reflexivity" do
+  run -0 { lucash bin/lanoda.lsh fixtures/eq_refl.ndjson }
+  expect "$output" to-contain "1 theorem"
+done
+
+it "checks a Nat lemma using beta, delta and zeta" do
+  run -0 { lucash bin/lanoda.lsh fixtures/nat.ndjson }
+  expect "$output" to-contain "1 theorem"
+done
+
+it "rejects an open proof" do
+  run -1 { lucash bin/lanoda.lsh fixtures/broken.ndjson }
+  expect "$stderr" to-contain "unbound"
+done
+
+it "rejects a forbidden axiom" do
+  run -1 { lucash bin/lanoda.lsh fixtures/axiom.ndjson }
+  expect "$stderr" to-contain "sorryAx"
+done
+
+it "checks composition under six binders" do
+  run -0 { lucash bin/lanoda.lsh fixtures/composition.ndjson }
+  expect "$output" to-contain "1 theorem"
+done
+
+function reject_edit(file: string, change: string, reason: string): boolean {
+  local scratch: string = "$(mktemp)"
+  sed "$change" "fixtures/$file.ndjson" > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  rm -f "$scratch"
+  expect "$stderr" to-contain "$reason"
+}
+
+it "rejects a proof of a different proposition" do
+  reject_edit nat 's/"arg":77,"fn":79/"arg":5,"fn":79/' "type mismatch"
+done
+
+it "rejects forged constructor types and unknown constants" do
+  reject_edit eq_refl 's/"type":12}/"type":6}/' "wrong signature"
+  reject_edit eq_refl 's/"name":9,"us":\[2\]/"name":15,"us":[2]/' "unknown constant"
+done
+
+it "rejects wrong arities and unbound level parameters" do
+  reject_edit eq_refl 's/"name":9,"us":\[2\]/"name":9,"us":[]/' "universe arity"
+  reject_edit eq_refl 's/"levelParams":\[11\],"name":15/"levelParams":[],"name":15/' "unbound universe"
+done
+
+it "rejects a bad definition before it can unfold" do
+  reject_edit nat 's/"value":73/"value":1/' "type mismatch"
+done
+
+it "requires a theorem to state a proposition" do
+  reject_edit parser 's/"def"/"thm"/' "proposition"
+done

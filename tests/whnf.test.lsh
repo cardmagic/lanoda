@@ -1,0 +1,22 @@
+# typed: strong
+import { it, run, expect } from "gh:cardmagic/lest@^0"
+import { node } from "../src/expr.lsh"
+import { whnf } from "../src/whnf.lsh"
+import { reset_fuel } from "../src/budget.lsh"
+
+it "reduces a let followed by a beta redex" do
+  node sort 0
+  node bvar 0
+  node lam 0 1
+  node app 2 1
+  node letE 0 3 0
+  whnf 4
+  expect "$resultId" to-be 0
+done
+
+it "stops with an error when fuel is spent" do
+  node sort 0
+  reset_fuel 0
+  run -1 { whnf 0 }
+  expect "$stderr" to-contain "fuel exhausted"
+done

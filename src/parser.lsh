@@ -100,9 +100,27 @@ function read_expression(index: string, tag: string, payload: string): boolean {
   fi
 }
 
+function group_references(entries: Record<string, unknown>[]): boolean {
+  for member in "${entries[@]}"; do
+    local entry: Record<string, unknown> = "$member"
+    reference "${entry[name]}" "${#names[@]}"
+    reference "${entry[type]}" "${#kind[@]}"
+    [[ "${entry[isUnsafe]}" == false ]] || invalid "unsafe inductive member"
+    local universes: number[] = "${entry[levelParams]}"
+    for universe in "${universes[@]}"; do
+      reference "$universe" "${#names[@]}"
+      [[ "$universe" != 0 ]] || invalid "anonymous universe"
+    done
+  done
+}
+
 function read_declaration(tag: string, payload: string): boolean {
   local fields: Record<string, unknown> = "$payload"
-  if [[ "$tag" != inductive ]]; then
+  if [[ "$tag" == inductive ]]; then
+    group_references "${fields[types]}"
+    group_references "${fields[ctors]}"
+    group_references "${fields[recs]}"
+  else
     reference "${fields[name]}" "${#names[@]}"
     reference "${fields[type]}" "${#kind[@]}"
     local parameters: number[] = "${fields[levelParams]}"
@@ -110,6 +128,8 @@ function read_declaration(tag: string, payload: string): boolean {
       reference "$item" "${#names[@]}"
     done
     if [[ "$tag" != axiom ]]; then
+      local members: number[] = "${fields[all]}"
+      [[ "${members[*]}" == "${fields[name]}" ]] || invalid "unsupported mutual declaration"
       reference "${fields[value]}" "${#kind[@]}"
     fi
   fi
@@ -118,12 +138,14 @@ function read_declaration(tag: string, payload: string): boolean {
 
 type Binder = { name: number; type: number; body: number; binderInfo: "default" | "implicit" | "strictImplicit" | "instImplicit" }
 type Proof = { name: number; type: number; value: number; levelParams: number[]; all: number[] }
+type Definition = { name: number; type: number; value: number; levelParams: number[]; all: number[]; safety: string; hints: string | { regular: number } }
+type Opaque = { name: number; type: number; value: number; levelParams: number[]; all: number[]; isUnsafe: boolean }
 type Entry = { name: number; type: number; levelParams: number[]; isUnsafe: boolean }
 type IndexedName = { in: number; str: { pre: number; str: string } } | { in: number; num: { pre: number; i: number } }
 type Level = { il: number; succ: number } | { il: number; param: number } | { il: number; max: number[] } | { il: number; imax: number[] }
 type Atom = { ie: number; sort: number } | { ie: number; bvar: number } | { ie: number; natVal: string } | { ie: number; const: { name: number; us: number[] } }
 type Compound = { ie: number; app: { fn: number; arg: number } } | { ie: number; lam: Binder } | { ie: number; forallE: Binder } | { ie: number; letE: { name: number; type: number; value: number; body: number; nondep: boolean } }
-type Declaration = { thm: Proof } | { def: Proof } | { opaque: Proof } | { axiom: Entry } | { inductive: { types: Entry[]; ctors: Entry[]; recs: Entry[] } }
+type Declaration = { thm: Proof } | { def: Definition } | { opaque: Opaque } | { axiom: Entry } | { inductive: { types: Entry[]; ctors: Entry[]; recs: Entry[] } }
 
 function read_record(row: IndexedName | Level | Atom | Compound | Declaration): boolean {
   local tag: string = ""
