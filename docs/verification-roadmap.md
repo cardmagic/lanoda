@@ -72,8 +72,9 @@ Verified: 772 expressions (+341), 154 levels (+139), 3298 fuel used
 This prefix is 35,611 bytes, SHA-256
 `98d1bf2c04ea322a904d241cb30f20dc95c712f2313787d83cf44a61fcf70e09`.
 With independently checked indexed families and nonrecursive field
-dependencies, the next stage passes `Nat.le` (640), `Fin` (692), and the
-subsequent power classes and definitions through record 886:
+dependencies, the next stage passes `Nat.le` (640), `Fin` (692), `HPow` (730),
+`HPow.hPow` (741), `Pow` (782), `Pow.pow` (791), `instHPow` (823),
+`NatPow` (853), `NatPow.pow` (860), and `instPowNat` (886):
 
 ```
 Parsed: 147 names, 691 expressions, 15 levels, 34 declaration records
