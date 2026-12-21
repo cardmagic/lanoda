@@ -75,6 +75,11 @@ function test_ofnat_projection(mode: string): boolean {
       reduce_projection 117 23
       [[ "$resultId" == 1 ]]
       ;;
+    scoped-universe)
+      local universe: string = "caller-value"
+      reduce_projection 117 23
+      [[ "$resultId" == 1 && "$universe" == caller-value ]]
+      ;;
     partial) reduce_projection 116 23 ;;
     extra)
       node app 117 1
@@ -93,6 +98,7 @@ function test_ofnat_projection(mode: string): boolean {
 
 it "reduces only saturated canonical OfNat applications with the required universe" do
   run -0 { test_ofnat_projection reduce }
+  run -0 { test_ofnat_projection scoped-universe }
   for mode in partial extra wrong-universe; do
     run -1 { test_ofnat_projection "$mode" }
   done

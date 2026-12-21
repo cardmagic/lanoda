@@ -26,6 +26,7 @@ export function reduce_projection(receiver: number, typeIdentifier: number): boo
   read -r -a supplied <<< "${second[spine]}"
   read -r -a baseUniverses <<< "${parameters[typeIdentifier]}"
   [[ "${#required[@]}" == "${#supplied[@]}" && "${#required[@]}" == "${#baseUniverses[@]}" ]] || return 1
+  local universe: string = ""
   for universe in "${supplied[@]}"; do
     [[ "$universe" =~ ^[0-9]+$ ]] || return 1
   done
