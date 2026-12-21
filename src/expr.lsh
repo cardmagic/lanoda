@@ -5,7 +5,7 @@ import { reject } from "./errors.lsh"
 import { spend } from "./budget.lsh"
 
 declare -ga kind first second third
-declare -gA generatedNodes
+declare -gA generatedNodes rewriteResults
 declare -gi resultId
 
 export function node(tag: string, left: number, right: string = "", extra: string = ""): boolean {
@@ -95,15 +95,30 @@ function rewrite(index: number, operation: string, cutoff: number, value: string
     app|lam|forallE|letE|proj) ;;
     *) reject "unknown expression $index" ;;
   esac
+  # A composite rewrite is a pure function of the immutable expression/level
+  # DAG IDs, operation, cutoff and complete substitution arguments. Reuse only
+  # completed results, not conversion/typing judgments or declaration state.
+  # Clearing on parse prevents reuse across unrelated exports.
+  local rewriteKey: string = "$index|$operation|$cutoff|$value|$arguments"
+  if (( ${#rewriteKey} <= 128 )); then
+    local cachedRewrite: string = "${rewriteResults[$rewriteKey]}"
+    if [[ -n "$cachedRewrite" && -n "${kind[cachedRewrite]}" ]]; then
+      resultId="$cachedRewrite"
+      return 0
+    fi
+  fi
   rewrite "${first[index]}" "$operation" "$cutoff" "$value" "$arguments"
   local left: number = "$resultId"
   if [[ "$tag" == proj ]]; then
     if [[ "$left" == "${first[index]}" ]]; then
       resultId="$index"
-      return 0
+    else
+      node proj "$left" "${second[index]}" "${third[index]}"
     fi
-    node proj "$left" "${second[index]}" "${third[index]}"
-    return
+    if (( ${#rewriteKey} <= 128 && ${#rewriteResults[@]} < 32768 )); then
+      rewriteResults[$rewriteKey]="$resultId"
+    fi
+    return 0
   fi
   local extra: string = ""
   if [[ "$tag" == letE ]]; then
@@ -117,9 +132,12 @@ function rewrite(index: number, operation: string, cutoff: number, value: string
   # its children changed; allocating copies would amplify shared subterms.
   if [[ "$left" == "${first[index]}" && "$resultId" == "${second[index]}" && "$extra" == "${third[index]}" ]]; then
     resultId="$index"
-    return 0
+  else
+    node "$tag" "$left" "$resultId" "$extra"
   fi
-  node "$tag" "$left" "$resultId" "$extra"
+  if (( ${#rewriteKey} <= 128 && ${#rewriteResults[@]} < 32768 )); then
+    rewriteResults[$rewriteKey]="$resultId"
+  fi
 }
 
 export function lift(index: number, distance: number): boolean {

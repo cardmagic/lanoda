@@ -143,13 +143,12 @@ The four checked theorem records are:
 | 3327 | `congrArg` |
 | 3378 | `noConfusion_of_Nat` |
 
-A subsequent 3982-record prefix at 233,460 bytes times out under the
-120-second diagnostic budget. Its trace reports the same last completed
+Before pure rewrite memoization, a 3982-record prefix at 233,460 bytes
+timed out under the 120-second diagnostic budget. Its trace reported the same last completed
 record 3392 and the first unfinished definition at record 3575
 (`_private.Init.Prelude.#0.Nat.le_of_ble_eq_true.match_1_1`). A timeout does
-not establish that the next declaration is unsupported or invalid; bounded
-normalization performance is the immediate blocker. These are real
-dependency theorems, not verification of RH or GRH.
+not establish that the next declaration is unsupported or invalid. These are
+real dependency theorems, not verification of RH or GRH.
 
 Exact generated-expression interning (bounded map, no conversion shortcuts)
 reduced the same 100,127-byte prefix at record 1613, using the generic
@@ -168,6 +167,37 @@ unmodified exact input prefix and fresh verifier process, with the first
 unfinished declaration and rejection reason. Reports are never trusted as
 checked state. This one sample shows a substantial reduction in duplicated
 normalization work, not a full-proof scaling guarantee.
+
+Pure composite rewrite memoization extends this improvement. A bounded
+32,768-entry map caches completed lift, substitution, and universe-instantiation
+results, keyed by the immutable DAG node ID, operation, cutoff and full
+ordered arguments. It is cleared on each parse; it contains no type judgments,
+proof results or environment-dependent normalization. Every lookup spends
+fuel; a successful hit avoids repeating the same traversal. Exact same input
+through record 3392 (SHA-256 `d8a2136a2f8de30515dd0c0c8d4275801310caef86fdd93127a69840e639085b`):
+
+| Metric | Before | After |
+|---|---:|---:|
+| Retained expressions | 16,674 | 10,404 |
+| Retained levels | 2,911 | 1,333 |
+| Fuel used | 200,051 | 83,449 |
+| Elapsed seconds | 54.330 | 25.827 |
+| Peak RSS bytes | 26,984,448 | 29,540,352 |
+
+The previously unfinished definition now checks in a standalone prefix
+through record 3575 in 38.895 seconds. The same 3982-record prefix that timed
+out at 120 seconds now reaches a deterministic rejection in 39.241 seconds:
+`Nat.le.brecOn` (record 3798) references the unsupported indexed proposition
+recursor `Nat.le.rec`.
+
+A separate successful fresh prefix through record 3757 verifies 135 declaration
+records, **five dependency theorems** (the additional theorem is `Nat.zero_le`
+at 3631), zero axiom assumptions, 12,853 expressions, 1,394 levels and
+114,143 fuel, in 38.447 seconds at 33,046,528 bytes peak RSS.
+The 221,423-byte prefix has SHA-256
+`567758ea6691c19ed9a3be9c989c3427452ba3f87cb92e308e3d17adab29c3f6`.
+This is still a bounded prefix, not a proof of the five RH/GRH challenge
+statements. Indexed proposition elimination remains the immediate kernel gap.
 
 The checked-in genuine Lean 4.34.0 fixtures exercise Eq transport, dependent
 Nat induction, Boolean and natural recursor computation, and quotient
@@ -217,7 +247,8 @@ and Lest suite. A proof with an unsupported construct should fail, not be skippe
    `Nat.brecOn.go` (1009); independently checked multi-field
    projections advance through `Char` (1613). With independently synthesized
    recursor types and rules such as `List.rec`, the target export prefix probe
-   checks four actual dependency theorems through record 3392. Recursor minors take constructor
+   checks five actual dependency theorems through record 3757; the next gap is
+   indexed proposition recursor `Nat.le.rec`. Recursor minors take constructor
    fields then induction hypotheses, in field order;
    do not trust metadata or exported RHS as rules. Exercise real exports and
    adversarial counterfeit rules. Extend prefix
