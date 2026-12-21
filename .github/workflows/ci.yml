@@ -13,6 +13,7 @@ permissions:
   contents: read
 jobs:
   check:
+    name: check (${{ matrix.os }}, ${{ matrix.target }})
     strategy:
       fail-fast: false
       matrix:
