@@ -8,15 +8,11 @@ it "checks genuine List and strictly positive recursive tree constructors" do
   done
 done
 
-it "rejects unsupported nested, mutual, indexed and dependent-field families" do
+it "rejects unsupported nested and mutual families" do
   run -1 { lucash bin/lanoda.lsh fixtures/family-nestedIdentity.ndjson }
   expect "$stderr" to-contain "unsupported inductive NestedTree"
   run -1 { lucash bin/lanoda.lsh fixtures/family-mutualIdentity.ndjson }
   expect "$stderr" to-contain "unsupported mutual inductive"
-  run -1 { lucash bin/lanoda.lsh fixtures/family-indexedIdentity.ndjson }
-  expect "$stderr" to-contain "unsupported inductive IndexedBox"
-  run -1 { lucash bin/lanoda.lsh fixtures/family-dependentFieldsIdentity.ndjson }
-  expect "$stderr" to-contain "unsupported dependent field DependentFields"
 done
 
 it "rejects a forged negative occurrence independently of export metadata" do
@@ -56,5 +52,73 @@ it "checks an empty Type-valued family and rejects a forged recursive flag" do
   sed 's/"ctors":\[\],"isRec":false/"ctors":[],"isRec":true/' fixtures/family-emptyTypeIdentity.ndjson > "$scratch"
   run -1 { lucash bin/lanoda.lsh "$scratch" }
   expect "$stderr" to-contain "structure recursion metadata mismatch EmptyType"
+  rm -f "$scratch"
+done
+
+it "checks indexed propositions with direct recursive constructors" do
+  for theorem in natLeRefl natLeStep; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/family-$theorem.ndjson" }
+    expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+it "checks fixed and computed indices in Type-valued families" do
+  for theorem in indexedIdentity indexedValueConstructor; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/family-$theorem.ndjson" }
+    expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+it "checks dependent index types after substituting prior arguments" do
+  run -0 { lucash bin/lanoda.lsh fixtures/family-dependentIndexConstructor.ndjson }
+  expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+done
+
+it "rejects counterfeit indices on constructor results and direct recursive fields" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"arg":5,"fn":74/"arg":1,"fn":74/' fixtures/family-natLeStep.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "family argument type mismatch Nat.le"
+  sed 's/"arg":5,"fn":77/"arg":1,"fn":77/' fixtures/family-natLeStep.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "family argument type mismatch Nat.le"
+  rm -f "$scratch"
+done
+
+it "rejects dependent indices with incorrect actual type" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"arg":5,"fn":77/"arg":1,"fn":77/' fixtures/family-dependentIndexConstructor.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "family argument type mismatch DependentIndex"
+  rm -f "$scratch"
+done
+
+it "checks fields dependent on previous nonrecursive fields" do
+  for theorem in dependentFieldsIdentity finConstructor; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/family-$theorem.ndjson" }
+    expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+it "rejects use of a recursive proof as an index" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"arg":13,"fn":79/"arg":5,"fn":79/' fixtures/family-natLeStep.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "unsupported recursive field in index Nat.le"
+  rm -f "$scratch"
+done
+
+it "does not register exported indexed proposition eliminators" do
+  run -1 { lucash bin/lanoda.lsh fixtures/family-natLeElimination.ndjson }
+  expect "$stderr" to-contain "unknown constant Nat.le.rec"
+done
+
+it "rejects conditional universe sort families and false index arity" do
+  run -1 { lucash bin/lanoda.lsh fixtures/family-universeConditional.ndjson }
+  expect "$stderr" to-contain "structure must always be Type-valued or Prop PUnit"
+  local scratch: string = "$(mktemp)"
+  sed 's/"name":26,"numIndices":1/"name":26,"numIndices":0/' fixtures/family-natLeStep.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "invalid family index telescope Nat.le"
   rm -f "$scratch"
 done

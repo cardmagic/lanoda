@@ -87,18 +87,20 @@ including malformed JSON.
   exact `Nat.rec`, `Bool.rec` and `Eq.rec` signatures are registered, with
   built-in checked constructor reductions; exporter-provided rewrite rules
   are ignored. `Eq.ndrec` works as an ordinary checked definition.
-* Nonindexed, non-mutual Type-valued inductive families are checked independently
-  of their names, including empty families, multiple constructors and direct,
-  uniform recursive fields such as a list tail or tree child. The checker independently verifies
-  each constructor's parameter telescope, field domains and universe bounds,
-  exact constructor result and group identities before registering the family.
-  Fields may depend on original parameters, but not previous fields; a recursive
-  field must be the exact family applied to all original parameters. Nested or
-  higher-order recursion and indexed/Prop-valued families are unsupported.
-* For a validated nonrecursive family having exactly one constructor and one
-  field, field-zero projections use the checked constructor signature for
-  inference and reduce only on its fully applied constructor. Examples include
-  `OfNat` and ordinary one-field classes such as `Zero`, `Add` and `HAdd`.
+* Non-mutual, first-order inductive families whose results are always Type-valued
+  or exactly Prop are checked independently of their names. This includes
+  empty families, multiple constructors, direct uniform recursion, and indexed
+  families such as `Nat.le`. The checker validates parameter/index telescopes,
+  constructor field domains and Type universe bounds, exact ordered original
+  parameters, typechecked index arguments, and group identities before
+  registering any name. Fields and indices may depend on prior nonrecursive
+  fields, but not prior recursive fields. Nested/higher-order recursion and
+  universe-conditional Prop/Type families (e.g. `PUnit`) remain unsupported.
+* For a validated nonindexed, Type-valued, nonrecursive family having exactly
+  one constructor and one field, field-zero projections use the checked
+  constructor signature for inference and reduce only on its fully applied
+  constructor. Examples include `OfNat` and ordinary one-field classes such as
+  `Zero`, `Add` and `HAdd`.
   Generic recursors, multi-field projections, string literals, metadata expressions,
   η reduction and proof irrelevance remain unsupported. Valid Lean exports can fail.
 * The four canonical quotient declarations (`Quot`, `Quot.mk`, `Quot.lift`,
@@ -222,8 +224,9 @@ for file in "$fixtures"/struct-*.ndjson; do
 done
 ```
 
-The general family tests include real list and tree constructors, and valid
-Lean families outside the supported subset:
+The general family tests include real list and tree constructors, indexed
+propositions, dependent index telescopes, `Fin`, and valid Lean families
+outside the supported subset:
 
 ```sh
 cp "$fixtures/Families.lean" .

@@ -170,14 +170,18 @@ function level_bound(lower: number, upper: number): boolean {
 # Match the literal family application with original parameters in order.
 # For field j, the most recent original parameter is de Bruijn variable j.
 # The same check is used for direct recursive fields and constructor results.
-function family_application(expression: number, identifier: number, count: number, fields: number, universeNames: string): boolean {
+function family_application(expression: number, identifier: number, count: number, indexCount: number, fields: number, universeNames: string, familyType: number): boolean {
   local spine: number = "$expression"
   local shapePosition: number = 0
-  for ((shapePosition=0; shapePosition<count; shapePosition++)); do
+  local -a familyArguments
+  for ((shapePosition=0; shapePosition<count+indexCount; shapePosition++)); do
     spend
     [[ "${kind[spine]}" == app ]] || return 1
     local argument: number = "${second[spine]}"
-    [[ "${kind[argument]}" == bvar && "${first[argument]}" == "$((fields+shapePosition))" ]] || return 1
+    if (( shapePosition >= indexCount )); then
+      [[ "${kind[argument]}" == bvar && "${first[argument]}" == "$((fields+shapePosition-indexCount))" ]] || return 1
+    fi
+    familyArguments+=("$argument")
     spine="${first[spine]}"
   done
   [[ "${kind[spine]}" == const && "${first[spine]}" == "$identifier" ]] || return 1
@@ -190,16 +194,40 @@ function family_application(expression: number, identifier: number, count: numbe
     local universe: number = "${supplied[shapePosition]}"
     [[ "${levelKind[universe]}" == param && "${levelLeft[universe]}" == "${expected[shapePosition]}" ]] || return 1
   done
+  # Independently check each index against the successively instantiated
+  # family telescope, without registering the family as a constant.
+  if (( indexCount > 0 )); then
+    local familyTelescope: number = "$familyType"
+    for ((shapePosition=count+indexCount-1; shapePosition>=0; shapePosition--)); do
+      spend
+      [[ "${kind[familyTelescope]}" == forallE ]] || reject "invalid family index telescope"
+      local suppliedTerm: number = "${familyArguments[shapePosition]}"
+      if (( shapePosition < indexCount )); then
+        independent_field "$suppliedTerm" "$fields" 0 "$identifier" ||
+          reject "unsupported recursive field in index ${names[identifier]}"
+      fi
+      infer "$suppliedTerm" "$((count+fields))"
+      defeq "$resultId" "${first[familyTelescope]}" ||
+        reject "family argument type mismatch ${names[identifier]} (parameter or index)"
+      substitute "${second[familyTelescope]}" "$suppliedTerm"
+      familyTelescope="$resultId"
+    done
+  fi
+  return 0
 }
 
-# Conservative first-order fields may depend on original parameters but
-# not on previous fields. Account for binders introduced inside the field.
+# Fields and index terms may refer to original parameters and previously
+# checked nonrecursive fields, never to a recursive field. Account for
+# binders introduced inside the expression.
 function independent_field(expression: number, fields: number, cutoff: number, familyIdentifier: number): boolean {
   spend
   case "${kind[expression]}" in
     bvar)
       local variable: number = "${first[expression]}"
-      (( variable < cutoff || variable >= cutoff+fields ))
+      if (( variable < cutoff || variable >= cutoff+fields )); then
+        return 0
+      fi
+      [[ -z "${recursiveFieldPositions[fields-1-variable+cutoff]}" ]]
       ;;
     const)
       [[ "${first[expression]}" != "$familyIdentifier" ]] ||
@@ -228,7 +256,7 @@ function independent_field(expression: number, fields: number, cutoff: number, f
   esac
 }
 
-# Validate a first-order, strictly-positive Type-valued inductive family.
+# Validate a first-order, strictly-positive inductive family in Prop or Type.
 # Register no new names before every constructor has been checked.
 function register_family(payload: string): boolean {
   local group: Record<string, unknown> = "$payload"
@@ -241,8 +269,8 @@ function register_family(payload: string): boolean {
   [[ -n "${base[all]}" && -n "${base[ctors]}" &&
      ( "${base[isRec]}" == true || "${base[isRec]}" == false ) &&
      "${base[isReflexive]}" == false && "${base[isUnsafe]}" == false &&
-     "${base[numIndices]}" == 0 && "${base[numNested]}" == 0 ]] ||
-    reject "unsupported inductive $name (expected a nonindexed first-order family)"
+     "${base[numNested]}" == 0 ]] ||
+    reject "unsupported inductive $name (expected a first-order family)"
   local all: number[] = "${base[all]}"
   local declaredConstructors: number[] = "${base[ctors]}"
   [[ "${all[*]}" == "$identifier" && "${#declaredConstructors[@]}" == "${#constructors[@]}" ]] || reject "invalid structure group identities $name"
@@ -262,11 +290,19 @@ function register_family(payload: string): boolean {
     count=$((count+1))
     (( count <= 99 )) || reject "too many structure parameters $name"
   done
-  [[ "${kind[telescope]}" == sort && "${base[numParams]}" == "$count" ]] ||
-    reject "unsupported structure type telescope $name"
+  [[ "${kind[telescope]}" == sort && "${base[numParams]}" =~ ^(0|[1-9][0-9]?)$ &&
+     "${base[numIndices]}" =~ ^(0|[1-9][0-9]?)$ ]] || reject "unsupported structure type telescope $name"
+  local indexCount: number = "${base[numIndices]}"
+  [[ "$count" == "$((${base[numParams]}+indexCount))" ]] || reject "invalid family index telescope $name"
+  count="${base[numParams]}"
   local structureSort: number = "${first[telescope]}"
-  level succ 0
-  level_bound "$resultId" "$structureSort" || reject "structure must always be Type-valued $name"
+  local proposition: string = false
+  if equal_levels "$structureSort" 0; then
+    proposition=true
+  else
+    level succ 0
+    level_bound "$resultId" "$structureSort" || reject "structure must always be Type-valued or Prop $name"
+  fi
 
   local -a ids checkedTypes
   local -A seen
@@ -275,6 +311,7 @@ function register_family(payload: string): boolean {
   local constructorPosition: number = 0
   local fields: number = 0
   local recursiveFamily: string = false
+  local -a recursiveFieldPositions
   for constructorPosition in "${!constructors[@]}"; do
     spend
     local ctor: Record<string, unknown> = "${constructors[constructorPosition]}"
@@ -301,17 +338,21 @@ function register_family(payload: string): boolean {
     done
 
     fields=0
+    recursiveFieldPositions=()
     while [[ "${kind[telescope]}" == forallE ]]; do
       spend
       local fieldDomain: number = "${first[telescope]}"
-      if family_application "$fieldDomain" "$identifier" "$count" "$fields" "${universes[*]}"; then
+      if family_application "$fieldDomain" "$identifier" "$count" "$indexCount" "$fields" "${universes[*]}" "$family"; then
         # Direct self is strictly positive; all its parameters are already
         # validated and the exact family has the checked sort.
         recursiveFamily=true
+        recursiveFieldPositions[fields]=1
       else
         independent_field "$fieldDomain" "$fields" 0 "$identifier" || reject "unsupported dependent field $name"
         infer_sort "$fieldDomain" "$((count+fields))"
-        level_bound "$resultId" "$structureSort" || reject "structure field universe too large $name"
+        if [[ "$proposition" == false ]]; then
+          level_bound "$resultId" "$structureSort" || reject "structure field universe too large $name"
+        fi
       fi
       context[count+fields]="$fieldDomain"
       telescope="${second[telescope]}"
@@ -319,7 +360,7 @@ function register_family(payload: string): boolean {
       (( fields <= 99 )) || reject "too many structure fields $name"
     done
     [[ "${ctor[numFields]}" == "$fields" ]] || reject "structure field count mismatch $name"
-    family_application "$telescope" "$identifier" "$count" "$fields" "${universes[*]}" ||
+    family_application "$telescope" "$identifier" "$count" "$indexCount" "$fields" "${universes[*]}" "$family" ||
       reject "invalid structure constructor parameter result $name"
     ids+=("$constructor")
     checkedTypes+=("$constructorType")
@@ -336,7 +377,7 @@ function register_family(payload: string): boolean {
   done
   # A field can be projected only for a nonrecursive, one-constructor,
   # one-field type. Other accepted families have constructor constants only.
-  if [[ "$recursiveFamily" == false && "${#ids[@]}" == 1 && "$fields" == 1 ]]; then
+  if [[ "$proposition" == false && "$indexCount" == 0 && "$recursiveFamily" == false && "${#ids[@]}" == 1 && "$fields" == 1 ]]; then
     structureConstructors[identifier]="${ids[0]}"
     structureParameters[identifier]="$count"
   fi
