@@ -19,10 +19,12 @@ if (( expected < 27 || proven != expected )); then
 fi
 sed 's/ensures result == true/ensures result == false/' src/guards.lsh > "$scratch/broken.lsh"
 lsc --level strong "$scratch/broken.lsh"
-if lsc --level strong --verify "$scratch/broken.lsh" > "$scratch/report" 2>&1; then
-  echo "Expected a counterexample for the inverted postcondition" >&2
+var code: number = 0
+lsc --level strong --verify "$scratch/broken.lsh" > "$scratch/report" 2>&1 || code=$?
+if [[ "$code" != 1 ]] || ! grep -q 'check_dag_order.*counterexample' "$scratch/report"; then
+  cat "$scratch/report" >&2
+  echo "Expected a counterexample for check_dag_order and exit status 1, got status $code" >&2
   exit 1
 fi
-cat "$scratch/report"
-grep -q "check_dag_order.*counterexample" "$scratch/report"
+grep 'check_dag_order.*counterexample' "$scratch/report"
 lvx lest tests

@@ -19,8 +19,12 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+            solver: x64-glibc-2.39
+            sha256: a41b690e89c343931471506cdc6d957b6044a200fd2d240cc017432afdff7d3e
           - os: macos-latest
             target: aarch64-apple-darwin
+            solver: arm64-osx-13.7.6
+            sha256: 8bb3439772cafd75240d61abf255e89122850bab93563d1283b048359ab4e88f
     runs-on: ${{ matrix.os }}
     env:
       VERSION: ${{ inputs.version || 'v0.6.0' }}
@@ -42,14 +46,26 @@ jobs:
           ln -sf lucash tools/lv
           ln -sf lucash tools/lvx
           echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
-      - name: Install Z3
+      - name: Install pinned Z3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ matrix.solver }}
+          SHA256: ${{ matrix.sha256 }}
+        working-directory: ${{ runner.temp }}
         run: |
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            sudo apt-get update
-            sudo apt-get install -y z3
-          else
-            brew install z3
-          fi
+          version=z3-4.15.4
+          archive="$version-$TARGET"
+          gh release download "$version" -R Z3Prover/z3 -p "$archive.zip"
+          printf '%s  %s.zip\n' "$SHA256" "$archive" | shasum -a 256 -c -
+          unzip -q "$archive.zip" "$archive/bin/*"
+          echo "$RUNNER_TEMP/$archive/bin" >> "$GITHUB_PATH"
+
+      - name: Show tool versions
+        run: |
+          lucash --version
+          lsc --version
+          z3 --version
+
       - run: lv sync
       - name: Type-check, verify guard contracts and run tests
         run: lucash scripts/self-check.lsh
