@@ -56,3 +56,5 @@ jobs:
             brew install z3
           fi
           lucash scripts/self-check.lsh --require-verify
+      - name: Test bounded diagnostics
+        run: python3 scripts/test-probe-export.py

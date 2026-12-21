@@ -77,3 +77,23 @@ it "reuses unchanged DAG nodes under lift and substitution" do
   expect "$resultId" to-be "$shared"
   expect "${#kind[@]}" to-be "$before"
 done
+
+it "interns exact generated nodes but not distinct projection indices or universes" do
+  node bvar 0
+  local receiver: number = "$resultId"
+  node proj "$receiver" 23 0
+  local firstField: number = "$resultId"
+  local before: number = "${#kind[@]}"
+  node proj "$receiver" 23 0
+  expect "$resultId" to-be "$firstField"
+  expect "${#kind[@]}" to-be "$before"
+  node proj "$receiver" 23 1
+  expect "${third[resultId]}" to-be 1
+  expect "${#kind[@]}" to-be "$((before+1))"
+  node const 23 "1"
+  local firstConstant: number = "$resultId"
+  node const 23 "2"
+  [[ "$resultId" != "$firstConstant" ]]
+  node const 23 "1"
+  expect "$resultId" to-be "$firstConstant"
+done

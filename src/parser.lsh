@@ -2,8 +2,8 @@
 import { reject } from "./errors.lsh"
 import { check_dag_order } from "./guards.lsh"
 
-declare -ga names levelKind levelLeft levelRight kind first second third declarations
-declare -gA nameIds
+declare -ga names levelKind levelLeft levelRight kind first second third declarations declarationLines
+declare -gA nameIds generatedNodes
 declare -gi lineNumber
 
 function invalid(reason: string): boolean {
@@ -81,10 +81,11 @@ function read_expression(index: string, tag: string, payload: string): boolean {
   if [[ "$tag" == proj ]]; then
     reference "${fields[typeName]}" "${#names[@]}"
     natural "${fields[idx]}"
-    [[ "${fields[typeName]}" != 0 && "${fields[idx]}" == 0 ]] || invalid "unsupported expression proj (only field 0 of a named structure is supported)"
+    [[ "${fields[typeName]}" != 0 && "${fields[idx]}" -lt 99 ]] || invalid "unsupported expression proj (expected a named structure and bounded field index)"
     reference "${fields[struct]}" "$index"
     first[index]="${fields[struct]}"
     second[index]="${fields[typeName]}"
+    third[index]="${fields[idx]}"
     return 0
   fi
   if [[ "$tag" == app ]]; then
@@ -148,6 +149,7 @@ function read_declaration(tag: string, payload: string): boolean {
     fi
   fi
   declarations+=("$tag $payload")
+  declarationLines+=("$lineNumber")
 }
 
 type Binder = { name: number; type: number; body: number; binderInfo: "default" | "implicit" | "strictImplicit" | "instImplicit" }
@@ -200,6 +202,7 @@ export function parse_export(path: string): boolean {
   [[ -f "$path" && -r "$path" ]] || reject "cannot read $path"
   names=("")
   nameIds=()
+  generatedNodes=()
   levelKind=(zero)
   levelLeft=()
   levelRight=()
@@ -208,6 +211,7 @@ export function parse_export(path: string): boolean {
   second=()
   third=()
   declarations=()
+  declarationLines=()
   lineNumber=0
   local line: string = ""
   while IFS= read -r line || [[ -n "$line" ]]; do

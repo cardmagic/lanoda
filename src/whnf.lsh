@@ -26,8 +26,12 @@ export function whnf(index: number): boolean {
       proj)
         whnf "$left"
         local receiver: number = "$resultId"
-        if ! reduce_projection "$receiver" "$right"; then
-          node proj "$receiver" "$right"
+        if ! reduce_projection "$receiver" "$right" "${third[current]}"; then
+          if (( receiver == left )); then
+            resultId="$current"
+          else
+            node proj "$receiver" "$right" "${third[current]}"
+          fi
           return 0
         fi
         ;;

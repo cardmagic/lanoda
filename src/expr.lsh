@@ -5,14 +5,33 @@ import { reject } from "./errors.lsh"
 import { spend } from "./budget.lsh"
 
 declare -ga kind first second third
+declare -gA generatedNodes
 declare -gi resultId
 
 export function node(tag: string, left: number, right: string = "", extra: string = ""): boolean {
+  if [[ "$tag" == proj ]]; then
+    extra="${extra:-0}"
+  fi
+  # Only exact node identities are interned. This changes no conversion
+  # rule; it retains generated DAG sharing instead of appending duplicates.
+  # Bound both key length and the number of retained entries.
+  local nodeKey: string = "$tag|$left|$right|$extra"
+  if (( ${#nodeKey} <= 128 )); then
+    local cachedNode: string = "${generatedNodes[$nodeKey]}"
+    if [[ -n "$cachedNode" && "${kind[cachedNode]}" == "$tag" && "${first[cachedNode]}" == "$left" &&
+          "${second[cachedNode]}" == "$right" && "${third[cachedNode]}" == "$extra" ]]; then
+      resultId="$cachedNode"
+      return 0
+    fi
+  fi
   resultId=${#kind[@]}
   kind[resultId]="$tag"
   first[resultId]="$left"
   second[resultId]="$right"
   third[resultId]="$extra"
+  if (( ${#nodeKey} <= 128 && ${#generatedNodes[@]} < 65536 )); then
+    generatedNodes[$nodeKey]="$resultId"
+  fi
 }
 
 function rewrite_variable(index: number, operation: string, cutoff: number, value: number): boolean {
@@ -83,7 +102,7 @@ function rewrite(index: number, operation: string, cutoff: number, value: string
       resultId="$index"
       return 0
     fi
-    node proj "$left" "${second[index]}"
+    node proj "$left" "${second[index]}" "${third[index]}"
     return
   fi
   local extra: string = ""
@@ -107,6 +126,13 @@ export function lift(index: number, distance: number): boolean {
   resultId="$index"
   (( distance != 0 )) || return 0
   rewrite "$index" lift 0 "$distance" ""
+}
+
+# Shift only variables free above the given binder cutoff.
+export function lift_at(index: number, cutoff: number, distance: number): boolean {
+  resultId="$index"
+  (( distance != 0 )) || return 0
+  rewrite "$index" lift "$cutoff" "$distance" ""
 }
 
 export function substitute(body: number, replacement: number): boolean {

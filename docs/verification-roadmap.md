@@ -97,13 +97,77 @@ Verified: 2107 expressions (+1313), 325 levels (+307), 11097 fuel used
 
 This prefix is 63,287 bytes, SHA-256
 `4144ba997364bb72adffc87ecbe73e004d584a9ad889c2a8e6a8f690a6958a3c`.
-The next blocker is `Nat.brecOn` (1021), which uses the field-zero projection
-of the two-field structure `PProd`. Generalized projections remain unsupported.
-The generic recursor signatures and rules are not yet generated or registered
-by Lanoda; a real export using `Nat.le.rec` still fails explicitly.
-The first actual theorem record is `Decidable.reflects_decide` at 2732.
-The accepted prefix has **zero theorems**; it only establishes a portion of
-format and kernel primitive compatibility.
+With independently checked multi-field and dependent projections for
+always-Type nonindexed, nonrecursive single-constructor structures, the next
+stage passes `Nat.brecOn` (1021), `Nat.add` (1235), `Nat.mul` (1265),
+`Nat.pow` (1307), `BitVec` (1365), `UInt8` (1389), `ByteArray` (1409),
+`UInt32` (1431), `Or` (1484), `And` (1518), `Fin.val` (1548) and
+the final accepted declaration `Char` (1613), using the projection-only build
+before the generic recursor registration and interning changes:
+
+```
+Parsed: 282 names, 1247 expressions, 18 levels, 67 declaration records
+Checked 0 theorem(s), 0 axiom assumption(s)
+Verified: 17612 expressions (+16365), 1119 levels (+1101), 109053 fuel used
+```
+
+This prefix is 100,127 bytes, SHA-256
+`ac623641cbd67832656a398b54b401506725411f1d83e768f42cb792f339bdb1`.
+The next blocker was `List.below` (1638), which needs `List.rec`.
+Independently synthesizing nonindexed, always-Type single-family recursor
+signatures and constructor rules (including direct recursion, nonrecursive
+families and empty families) admits this dependency and subsequent
+definitions. No exported rule is trusted. A real export using indexed
+proposition recursor `Nat.le.rec` still fails explicitly.
+
+The first actual theorem in the pinned compact export now independently
+checks: `Decidable.reflects_decide` at record 2732. The byte-identical
+prefix is 164,675 bytes, SHA-256
+`b351e72e7c6f46b15d3acac156dea792e4e826284aef3f07eb992f7452fe98d5`.
+A fresh bounded diagnostic run reports 107 declaration records, one theorem,
+zero axioms, 11,520 expressions, 2,288 levels and 109,398 fuel used
+(27.832 seconds, 24.7 MB peak RSS).
+
+After checking the exact empty-proposition eliminator `False.rec` (without
+adding any reduction rule), a fresh probe through row 3392 succeeds:
+130 declaration records, four theorems and zero axiom assumptions,
+16,674 retained expressions, 2,911 levels, 200,051 fuel, 54.330 seconds,
+26,984,448 bytes peak RSS. This prefix is 202,393 bytes, SHA-256
+`d8a2136a2f8de30515dd0c0c8d4275801310caef86fdd93127a69840e639085b`.
+The four checked theorem records are:
+
+| Record | Theorem |
+|---:|---|
+| 2732 | `Decidable.reflects_decide` |
+| 3263 | `_private.Init.Prelude.#0.noConfusion_of_Nat.aux` |
+| 3327 | `congrArg` |
+| 3378 | `noConfusion_of_Nat` |
+
+A subsequent 3982-record prefix at 233,460 bytes times out under the
+120-second diagnostic budget. Its trace reports the same last completed
+record 3392 and the first unfinished definition at record 3575
+(`_private.Init.Prelude.#0.Nat.le_of_ble_eq_true.match_1_1`). A timeout does
+not establish that the next declaration is unsupported or invalid; bounded
+normalization performance is the immediate blocker. These are real
+dependency theorems, not verification of RH or GRH.
+
+Exact generated-expression interning (bounded map, no conversion shortcuts)
+reduced the same 100,127-byte prefix at record 1613, using the generic
+recursor stage before/after the optimization (the added recursor signature
+synthesis explains the difference from the earlier projection-only baseline):
+
+| Metric | Before | After |
+|---|---:|---:|
+| Retained expressions | 17,695 | 3,980 |
+| Fuel used | 109,606 | 36,326 |
+| Elapsed seconds | 42.660 | 10.605 |
+| Peak RSS bytes | 24,084,480 | 20,267,008 |
+
+The bounded diagnostic driver emits this evidence as compact JSON using an
+unmodified exact input prefix and fresh verifier process, with the first
+unfinished declaration and rejection reason. Reports are never trusted as
+checked state. This one sample shows a substantial reduction in duplicated
+normalization work, not a full-proof scaling guarantee.
 
 The checked-in genuine Lean 4.34.0 fixtures exercise Eq transport, dependent
 Nat induction, Boolean and natural recursor computation, and quotient
@@ -122,8 +186,8 @@ the previous checker at `0fd385c` and this stage (same fixture):
 | `audit-zeroEq` | 144 | 312 | 275 |
 | `audit-succEq` | 149 | 358 | 312 |
 
-Reusing unchanged nodes avoids some allocation, but it is not general DAG
-memoization, a streaming verifier or a memory bound. On the previous checker,
+Reusing unchanged nodes and exact generated-node interning reduce allocation,
+but the verifier is not streaming and does not provide a general memory bound. On the previous checker,
 a synthetic control appending 50 valid simple proof declarations with shared
 term DAGs to `composition.ndjson` took 1.28 seconds and about 17 MiB peak RSS;
 adding 1,000 unused name records took about 0.38 seconds. This deliberately
@@ -150,9 +214,11 @@ and Lest suite. A proof with an unsupported construct should fail, not be skippe
    direct-recursive, nonindexed Type-valued `List`, now checked through record 572
    together with `Array` and `LT`. Checked indexed `Nat.le` and dependent-field
    `Fin` advance through 886. The universal field-universe bound admits `PUnit` and advances through
-   `Nat.brecOn.go` (1009); next are independently checked multi-field
-   projections and synthesized recursor types and rules. Recursor
-   minors take constructor fields then induction hypotheses, in field order;
+   `Nat.brecOn.go` (1009); independently checked multi-field
+   projections advance through `Char` (1613). With independently synthesized
+   recursor types and rules such as `List.rec`, the target export prefix probe
+   checks four actual dependency theorems through record 3392. Recursor minors take constructor
+   fields then induction hypotheses, in field order;
    do not trust metadata or exported RHS as rules. Exercise real exports and
    adversarial counterfeit rules. Extend prefix
    verification only at declaration boundaries; separately verify a small genuine

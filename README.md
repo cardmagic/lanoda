@@ -83,10 +83,11 @@ including malformed JSON.
   up to six distinct parameters.
 * Supported inductive groups are `Eq`, `Nat`, `True`, `False`, `Bool`, `And`,
   `Iff`, `Nonempty` and `OfNat`. The checker validates exact types and
-  constructor signatures and rejects repeated/reserved declarations. Only
-  exact `Nat.rec`, `Bool.rec` and `Eq.rec` signatures are registered, with
-  built-in checked constructor reductions; exporter-provided rewrite rules
-  are ignored. `Eq.ndrec` works as an ordinary checked definition.
+  constructor signatures and rejects repeated/reserved declarations. For these fixed
+  primitives, exact `Nat.rec`, `Bool.rec`, `Eq.rec` and `False.rec` signatures
+  are registered. The first three have built-in checked constructor reductions;
+  empty `False` has no computation rule. Exporter-provided rewrite rules are
+  ignored. `Eq.ndrec` works as an ordinary checked definition.
 * Non-mutual, first-order inductive families are checked independently of their
   names, including universe-conditional results such as `PUnit`. This includes
   empty families, multiple constructors, direct uniform recursion, and indexed
@@ -97,13 +98,24 @@ including malformed JSON.
   fields, but not prior recursive fields. For every family whose result is not
   exactly Prop, field universes must be bounded by the result for all universe
   assignments. Nested/higher-order recursion remains unsupported.
-* For a validated nonindexed, always-Type-valued, nonrecursive family having exactly
-  one constructor and one field, field-zero projections use the checked
-  constructor signature for inference and reduce only on its fully applied
-  constructor. Examples include `OfNat` and ordinary one-field classes such as
-  `Zero`, `Add` and `HAdd`.
-  Generic recursors, multi-field projections, string literals, metadata expressions,
-  η reduction and proof irrelevance remain unsupported. Valid Lean exports can fail.
+* For a validated nonindexed, always-Type-valued, nonrecursive family having
+  exactly one constructor, projections use the checked constructor signature
+  and field index for inference. Earlier dependent fields are substituted using
+  projections of the same checked receiver. Projections reduce only on the
+  fully applied registered constructor; neutral projections remain stuck and
+  distinct field indices remain distinct. Examples include `OfNat`, `PProd`,
+  `Fin.val`, and dependent record fields. Projections from recursive, indexed
+  or potentially Prop-valued families remain unsupported.
+* For independently checked nonindexed, always-Type-valued single-family
+  inductives, Lanoda synthesizes the canonical dependent recursor type from
+  the validated constructors, parameter telescope and direct recursive fields,
+  and requires definitional equality to the supplied type. Its own constructor
+  reduction applies the selected minor to all fields, then the induction
+  hypotheses, in field order. Empty families have no constructor computation.
+  Exported rewrite rules are never used. Generic indexed and Prop-valued
+  recursors, string literals, metadata expressions, η reduction and proof
+  irrelevance remain unsupported.
+  Valid Lean exports can fail.
 * The four canonical quotient declarations (`Quot`, `Quot.mk`, `Quot.lift`,
   `Quot.ind`) must have exact signatures and universe parameters, be in order,
   and form a complete package. The two eliminators reduce only on an actual
@@ -241,6 +253,43 @@ for file in "$fixtures"/family-*.ndjson; do
 done
 ```
 
+The multi-field projection fixtures are reproducible from the same toolchain:
+
+```sh
+cp "$fixtures/Projections.lean" .
+lean -o Projections.olean Projections.lean
+for file in "$fixtures"/proj-*.ndjson; do
+  leaf="${file##*/}"
+  declaration="${leaf#proj-}"
+  declaration="${declaration%.ndjson}"
+  LEAN_PATH=. lake env .lake/build/bin/lean4export Projections -- "$declaration" > "$leaf"
+  cmp "$leaf" "$file"
+done
+```
+
+The constructor equality for `Fin.isLt` remains an explicit negative
+fixture: this proof field is exported via an opaque theorem and Lanoda
+does not implement proof irrelevance.
+
+The independently synthesized recursor fixtures and exact empty-proposition
+elimination fixtures are reproducible from the same toolchain:
+
+```sh
+cp "$fixtures/GenericRecursors.lean" "$fixtures/FalseElimination.lean" .
+lean -o GenericRecursors.olean GenericRecursors.lean
+lean -o FalseElimination.olean FalseElimination.lean
+for file in "$fixtures"/generic-*.ndjson "$fixtures"/primitive-false*.ndjson; do
+  leaf="${file##*/}"
+  case "$leaf" in
+    generic-*) module=GenericRecursors; declaration="${leaf#generic-}" ;;
+    primitive-*) module=FalseElimination; declaration="${leaf#primitive-}" ;;
+  esac
+  declaration="${declaration%.ndjson}"
+  LEAN_PATH=. lake env .lake/build/bin/lean4export "$module" -- "$declaration" > "$leaf"
+  cmp "$leaf" "$file"
+done
+```
+
 The string export is much larger and is not checked in. Lanoda rejects it;
 the tests also exercise a small explicit `strVal` record and a forged
 `propext` axiom intended to prove an arbitrary proposition.
@@ -257,9 +306,29 @@ lucash scripts/measure-export.lsh fixtures/rec-natRecTwenty.ndjson 999999
 The measurement entry point reports parsed and retained DAG sizes, actual
 proof-checking verdict and kernel fuel spent. A rejected proof remains a
 failure. See the [staged large-proof verification plan](docs/verification-roadmap.md)
-for measured baselines and remaining acceptance gates. Lanoda has not checked
-the Riemann Hypothesis proof; small examples and a declaration-only prefix are
-not a proof of the theorem.
+for measured baselines and remaining acceptance gates. Lanoda has checked the
+first four dependency theorems in a bounded 3392-record prefix of the pinned
+Lean 4.35 compact proof export, including `Decidable.reflects_decide`. This
+separate prefix is not generated by the Lean 4.34 fixture reproduction steps.
+Lanoda has not checked the Riemann Hypothesis or Generalized Riemann Hypothesis.
+
+### Bounded diagnostics for incremental development
+
+Optional Python 3 tooling (not a kernel dependency) runs the same checker
+in a fresh process on a byte-identical, declaration-complete prefix:
+
+```sh
+python3 scripts/probe-export.py fixtures/eq_refl.ndjson
+python3 scripts/probe-export.py /path/to/export.ndjson --records 2732 --fuel 999999 --timeout 120
+python3 scripts/test-probe-export.py
+```
+
+The compact JSON contains the selected input digest and format metadata, last
+completed and first unfinished declarations, theorem and axiom counts, retained
+DAG sizes, fuel, elapsed seconds, peak RSS, and rejection reason. Bounds are
+explicit (at most 10,000 input records, 2 MiB, 999,999 fuel and 300 seconds).
+A nonzero exit status remains a failure. The report is diagnostic evidence
+only: no saved checkpoint or JSON record bypasses independent checking.
 
 ## License
 
