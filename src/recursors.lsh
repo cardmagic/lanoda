@@ -1,0 +1,118 @@
+# typed: strong
+import { spend } from "./budget.lsh"
+import { node } from "./expr.lsh"
+import { equal_levels } from "./levels.lsh"
+
+declare -ga names signatures parameters kind first second
+declare -gi resultId
+
+# A recursor is trusted only after its exact signature was registered from
+# the matching canonical inductive. Never consult exported reduction rules.
+function recursor_head(application: number): boolean {
+  local spine: number = "$application"
+  for slot in 1 2 3 4 5 6; do
+    spend
+    [[ "${kind[spine]}" == app ]] || return 1
+    spine="${first[spine]}"
+    [[ "${kind[spine]}" == const ]] || continue
+    local identifier: number = "${first[spine]}"
+    [[ -n "${signatures[identifier]}" ]] || return 1
+    case "${names[identifier]}" in
+      Nat.rec|Bool.rec)
+        [[ "$slot" == 4 && "${parameters[identifier]}" =~ ^[0-9]+$ &&
+          "${second[spine]}" =~ ^[0-9]+$ ]] || return 1
+        ;;
+      Eq.rec)
+        [[ "$slot" == 6 && "${parameters[identifier]}" =~ ^[0-9]+\ [0-9]+$ &&
+          "${second[spine]}" =~ ^[0-9]+\ [0-9]+$ ]] || return 1
+        ;;
+      *) return 1 ;;
+    esac
+    resultId="$spine"
+    return 0
+  done
+  return 1
+}
+
+export function recursor_major(application: number): boolean {
+  recursor_head "$application" || return 1
+  resultId="${second[application]}"
+}
+
+function is_constructor(index: number, expected: string): boolean {
+  [[ "${kind[index]}" == const ]] || return 1
+  local identifier: number = "${first[index]}"
+  [[ "${names[identifier]}" == "$expected" &&
+    -n "${signatures[identifier]}" && -z "${parameters[identifier]}" &&
+    -z "${second[index]}" ]]
+}
+
+# Caller first weak-head normalizes the major premise. Return 1 for an
+# unsupported/neutral major; only exact checked kernel recursors reduce.
+export function reduce_recursor(application: number, major: number): boolean {
+  recursor_head "$application" || return 1
+  local head: number = "$resultId"
+  local identifier: number = "${first[head]}"
+  local prefix: number = "${first[application]}"
+  local earlier: number = "${first[prefix]}"
+  if [[ "${names[identifier]}" == Eq.rec ]]; then
+    # The checked major must be an actual refl constructor application;
+    # never reduce an arbitrary proof of equal endpoints (no K shortcut).
+    [[ "${kind[major]}" == app ]] || return 1
+    local proofPrefix: number = "${first[major]}"
+    [[ "${kind[proofPrefix]}" == app ]] || return 1
+    local proofHead: number = "${first[proofPrefix]}"
+    [[ "${kind[proofHead]}" == const ]] || return 1
+    local proofName: number = "${first[proofHead]}"
+    [[ "${names[proofName]}" == Eq.refl && -n "${signatures[proofName]}" &&
+       "${parameters[proofName]}" =~ ^[0-9]+$ && "${second[proofHead]}" =~ ^[0-9]+$ ]] || return 1
+    local recLevels: string = "${second[head]}"
+    equal_levels "${second[proofHead]}" "${recLevels#* }" || return 1
+    resultId="${second[earlier]}"
+    return 0
+  fi
+  local firstCase: number = "${second[earlier]}"
+  local secondCase: number = "${second[prefix]}"
+  if [[ "${names[identifier]}" == Bool.rec ]]; then
+    if is_constructor "$major" Bool.false; then
+      resultId="$firstCase"
+    elif is_constructor "$major" Bool.true; then
+      resultId="$secondCase"
+    else
+      return 1
+    fi
+    return 0
+  fi
+  if is_constructor "$major" Nat.zero; then
+    resultId="$firstCase"
+    return 0
+  fi
+  local predecessor: number = 0
+  if [[ "${kind[major]}" == natVal ]]; then
+    local decimal: string = "${first[major]}"
+    if [[ "$decimal" == 0 ]]; then
+      resultId="$firstCase"
+      return 0
+    fi
+    # Avoid converting arbitrary Lean naturals to machine integers.
+    [[ "$decimal" =~ ^([0-9]*)([1-9])(0*)$ ]] || return 1
+    local digits: string = "${BASH_REMATCH[1]}"
+    local last: number = "${BASH_REMATCH[2]}"
+    local zeros: string = "${BASH_REMATCH[3]}"
+    digits="$digits$((last-1))${zeros//0/9}"
+    if [[ "$digits" == 0?* ]]; then
+      digits="${digits#0}"
+    fi
+    node natVal "$digits"
+    predecessor="$resultId"
+  elif [[ "${kind[major]}" == app ]] && is_constructor "${first[major]}" Nat.succ; then
+    predecessor="${second[major]}"
+  else
+    return 1
+  fi
+  # rec motive base step (succ n) = step n (rec motive base step n)
+  node app "$prefix" "$predecessor"
+  local recursive: number = "$resultId"
+  node app "$secondCase" "$predecessor"
+  node app "$resultId" "$recursive"
+}

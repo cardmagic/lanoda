@@ -3,13 +3,14 @@ import { reject } from "./errors.lsh"
 import { spend, reset_fuel } from "./budget.lsh"
 import { verify_axiom_signature } from "./axioms.lsh"
 import { register_inductive } from "./primitives.lsh"
+import { register_quotient } from "./quotient.lsh"
 import { level, equal_levels } from "./levels.lsh"
 import { instantiate, lift, node, substitute } from "./expr.lsh"
 import { whnf } from "./whnf.lsh"
 import { defeq } from "./defeq.lsh"
 
 declare -ga context signatures definitions parameters active
-declare -gi resultId naturalName theoremCount axiomCount
+declare -gi resultId naturalName theoremCount axiomCount quotientStage
 
 function scope_level(index: number): boolean {
   spend
@@ -120,7 +121,7 @@ function verify_declaration(tag: string, entry: Record<string, unknown>): boolea
   # Never let a regular declaration counterfeit a kernel primitive or its
   # constructor; axiom signatures rely on their validated identities.
   case "$name" in
-    Eq|Eq.refl|Nat|Nat.zero|Nat.succ|True|True.intro|False|Bool|Bool.false|Bool.true|And|And.intro|Iff|Iff.intro|Nonempty|Nonempty.intro|OfNat|OfNat.mk|Quot|Quot.mk|Quot.lift|Quot.ind)
+    Eq|Eq.refl|Eq.rec|Nat|Nat.zero|Nat.succ|Nat.rec|True|True.intro|False|Bool|Bool.false|Bool.true|Bool.rec|And|And.intro|Iff|Iff.intro|Nonempty|Nonempty.intro|OfNat|OfNat.mk|Quot|Quot.mk|Quot.lift|Quot.ind)
       reject "reserved primitive name $name" ;;
   esac
   local universes: number[] = "${entry[levelParams]}"
@@ -134,8 +135,7 @@ function verify_declaration(tag: string, entry: Record<string, unknown>): boolea
     axiom)
       [[ "${entry[isUnsafe]}" == false ]] || reject "unsafe axiom $name"
       verify_axiom_signature "$name" "${entry[type]}" "${universes[*]}"
-      # Even a correctly shaped Quot.sound uses unsupported quotient primitives.
-      [[ "$name" != Quot.sound ]] || reject "unsupported quotient axiom Quot.sound"
+      [[ "$name" != Quot.sound || "$quotientStage" == 4 ]] || reject "Quot.sound requires the complete quotient package"
       ;;
     def) [[ "${entry[safety]}" == safe ]] || reject "unsafe definition $name" ;;
     opaque) [[ "${entry[isUnsafe]}" == false ]] || reject "unsafe opaque $name" ;;
@@ -168,9 +168,15 @@ export function verify(limit: number, verbosity: string): boolean {
   naturalName=0
   theoremCount=0
   axiomCount=0
+  quotientStage=0
   for record in "${declarations[@]}"; do
     local tag: string = "${record%% *}"
     local payload: string = "${record#* }"
+    if [[ "$tag" == quot ]]; then
+      register_quotient "$payload"
+      continue
+    fi
+    (( quotientStage == 0 || quotientStage == 4 )) || reject "incomplete quotient package"
     if [[ "$tag" == inductive ]]; then
       register_inductive "$payload"
       continue
@@ -181,5 +187,6 @@ export function verify(limit: number, verbosity: string): boolean {
       echo "Checked $tag ${names[${entry[name]}]}"
     fi
   done
+  (( quotientStage == 0 || quotientStage == 4 )) || reject "incomplete quotient package"
   echo "Checked $theoremCount theorem(s), $axiomCount axiom assumption(s)"
 }

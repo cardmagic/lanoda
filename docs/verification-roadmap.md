@@ -1,0 +1,118 @@
+# Large-proof verification milestones
+
+The goal is independent checking in Lucash of a complete, precisely identified
+Lean export and its intended statements. Lean and other checkers are useful
+oracles for generating fixtures and differential tests, never substitutes for
+Lanoda's verification result. This is a work in progress, not a claim that
+Lanoda verifies the Riemann Hypothesis (RH).
+
+## Pinned target
+
+Andrew Sutherland's [verification report](https://math.mit.edu/~drew/shortgrh/)
+identifies the compact export of [grh-lean](https://github.com/lsernau/grh-lean)
+commit `72fead10`, Lean 4.35.0, Mathlib `56a00585`. The reported challenge
+includes Mathlib's `RiemannHypothesis` and four additional universally quantified
+zeta/Dirichlet L-function statements. The target is the full statement, not a
+finite-height calculation. The report records only the three standard axioms.
+Lanoda has not independently checked these final proof terms or their statements.
+
+| Input | Uncompressed bytes | Declaration records | SHA-256 (uncompressed) |
+|---|---:|---:|---|
+| [Compact solution](https://math.mit.edu/~drew/shortgrh/compact-solution.ndjson.zst) | 5,172,274,528 | 204,583 | `ab7b4223b9bd748a1aa68bdb63afb6d6264121fc834aadba7ba3d3796c32115b` |
+| [Challenge](https://math.mit.edu/~drew/shortgrh/challenge.ndjson.zst) | 354,827,875 | 52,173 | `20eb99a04b40f6afe1b44931e7ee82b15208542517dc588ace9634acffc41694` |
+
+Both are NDJSON 3.1.0 (Lean `eb6cafb7290e8bd5f2937522d8d804f58f02bafc`).
+[Exporter format](https://github.com/leanprover/lean4export/blob/v4.35.0/format_ndjson.md).
+The published compact solution and challenge compressed files are roughly 664 MB
+and 47 MB. Full inputs must be authenticated by their uncompressed digest before
+an end-to-end check; a downloaded prefix cannot authenticate the full file.
+
+## Empirical milestones
+
+On a small 64 KiB HTTP range sample from the compact solution, the previous
+checker at `0fd385c` stopped at record 65 (`Quot.type`). The current checker
+independently admits the complete declaration prefix through record 121:
+
+```
+Parsed: 26 names, 87 expressions, 4 levels, 5 declaration records
+Checked 0 theorem(s), 0 axiom assumption(s)
+Verified: 87 expressions (+0), 4 levels (+0), 180 fuel used
+```
+
+The prefix is exactly 6,301 bytes with SHA-256
+`34f325afef758de761141af185eb69818794d4da4f9d30bcd580a7abca275410`.
+Given a local verified full export, extract this small reproducible checkpoint
+with `head -n 121 compact-solution.ndjson > prefix.ndjson`, check the digest,
+and run `lucash scripts/measure-export.lsh prefix.ndjson`. Do not download the
+entire export merely to reproduce the small test. The next declaration, a
+`Zero` inductive at record 150, is rejected. At record 253 the first unsupported
+projection is `HAdd` field 0. The accepted prefix has **zero theorems**; it only
+establishes a portion of format and kernel primitive compatibility.
+
+The checked-in genuine Lean 4.34.0 fixtures exercise Eq transport, dependent
+Nat induction, Boolean and natural recursor computation, and quotient
+computation. `audit-quotientSound.ndjson` additionally verifies a theorem with
+one explicitly reported assumption. Synthetic adversarial tests reject forged
+signatures and false proofs; no general recursor rule is accepted from input.
+
+Use `scripts/measure-export.lsh` to measure accepted proof DAG growth, declaration
+counts, and fuel. Example retained expression counts on Lucash 0.5.1, comparing
+the previous checker at `0fd385c` and this stage (same fixture):
+
+| Real fixture | Input expressions | Previous after checking | Current after checking |
+|---|---:|---:|---:|
+| `audit-choiceWitness` | 35 | 64 | 50 |
+| `audit-usePropext` | 97 | 160 | 146 |
+| `audit-zeroEq` | 144 | 312 | 275 |
+| `audit-succEq` | 149 | 358 | 312 |
+
+Reusing unchanged nodes avoids some allocation, but it is not general DAG
+memoization, a streaming verifier or a memory bound. On the previous checker,
+a synthetic control appending 50 valid simple proof declarations with shared
+term DAGs to `composition.ndjson` took 1.28 seconds and about 17 MiB peak RSS;
+adding 1,000 unused name records took about 0.38 seconds. This deliberately
+small non-Mathlib workload says nothing reliable about full-proof runtime or
+memory. The published report gives much faster independent-checker results on
+substantial hardware, including compact `lean4lean` around 29 minutes and 7 GB.
+The current all-records-in-memory representation, 999,999 maximum total fuel,
+recursion limit and limited supported constructs prevent a full check today.
+
+## Acceptance ladder
+
+Every milestone needs actual exporter-produced positives, independently
+constructed or mutated negatives, deterministic exit status, full strong checks
+and Lest suite. A proof with an unsupported construct should fail, not be skipped.
+
+1. **Primitive kernel bootstrap (this stage):** exact approved axiom signatures,
+   canonical quotient declarations and eliminator computations, small fixed
+   Prelude inductives and recursors. Actual compact prefix checks through 121.
+2. **First Mathlib dependency closure:** validate inductive types and constructors
+   with positivity, universe restrictions, parameters, indices, field typing and
+   generated eliminator signatures/rules. Implement general checked projections,
+   termination/recursors and dependent transport, starting with `Zero`, `Add` and
+   `HAdd`; exercise real exports and adversarial counterfeit rules. Extend prefix
+   verification only at declaration boundaries; separately verify a small genuine
+   Mathlib theorem and its complete dependency closure with no unsupported terms.
+3. **Core conversions:** proof irrelevance, function/structure eta, universe
+   equivalence and Lean's literal computations. Cross-check genuine and crafted
+   cases against the independent reference kernel. Refuse unknown declarations,
+   unsafe constants, malformed DAG references and unapproved axioms.
+4. **Scalable checking:** profile many increasing declaration-closed exports
+   under explicit time/RSS/disk budgets; introduce DAG sharing, safe memoization
+   and per-declaration budgets or persistent checked state without skipping any
+   checks. Measure peak RSS, elapsed time and checked declaration count. Establish
+   a bounded 1 MB, 10 MB, 100 MB and then 1 GB benchmark before permitting full-size
+   resources. Eliminate quadratic copies and verify replay consistency after
+   interrupted runs. Never load a multi-GB artifact on a machine without measured
+   headroom.
+5. **Statement comparator:** parse the pinned challenge separately, requiring
+   exact statement identity modulo only kernel-valid equivalence and validated
+   dependency definitions. Challenge placeholders are not accepted as axioms in
+   the solution. Negative tests must reject renamed or weakened statements,
+   missing/extra target theorems, changed definitions, and disallowed axioms.
+6. **Final acceptance:** both pinned source hashes and full artifact digests
+   verified; every declaration of the complete solution checked; all five exact
+   challenge statements matched; only the three exact approved axiom signatures
+   reported. Record full tool versions, wall time, peak RSS, theorem/declaration
+   counts, hashes, and exit status. A timeout, skipped proof, accepted prefix or
+   external checker's success is not completion.

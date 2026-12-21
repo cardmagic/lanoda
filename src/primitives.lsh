@@ -12,8 +12,16 @@ function describe_type(index: number, universe: string): boolean {
     sort)
       case "${levelKind[left]}" in
         param)
-          [[ "${levelLeft[left]}" == "$universe" ]] || reject "unexpected universe"
-          tokens+=(sort:Sort)
+          if [[ "$universe" == *" "* ]]; then
+            case "${levelLeft[left]}" in
+              "${universe%% *}") tokens+=(sort:Sort1) ;;
+              "${universe#* }") tokens+=(sort:Sort2) ;;
+              *) reject "unexpected universe" ;;
+            esac
+          else
+            [[ "${levelLeft[left]}" == "$universe" ]] || reject "unexpected universe"
+            tokens+=(sort:Sort)
+          fi
           ;;
         zero) tokens+=(sort:Prop) ;;
         succ)
@@ -32,8 +40,17 @@ function describe_type(index: number, universe: string): boolean {
       local argument: string = "${second[index]}"
       if [[ -n "$argument" ]]; then
         [[ -n "$universe" && "$argument" =~ ^[0-9]+$ ]] || reject "unexpected universe argument"
-        [[ "${levelKind[argument]}" == param && "${levelLeft[argument]}" == "$universe" ]] || reject "wrong universe"
-        tokens+=("universe-const:${names[left]}")
+        [[ "${levelKind[argument]}" == param ]] || reject "wrong universe"
+        if [[ "$universe" == *" "* ]]; then
+          case "${levelLeft[argument]}" in
+            "${universe%% *}") tokens+=("universe-const1:${names[left]}") ;;
+            "${universe#* }") tokens+=("universe-const2:${names[left]}") ;;
+            *) reject "wrong universe" ;;
+          esac
+        else
+          [[ "${levelLeft[argument]}" == "$universe" ]] || reject "wrong universe"
+          tokens+=("universe-const:${names[left]}")
+        fi
       else
         tokens+=("const:${names[left]}")
       fi
@@ -63,6 +80,7 @@ function register(entry: Record<string, unknown>, expected: string, universe: st
 export function register_inductive(group: Record<string, unknown>): boolean {
   local types: Record<string, unknown>[] = "${group[types]}"
   local constructors: Record<string, unknown>[] = "${group[ctors]}"
+  local recursors: Record<string, unknown>[] = "${group[recs]}"
   [[ "${#types[@]}" == 1 ]] || reject "unsupported mutual inductive"
   local base: Record<string, unknown> = "${types[0]}"
   local identifier: number = "${base[name]}"
@@ -74,11 +92,27 @@ export function register_inductive(group: Record<string, unknown>): boolean {
       register "${constructors[0]}" Nat.zero "" const:Nat
       register "${constructors[1]}" Nat.succ "" "forallE const:Nat const:Nat"
       naturalName="$identifier"
+      for member in "${recursors[@]}"; do
+        local recursor: Record<string, unknown> = "$member"
+        if [[ "${names[${recursor[name]}]}" == Nat.rec ]]; then
+          local levels: number[] = "${recursor[levelParams]}"
+          [[ "${#levels[@]}" == 1 ]] || reject "invalid Nat.rec universes"
+          register "$member" Nat.rec "${levels[0]}" "forallE forallE const:Nat sort:Sort forallE app bvar:0 const:Nat.zero forallE forallE const:Nat forallE app bvar:2 bvar:0 app bvar:3 app const:Nat.succ bvar:1 forallE const:Nat app bvar:3 bvar:0"
+        fi
+      done
       ;;
     Eq)
       [[ "${#constructors[@]}" == 1 && "${#universes[@]}" == 1 ]] || reject "invalid Eq group"
       register "${types[0]}" Eq "${universes[0]}" "forallE sort:Sort forallE bvar:0 forallE bvar:1 sort:Prop"
       register "${constructors[0]}" Eq.refl "${universes[0]}" "forallE sort:Sort forallE bvar:0 app app app universe-const:Eq bvar:1 bvar:0 bvar:0"
+      for member in "${recursors[@]}"; do
+        local recursor: Record<string, unknown> = "$member"
+        if [[ "${names[${recursor[name]}]}" == Eq.rec ]]; then
+          local levels: number[] = "${recursor[levelParams]}"
+          [[ "${#levels[@]}" == 2 && "${levels[0]}" != "${levels[1]}" ]] || reject "invalid Eq.rec universes"
+          register "$member" Eq.rec "${levels[*]}" "forallE sort:Sort2 forallE bvar:0 forallE forallE bvar:1 forallE app app app universe-const2:Eq bvar:2 bvar:1 bvar:0 sort:Sort1 forallE app app bvar:0 bvar:1 app app universe-const2:Eq.refl bvar:2 bvar:1 forallE bvar:3 forallE app app app universe-const2:Eq bvar:4 bvar:3 bvar:0 app app bvar:3 bvar:1 bvar:0"
+        fi
+      done
       ;;
     True)
       [[ "${#constructors[@]}" == 1 ]] || reject "invalid True constructors"
@@ -94,6 +128,14 @@ export function register_inductive(group: Record<string, unknown>): boolean {
       register "${types[0]}" Bool "" sort:Type
       register "${constructors[0]}" Bool.false "" const:Bool
       register "${constructors[1]}" Bool.true "" const:Bool
+      for member in "${recursors[@]}"; do
+        local recursor: Record<string, unknown> = "$member"
+        if [[ "${names[${recursor[name]}]}" == Bool.rec ]]; then
+          local levels: number[] = "${recursor[levelParams]}"
+          [[ "${#levels[@]}" == 1 ]] || reject "invalid Bool.rec universes"
+          register "$member" Bool.rec "${levels[0]}" "forallE forallE const:Bool sort:Sort forallE app bvar:0 const:Bool.false forallE app bvar:1 const:Bool.true forallE const:Bool app bvar:3 bvar:0"
+        fi
+      done
       ;;
     And)
       [[ "${#constructors[@]}" == 1 ]] || reject "invalid And constructors"

@@ -52,23 +52,20 @@ it "rejects a real projection outside the supported numeral structure" do
   expect "$stderr" to-contain "proj"
 done
 
-it "rejects the unsupported real quotient declaration" do
-  run -1 { lucash bin/lanoda.lsh fixtures/audit-quotientSound.ndjson }
-  expect "$stderr" to-contain "unsupported declaration quot"
+it "checks the real quotient proof and reports its exact axiom" do
+  run -0 { lucash bin/lanoda.lsh --verbose fixtures/audit-quotientSound.ndjson }
+  expect "$output" to-contain "Checked thm quotientSound"
+  expect "$output" to-contain "Checked 1 theorem(s), 1 axiom assumption(s)"
+  expect "$stderr" to-contain "Assumption: Quot.sound"
 done
 
-# Preserve the real axiom expression DAG but omit quotient declarations, which
-# the parser deliberately rejects. This tests only the structural matcher, not
-# admission of an unimplemented quotient into the kernel.
+# Independently verify the exact emitted axiom signature.
 function check_exported_quot_signature(path: string): boolean {
   parse_export "$path"
   reset_fuel 50000
   verify_axiom_signature Quot.sound 101 "11"
 }
 
-it "matches the genuine exported Quot.sound signature without admitting quotients" do
-  local scratch: string = "$(mktemp)"
-  awk '/^\{"quot":/{next} {print} /^\{"axiom":/{exit}' fixtures/audit-quotientSound.ndjson > "$scratch"
-  run -0 { check_exported_quot_signature "$scratch" }
-  rm -f "$scratch"
+it "matches the genuine exported Quot.sound signature" do
+  run -0 { check_exported_quot_signature fixtures/audit-quotientSound.ndjson }
 done

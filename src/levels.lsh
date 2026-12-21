@@ -41,6 +41,10 @@ export function instantiate_level(index: number, parameters: string, arguments: 
         instantiate_level "$right" "$parameters" "$arguments"
         right="$resultId"
       fi
+      if [[ "$replacement" == "${levelLeft[index]}" && "$right" == "${levelRight[index]:-0}" ]]; then
+        resultId="$index"
+        return 0
+      fi
       level "${levelKind[index]}" "$replacement" "$right"
       ;;
     *) reject "unknown level" ;;

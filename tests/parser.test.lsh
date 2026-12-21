@@ -26,24 +26,20 @@ it "rejects malformed JSON and string indices" do
   done
 done
 
-it "rejects unsupported expression and quotient records with clear errors" do
-  for tag in proj strVal mdata quot; do
+it "rejects unsupported expression records with clear errors" do
+  for tag in proj strVal mdata; do
     local record: string = ""
     case "$tag" in
       proj) record='{"ie":2,"proj":{"typeName":1,"idx":0,"struct":0}}' ;;
       strVal) record='{"ie":2,"strVal":"hello"}' ;;
       mdata) record='{"ie":2,"mdata":{"expr":0,"data":{}}}' ;;
-      quot) record='{"quot":{"name":1,"levelParams":[],"type":0,"kind":"type"}}' ;;
     esac
     local scratch: string = "$(mktemp)"
     cat fixtures/parser.ndjson > "$scratch"
     echo "$record" >> "$scratch"
     run -1 { parse_export "$scratch" }
     rm -f "$scratch"
-    case "$tag" in
-      quot) expect "$stderr" to-contain "unsupported declaration quot" ;;
-      *) expect "$stderr" to-contain "unsupported expression $tag" ;;
-    esac
+    expect "$stderr" to-contain "unsupported expression $tag"
   done
 done
 

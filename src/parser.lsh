@@ -141,7 +141,7 @@ function read_declaration(tag: string, payload: string): boolean {
     for item in "${parameters[@]}"; do
       reference "$item" "${#names[@]}"
     done
-    if [[ "$tag" != axiom ]]; then
+    if [[ "$tag" != axiom && "$tag" != quot ]]; then
       local members: number[] = "${fields[all]}"
       [[ "${members[*]}" == "${fields[name]}" ]] || invalid "unsupported mutual declaration"
       reference "${fields[value]}" "${#kind[@]}"
@@ -175,8 +175,7 @@ function read_record(row: IndexedName | Level | Atom | Compound | Declaration | 
   [[ -n "$tag" ]] || invalid "missing record tag"
   if [[ "${#row[@]}" == 1 ]]; then
     case "$tag" in
-      def|thm|opaque|axiom|inductive) read_declaration "$tag" "${row[$tag]}"; return ;;
-      quot) invalid "unsupported declaration quot" ;;
+      def|thm|opaque|axiom|inductive|quot) read_declaration "$tag" "${row[$tag]}"; return ;;
     esac
   fi
   [[ "${#row[@]}" == 2 ]] || invalid "unsupported record $tag"

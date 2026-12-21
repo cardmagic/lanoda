@@ -62,22 +62,28 @@ including malformed JSON.
   cases and comparing maxima of successor offsets. A comparison supports
   up to six distinct parameters.
 * Supported inductive groups are `Eq`, `Nat`, `True`, `False`, `Bool`, `And`,
-  `Iff`, `Nonempty` and `OfNat`. The checker validates the exact types and
-  constructor signatures, rejects repeated/reserved declarations and never
-  registers recursors or their rules. The only implemented projection is field
-  0 of the validated `OfNat` structure, used by Lean's elaborated natural
-  numerals. Other projections, general inductives, recursion, quotients,
-  string literals, metadata expressions, η reduction and proof irrelevance
-  are unsupported. The parser reports unsupported records explicitly.
+  `Iff`, `Nonempty` and `OfNat`. The checker validates exact types and
+  constructor signatures and rejects repeated/reserved declarations. Only
+  exact `Nat.rec`, `Bool.rec` and `Eq.rec` signatures are registered, with
+  built-in checked constructor reductions; exporter-provided rewrite rules
+  are ignored. `Eq.ndrec` works as an ordinary checked definition. The only
+  implemented projection is field 0 of the validated `OfNat` structure.
+  Other projections, general inductives and recursors, string literals,
+  metadata expressions, η reduction and proof irrelevance are unsupported.
   Valid Lean exports can fail.
+* The four canonical quotient declarations (`Quot`, `Quot.mk`, `Quot.lift`,
+  `Quot.ind`) must have exact signatures and universe parameters, be in order,
+  and form a complete package. The two eliminators reduce only on an actual
+  saturated `Quot.mk` constructor in a well-typed application. Neutral major
+  premises remain stuck; no supplied reduction rules are trusted.
 * **Axioms are assumptions.** The checker pins the exact Lean 4.34.0 signatures
   of `propext`, `Classical.choice` and `Quot.sound`, including the number and
   positions of universe parameters. It compares expression structure and
   universe arguments, not just names; binder names and the name of the one
   bound universe parameter may differ. It also checks the admitted type and
-  reports the name and type index on stderr. `propext` and `Classical.choice`
-  can be admitted; even a matching `Quot.sound` is rejected because the
-  quotient primitives are not implemented. Inspect all reported assumptions.
+  reports the name and type index on stderr. All three may be admitted after
+  signature and type checks; `Quot.sound` additionally requires the complete
+  canonical quotient package. Inspect all reported assumptions.
 * The input subset uses ordinary name components, decimal natural literals,
   indices of up to eight decimal digits, numeric name components of up to ten
   digits (including Lean's hygienic binder names), and bounded kernel work.
@@ -97,7 +103,7 @@ full suite with `lvx lest tests`. For a focused run use `lucash tests/tc.test.ls
 | --- | --- |
 | Function and contract types, literal preconditions | Static checks by `lsc` |
 | Child indices, positive fuel, axiom names | Runtime contracts in `src/guards.lsh` |
-| Exact axiom/primitive signatures and restricted projections | Runtime checks and positive and adversarial negative tests; not statically proven |
+| Exact axiom/primitive signatures, restricted projections and reductions | Runtime checks and positive and adversarial negative tests; not statically proven |
 | Shift and decrement bounds | Runtime contracts in `src/debruijn.lsh` on the computed indices |
 | Substitution, level comparison, reduction and proof checking | Positive and negative tests |
 | Z3 proofs | Unavailable on 0.5.0 |
@@ -143,7 +149,7 @@ synthetic.
 The additional audit fixtures in `fixtures/Audit.lean` are produced by the
 same exact Lean and exporter versions. They cover real hygienic names,
 numerals, Prelude inductives and valid axiom signatures, as well as deliberately
-unsupported constructs. From the exporter checkout used above:
+unsupported projections. From the exporter checkout used above:
 
 ```sh
 cp "$fixtures/Audit.lean" .
@@ -155,9 +161,41 @@ done
 LEAN_PATH=. lake env .lake/build/bin/lean4export Audit -- stringRefl > audit-stringRefl.ndjson
 ```
 
-The last export is much larger and is not checked in. Lanoda rejects it;
+The recursor and quotient computation exports use the same toolchain:
+
+```sh
+cp "$fixtures/Recursors.lean" "$fixtures/Quotient.lean" .
+lean -o Recursors.olean Recursors.lean
+lean -o Quotient.olean Quotient.lean
+for file in "$fixtures"/rec-*.ndjson "$fixtures"/quot-*.ndjson; do
+  leaf="${file##*/}"
+  declaration="${leaf#*-}"
+  declaration="${declaration%.ndjson}"
+  case "$leaf" in rec-*) module=Recursors;; quot-*) module=Quotient;; esac
+  LEAN_PATH=. lake env .lake/build/bin/lean4export "$module" -- "$declaration" > "$leaf"
+  cmp "$leaf" "$file"
+done
+```
+
+The string export is much larger and is not checked in. Lanoda rejects it;
 the tests also exercise a small explicit `strVal` record and a forged
 `propext` axiom intended to prove an arbitrary proposition.
+
+## Measure an export
+
+```sh
+lucash scripts/measure-export.lsh fixtures/rec-natRecTwenty.ndjson 999999
+# macOS: include elapsed time and peak resident memory
+/usr/bin/time -l lucash scripts/measure-export.lsh fixtures/audit-succEq.ndjson
+# Linux: use /usr/bin/time -v instead
+```
+
+The measurement entry point reports parsed and retained DAG sizes, actual
+proof-checking verdict and kernel fuel spent. A rejected proof remains a
+failure. See the [staged large-proof verification plan](docs/verification-roadmap.md)
+for measured baselines and remaining acceptance gates. Lanoda has not checked
+the Riemann Hypothesis proof; small examples and a declaration-only prefix are
+not a proof of the theorem.
 
 ## License
 

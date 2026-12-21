@@ -1,0 +1,77 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+
+it "checks real Lean Nat and Bool recursor exports" do
+  for theorem in natRecZero natRecSucc natRecLiteral natRecTwenty natRecBigPredecessor natInduction boolRecFalse boolRecTrue; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/rec-$theorem.ndjson" }
+    expect "$output" to-contain "1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+it "rejects forged recursor signatures, regardless of matching names" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"nfields":1,"rhs":72}],"type":58/"nfields":1,"rhs":72}],"type":43/' fixtures/rec-natRecSucc.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "wrong signature for Nat.rec"
+  sed 's/"nfields":0,"rhs":88}],"type":82/"nfields":0,"rhs":88}],"type":73/' fixtures/rec-boolRecTrue.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "wrong signature for Bool.rec"
+  rm -f "$scratch"
+done
+
+it "ignores tampered exporter rules and uses kernel iota reductions" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"nfields":1,"rhs":72/"nfields":1,"rhs":61/' fixtures/rec-natRecSucc.ndjson > "$scratch"
+  run -0 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$output" to-contain "1 theorem(s), 0 axiom assumption(s)"
+  # Even with a forged rule, the same proof cannot establish a false result.
+  sed 's/"nfields":1,"rhs":72/"nfields":1,"rhs":61/; s/"arg":95,"fn":97/"arg":46,"fn":97/' fixtures/rec-natRecSucc.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "type mismatch"
+  sed 's/"nfields":0,"rhs":88/"nfields":0,"rhs":85/; s/"arg":106,"fn":109/"arg":46,"fn":109/' fixtures/rec-boolRecTrue.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "type mismatch"
+  rm -f "$scratch"
+done
+
+it "does not trust constructor or recursor index metadata" do
+  local scratch: string = "$(mktemp)"
+  # The name/type of every constructor is validated; metadata cannot change
+  # the independently implemented kernel rules for Nat.succ and Nat.zero.
+  sed 's/"cidx":1,"induct":15/"cidx":0,"induct":15/; s/"ctor":17,"nfields":1/"ctor":16,"nfields":0/' fixtures/rec-natRecSucc.ndjson > "$scratch"
+  run -0 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$output" to-contain "1 theorem(s), 0 axiom assumption(s)"
+  sed 's/"cidx":1,"induct":15/"cidx":0,"induct":15/; s/"ctor":17,"nfields":1/"ctor":16,"nfields":0/; s/"arg":95,"fn":97/"arg":46,"fn":97/' fixtures/rec-natRecSucc.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "type mismatch"
+  rm -f "$scratch"
+done
+
+it "checks dependent equality transport and Eq.ndrec definitions" do
+  for theorem in eqRecRefl eqRecDependent eqNdrecRefl eqTransport eqRecNeutral; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/rec-$theorem.ndjson" }
+    expect "$output" to-contain "1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+it "rejects forged Eq.rec signatures and swapped or repeated universes" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"rhs":41}],"type":37/"rhs":41}],"type":12/' fixtures/rec-eqRecRefl.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "wrong signature for Eq.rec"
+  sed 's/"levelParams":\[11,2\],"name":10/"levelParams":[2,11],"name":10/' fixtures/rec-eqRecRefl.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "wrong signature for Eq.rec"
+  sed 's/"levelParams":\[11,2\],"name":10/"levelParams":[11,11],"name":10/' fixtures/rec-eqRecRefl.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "invalid Eq.rec universes"
+  rm -f "$scratch"
+done
+
+it "does not reduce a neutral equality proof, even with forged K metadata" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"arg":97,"fn":98/"arg":46,"fn":98/; s/"rhs":41/"rhs":12/' fixtures/rec-eqRecNeutral.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "type mismatch"
+  rm -f "$scratch"
+done
