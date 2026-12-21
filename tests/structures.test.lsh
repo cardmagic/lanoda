@@ -8,11 +8,11 @@ it "checks plain and multiple-universe dependent structure projections" do
   done
 done
 
-it "allows direct recursive constructors and Prop families but rejects multifield projections" do
+it "allows direct recursive constructors, Prop families and multifield projections" do
   run -0 { lucash bin/lanoda.lsh fixtures/struct-recursiveBox.ndjson }
   expect "$output" to-contain "1 theorem(s), 0 axiom assumption(s)"
-  run -1 { lucash bin/lanoda.lsh fixtures/struct-multiField.ndjson }
-  expect "$stderr" to-contain "unsupported projection"
+  run -0 { lucash bin/lanoda.lsh fixtures/struct-multiField.ndjson }
+  expect "$output" to-contain "1 theorem(s), 0 axiom assumption(s)"
   run -0 { lucash bin/lanoda.lsh fixtures/struct-propBox.ndjson }
   expect "$output" to-contain "1 theorem(s), 0 axiom assumption(s)"
 done

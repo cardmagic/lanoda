@@ -50,12 +50,27 @@ it "rejects an OfNat projection of a different field or type" do
   local scratch: string = "$(mktemp)"
   sed 's/"proj":{"idx":0,/"proj":{"idx":1,/' fixtures/audit-zeroEq.ndjson > "$scratch"
   run -1 { lucash bin/lanoda.lsh "$scratch" }
-  expect "$stderr" to-contain "unsupported expression proj"
+  expect "$stderr" to-contain "projection field out of bounds"
   sed 's/"struct":1,"typeName":23/"struct":1,"typeName":15/' fixtures/audit-zeroEq.ndjson > "$scratch"
   run -1 { lucash bin/lanoda.lsh "$scratch" }
   expect "$stderr" to-contain "unsupported projection"
   sed 's/"struct":1,"typeName":23/"struct":2,"typeName":23/' fixtures/audit-zeroEq.ndjson > "$scratch"
   run -1 { lucash bin/lanoda.lsh "$scratch" }
   expect "$stderr" to-contain "invalid structure projection"
+  rm -f "$scratch"
+done
+
+it "checks exact empty proposition elimination into arbitrary sorts" do
+  for theorem in falseElimination falseEliminationType; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/primitive-$theorem.ndjson" }
+    expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+it "rejects a forged False.rec signature rather than trusting its name" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"rules":\[\],"type":8/"rules":[],"type":7/' fixtures/primitive-falseElimination.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "wrong signature for False.rec"
   rm -f "$scratch"
 done

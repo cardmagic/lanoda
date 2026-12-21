@@ -122,6 +122,16 @@ export function register_inductive(group: Record<string, unknown>): boolean {
     False)
       [[ "${#constructors[@]}" == 0 ]] || reject "invalid False constructors"
       register "${types[0]}" False "" sort:Prop
+      # Empty proposition elimination into any sort has no constructor
+      # computation rule. Register only the exact canonical dependent type.
+      for member in "${recursors[@]}"; do
+        local recursor: Record<string, unknown> = "$member"
+        if [[ "${names[${recursor[name]}]}" == False.rec ]]; then
+          local levels: number[] = "${recursor[levelParams]}"
+          [[ "${#levels[@]}" == 1 && "${levels[0]}" != 0 ]] || reject "invalid False.rec universes"
+          register "$member" False.rec "${levels[0]}" "forallE forallE const:False sort:Sort forallE const:False app bvar:1 bvar:0"
+        fi
+      done
       ;;
     Bool)
       [[ "${#constructors[@]}" == 2 ]] || reject "invalid Bool constructors"

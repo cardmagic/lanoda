@@ -7,12 +7,12 @@ import { verify } from "../src/tc.lsh"
 declare -ga kind levelKind names declarations
 declare -gi remaining
 
-if (( $# < 1 || $# > 2 )); then
-  echo 'Usage: lucash scripts/measure-export.lsh FILE [FUEL]' >&2
+if (( $# < 1 || $# > 3 )) || [[ "${3:-}" != "" && "${3:-}" != --trace ]]; then
+  echo 'Usage: lucash scripts/measure-export.lsh FILE [FUEL] [--trace]' >&2
   exit 2
 fi
 
-function measure(path: string, fuel: string): boolean {
+function measure(path: string, fuel: string, verbosity: string): boolean {
   if [[ ! "$fuel" =~ ^[1-9][0-9]{0,5}$ ]]; then
     echo 'Expected a positive fuel limit up to 999999' >&2
     exit 2
@@ -22,8 +22,10 @@ function measure(path: string, fuel: string): boolean {
   local inputExpressions: number = "${#kind[@]}"
   local inputLevels: number = "${#levelKind[@]}"
   printf 'Parsed: %s names, %s expressions, %s levels, %s declaration records\n' "${#names[@]}" "$inputExpressions" "$inputLevels" "${#declarations[@]}"
-  verify "$fuel" quiet
+  verify "$fuel" "$verbosity"
   printf 'Verified: %s expressions (+%s), %s levels (+%s), %s fuel used\n' "${#kind[@]}" "$(( ${#kind[@]} - inputExpressions ))" "${#levelKind[@]}" "$(( ${#levelKind[@]} - inputLevels ))" "$(( fuel - remaining ))"
 }
 
-measure "$1" "${2:-50000}"
+var verbosity: string = "quiet"
+[[ "${3:-}" != --trace ]] || verbosity="trace"
+measure "$1" "${2:-50000}" "$verbosity"

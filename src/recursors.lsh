@@ -3,14 +3,15 @@ import { spend } from "./budget.lsh"
 import { node } from "./expr.lsh"
 import { equal_levels } from "./levels.lsh"
 
-declare -ga names signatures parameters kind first second
+declare -ga names signatures parameters kind first second genericRecConstructors genericRecParams genericCtorFields genericCtorRecursive
 declare -gi resultId
 
 # A recursor is trusted only after its exact signature was registered from
 # the matching canonical inductive. Never consult exported reduction rules.
 function recursor_head(application: number): boolean {
   local spine: number = "$application"
-  for slot in 1 2 3 4 5 6; do
+  local slot: number = 0
+  for ((slot=1; slot<=200; slot++)); do
     spend
     [[ "${kind[spine]}" == app ]] || return 1
     spine="${first[spine]}"
@@ -26,7 +27,15 @@ function recursor_head(application: number): boolean {
         [[ "$slot" == 6 && "${parameters[identifier]}" =~ ^[0-9]+\ [0-9]+$ &&
           "${second[spine]}" =~ ^[0-9]+\ [0-9]+$ ]] || return 1
         ;;
-      *) return 1 ;;
+      *)
+        [[ -n "${genericRecParams[identifier]}" ]] || return 1
+        local -a constructors required supplied
+        read -r -a constructors <<< "${genericRecConstructors[identifier]}"
+        read -r -a required <<< "${parameters[identifier]}"
+        read -r -a supplied <<< "${second[spine]}"
+        [[ "$slot" == "$((${genericRecParams[identifier]}+${#constructors[@]}+2))" &&
+           "${#required[@]}" == "${#supplied[@]}" ]] || return 1
+        ;;
     esac
     resultId="$spine"
     return 0
@@ -47,12 +56,73 @@ function is_constructor(index: number, expected: string): boolean {
     -z "${second[index]}" ]]
 }
 
+function reduce_generic_rec(application: number, major: number, head: number): boolean {
+  local recIdentifier: number = "${first[head]}"
+  local -a constructors recArguments majorArguments recursivePositions recLevels constructorLevels
+  read -r -a constructors <<< "${genericRecConstructors[recIdentifier]}"
+  local paramCount: number = "${genericRecParams[recIdentifier]}"
+  local spine: number = "$application"
+  local genericPosition: number = 0
+  for ((genericPosition=0; genericPosition<paramCount+${#constructors[@]}+2; genericPosition++)); do
+    spend
+    recArguments+=("${second[spine]}")
+    spine="${first[spine]}"
+  done
+
+  spine="$major"
+  # Peel the constructor spine, never accepting over- or underapplication.
+  while [[ "${kind[spine]}" == app ]]; do
+    spend
+    (( ${#majorArguments[@]} < 198 )) || return 1
+    majorArguments+=("${second[spine]}")
+    spine="${first[spine]}"
+  done
+  [[ "${kind[spine]}" == const ]] || return 1
+  local constructor: number = "${first[spine]}"
+  local minorPosition: number = -1
+  for genericPosition in "${!constructors[@]}"; do
+    if [[ "${constructors[genericPosition]}" == "$constructor" ]]; then
+      minorPosition="$genericPosition"
+      break
+    fi
+  done
+  (( minorPosition >= 0 )) || return 1
+  [[ -n "${signatures[constructor]}" ]] || return 1
+  local fieldCount: number = "${genericCtorFields[constructor]}"
+  (( ${#majorArguments[@]} == paramCount+fieldCount )) || return 1
+  read -r -a recursivePositions <<< "${genericCtorRecursive[constructor]}"
+  read -r -a recLevels <<< "${second[head]}"
+  read -r -a constructorLevels <<< "${second[spine]}"
+  (( ${#recLevels[@]} == ${#constructorLevels[@]}+1 )) || return 1
+  for genericPosition in "${!constructorLevels[@]}"; do
+    spend
+    equal_levels "${recLevels[genericPosition+1]}" "${constructorLevels[genericPosition]}" || return 1
+  done
+  local selected: number = "${recArguments[${#constructors[@]}-minorPosition]}"
+  for ((genericPosition=0; genericPosition<fieldCount; genericPosition++)); do
+    spend
+    node app "$selected" "${majorArguments[fieldCount-1-genericPosition]}"
+    selected="$resultId"
+  done
+  for genericPosition in "${recursivePositions[@]}"; do
+    spend
+    node app "${first[application]}" "${majorArguments[fieldCount-1-genericPosition]}"
+    node app "$selected" "$resultId"
+    selected="$resultId"
+  done
+  resultId="$selected"
+}
+
 # Caller first weak-head normalizes the major premise. Return 1 for an
 # unsupported/neutral major; only exact checked kernel recursors reduce.
 export function reduce_recursor(application: number, major: number): boolean {
   recursor_head "$application" || return 1
   local head: number = "$resultId"
   local identifier: number = "${first[head]}"
+  if [[ -n "${genericRecParams[identifier]}" ]]; then
+    reduce_generic_rec "$application" "$major" "$head"
+    return
+  fi
   local prefix: number = "${first[application]}"
   local earlier: number = "${first[prefix]}"
   if [[ "${names[identifier]}" == Eq.rec ]]; then

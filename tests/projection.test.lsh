@@ -5,6 +5,7 @@ import { verify } from "../src/tc.lsh"
 import { node } from "../src/expr.lsh"
 import { reduce_projection } from "../src/projection.lsh"
 import { whnf } from "../src/whnf.lsh"
+import { defeq } from "../src/defeq.lsh"
 
 declare -gi resultId
 
@@ -105,4 +106,62 @@ done
 
 it "preserves the caller's universe variable during projection reduction" do
   run -0 { test_ofnat_projection scoped-universe }
+done
+
+it "checks dependent field projections and constructor reductions in real Lean exports" do
+  for theorem in dependentFieldConstructor dependentFieldNeutral dependentTypeProjection; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/proj-$theorem.ndjson" }
+    expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+it "checks PProd second projection and Fin value and bound types" do
+  for theorem in pprodSecond finValue; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/proj-$theorem.ndjson" }
+    expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  done
+  run -0 { lucash bin/lanoda.lsh fixtures/proj-finBound.ndjson }
+  expect "$output" to-contain "Checked 2 theorem(s), 0 axiom assumption(s)"
+done
+
+it "rejects out-of-range indices and a wrong registered projection family" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"idx":1,"struct":1,"typeName":15/"idx":2,"struct":1,"typeName":15/' fixtures/proj-pprodSecond.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "projection field out of bounds"
+  sed 's/"idx":0,"struct":5,"typeName":43/"idx":0,"struct":5,"typeName":12/' fixtures/proj-finValue.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "invalid structure projection"
+  rm -f "$scratch"
+done
+
+it "reports the remaining proof-irrelevance limitation for opaque Fin.isLt" do
+  run -1 { lucash bin/lanoda.lsh fixtures/proj-finBoundConstructor.ndjson }
+  expect "$stderr" to-contain "type mismatch"
+done
+
+function distinct_neutral_fields(): boolean {
+  parse_export fixtures/struct-multiField.ndjson
+  verify 50000 ""
+  local family: number = 0
+  for member in "${!names[@]}"; do
+    if [[ "${names[member]}" == Pair ]]; then
+      family="$member"
+    fi
+  done
+  (( family > 0 )) || return 2
+  node bvar 0
+  local receiver: number = "$resultId"
+  node proj "$receiver" "$family" 0
+  local firstField: number = "$resultId"
+  node proj "$receiver" "$family" 1
+  local secondField: number = "$resultId"
+  if defeq "$firstField" "$secondField"; then
+    return 1
+  fi
+  return 0
+}
+
+it "does not confuse neutral projections with distinct field indices" do
+  run -0 { distinct_neutral_fields }
 done

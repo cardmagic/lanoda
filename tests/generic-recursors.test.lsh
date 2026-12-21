@@ -1,0 +1,93 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+import { parse_export } from "../src/parser.lsh"
+import { verify } from "../src/tc.lsh"
+import { node } from "../src/expr.lsh"
+import { recursor_major, reduce_recursor } from "../src/recursors.lsh"
+
+it "checks genuine recursive List and binary tree elimination" do
+  for theorem in listRecOne treeRecTwo; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/generic-$theorem.ndjson" }
+    expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+it "rejects a forged generic recursor signature and ignores forged RHS metadata" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"rhs":121}],"type":101/"rhs":121}],"type":74/' fixtures/generic-listRecOne.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "wrong generic recursor signature List.rec"
+  sed 's/"rhs":121/"rhs":105/' fixtures/generic-listRecOne.ndjson > "$scratch"
+  run -0 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  sed 's/"rhs":121/"rhs":105/; s/"arg":155,"fn":154/"arg":46,"fn":154/' fixtures/generic-listRecOne.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "type mismatch"
+  rm -f "$scratch"
+done
+
+it "requires exactly saturated generic recursor and constructor applications" do
+  parse_export fixtures/generic-listRecOne.ndjson
+  verify 50000 quiet
+  run -0 { recursor_major 153 }
+  run -1 { recursor_major 146 }
+  node app 153 46
+  local overapplied: number = "$resultId"
+  run -1 { recursor_major "$overapplied" }
+  run -0 { reduce_recursor 153 152 }
+  run -1 { reduce_recursor 153 149 }
+  run -1 { reduce_recursor 153 46 }
+  run -1 { reduce_recursor 153 1 }
+  node app 152 46
+  local extra: number = "$resultId"
+  run -1 { reduce_recursor 153 "$extra" }
+
+  # A constructor with a different universe is not a legal major premise
+  # for the original checked recursor application.
+  node const 25 3
+  node app "$resultId" 43
+  node app "$resultId" 46
+  node app "$resultId" 151
+  local wrongUniverse: number = "$resultId"
+  run -1 { reduce_recursor 153 "$wrongUniverse" }
+done
+
+it "checks ordinary nonrecursive and empty Type recursors without induction hypotheses" do
+  for theorem in bufferRec emptyRec; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/generic-$theorem.ndjson" }
+    expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  done
+  parse_export fixtures/generic-emptyRec.ndjson
+  verify 50000 quiet
+  run -0 { recursor_major 18 }
+  run -1 { reduce_recursor 18 5 }
+done
+
+it "rejects forged nonrecursive and empty recursor signatures" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"rhs":136}],"type":133/"rhs":136}],"type":56/' fixtures/generic-bufferRec.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "wrong generic recursor signature Buffer.rec"
+  sed 's/"rules":\[\],"type":8/"rules":[],"type":0/' fixtures/generic-emptyRec.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "wrong generic recursor signature Uninhabited.rec"
+  rm -f "$scratch"
+done
+
+it "checks dependent motives and induction hypotheses ordered after interspersed fields" do
+  for theorem in dependentRec interspersedRec; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/generic-$theorem.ndjson" }
+    expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+it "rejects a well-typed major from the same family with a different parameter" do
+  run -0 { lucash bin/lanoda.lsh fixtures/generic-listParamRec.ndjson }
+  expect "$output" to-contain "1 theorem(s), 0 axiom assumption(s)"
+  local scratch: string = "$(mktemp)"
+  # Replace the constructor's α parameter with the distinct β binder.
+  sed 's/"arg":2,"fn":148/"arg":1,"fn":148/' fixtures/generic-listParamRec.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "type mismatch"
+  rm -f "$scratch"
+done

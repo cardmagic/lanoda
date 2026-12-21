@@ -158,7 +158,7 @@ ROWS
   rm -f "$scratch"
 done
 
-it "still rejects multi-field structures' projections" do
-  run -1 { lucash bin/lanoda.lsh fixtures/family-pprodProjection.ndjson }
-  expect "$stderr" to-contain "unsupported projection"
+it "checks real universe-polymorphic PProd first projection" do
+  run -0 { lucash bin/lanoda.lsh fixtures/family-pprodProjection.ndjson }
+  expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
 done

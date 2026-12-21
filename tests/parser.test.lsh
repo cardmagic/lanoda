@@ -30,7 +30,7 @@ it "rejects unsupported expression records with clear errors" do
   for tag in proj strVal mdata; do
     local record: string = ""
     case "$tag" in
-      proj) record='{"ie":2,"proj":{"typeName":1,"idx":1,"struct":0}}' ;;
+      proj) record='{"ie":2,"proj":{"typeName":1,"idx":99,"struct":0}}' ;;
       strVal) record='{"ie":2,"strVal":"hello"}' ;;
       mdata) record='{"ie":2,"mdata":{"expr":0,"data":{}}}' ;;
     esac
@@ -59,10 +59,13 @@ it "bounds numeric name components separately from expression indices" do
   rm -f "$scratch"
 done
 
-it "parses field zero on a named structure but rejects invalid DAG references" do
+it "parses bounded indices on a named structure but rejects invalid DAG references" do
   local scratch: string = "$(mktemp)"
   cat fixtures/parser.ndjson > "$scratch"
   echo '{"ie":2,"proj":{"typeName":1,"idx":0,"struct":0}}' >> "$scratch"
+  run -0 { parse_export "$scratch" }
+  cat fixtures/parser.ndjson > "$scratch"
+  echo '{"ie":2,"proj":{"typeName":1,"idx":98,"struct":0}}' >> "$scratch"
   run -0 { parse_export "$scratch" }
   cat fixtures/parser.ndjson > "$scratch"
   echo '{"ie":2,"proj":{"typeName":1,"idx":0,"struct":2}}' >> "$scratch"
