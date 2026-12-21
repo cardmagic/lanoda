@@ -1,0 +1,34 @@
+# typed: strong
+import { spend } from "./budget.lsh"
+
+declare -ga names signatures parameters kind first second structureConstructors structureParameters
+declare -gi resultId
+
+# Only a validated single-field structure can reduce. The independently
+# checked receiver type identifies its registered constructor. A constructor
+# application has its parameter arguments followed by the one field.
+# The caller only normalizes independently type-checked expressions.
+export function reduce_projection(receiver: number, typeIdentifier: number): boolean {
+  [[ -n "${signatures[typeIdentifier]}" ]] || return 1
+  local constructor: string = "${structureConstructors[typeIdentifier]}"
+  local count: string = "${structureParameters[typeIdentifier]}"
+  [[ "$constructor" =~ ^[1-9][0-9]*$ && "$count" =~ ^(0|[1-9][0-9]?)$ && -n "${signatures[constructor]}" ]] || return 1
+  local spine: number = "$receiver"
+  local position: number = 0
+  for ((position=0; position<=count; position++)); do
+    spend
+    [[ "${kind[spine]}" == app ]] || return 1
+    spine="${first[spine]}"
+  done
+  [[ "${kind[spine]}" == const && "${first[spine]}" == "$constructor" ]] || return 1
+  local -a required supplied baseUniverses
+  read -r -a required <<< "${parameters[constructor]}"
+  read -r -a supplied <<< "${second[spine]}"
+  read -r -a baseUniverses <<< "${parameters[typeIdentifier]}"
+  [[ "${#required[@]}" == "${#supplied[@]}" && "${#required[@]}" == "${#baseUniverses[@]}" ]] || return 1
+  local universe: string = ""
+  for universe in "${supplied[@]}"; do
+    [[ "$universe" =~ ^[0-9]+$ ]] || return 1
+  done
+  resultId="${second[receiver]}"
+}

@@ -53,9 +53,9 @@ it "rejects an OfNat projection of a different field or type" do
   expect "$stderr" to-contain "unsupported expression proj"
   sed 's/"struct":1,"typeName":23/"struct":1,"typeName":15/' fixtures/audit-zeroEq.ndjson > "$scratch"
   run -1 { lucash bin/lanoda.lsh "$scratch" }
-  expect "$stderr" to-contain "unsupported expression proj"
+  expect "$stderr" to-contain "unsupported projection"
   sed 's/"struct":1,"typeName":23/"struct":2,"typeName":23/' fixtures/audit-zeroEq.ndjson > "$scratch"
   run -1 { lucash bin/lanoda.lsh "$scratch" }
-  expect "$stderr" to-contain "invalid OfNat projection"
+  expect "$stderr" to-contain "invalid structure projection"
   rm -f "$scratch"
 done

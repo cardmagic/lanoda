@@ -9,7 +9,7 @@ import { instantiate, lift, node, substitute } from "./expr.lsh"
 import { whnf } from "./whnf.lsh"
 import { defeq } from "./defeq.lsh"
 
-declare -ga context signatures definitions parameters active
+declare -ga context signatures definitions parameters active structureConstructors structureParameters
 declare -gi resultId naturalName theoremCount axiomCount quotientStage
 
 function scope_level(index: number): boolean {
@@ -78,18 +78,7 @@ function infer(index: number, depth: number): boolean {
       substitute "${second[functionType]}" "$right"
       ;;
     proj)
-      # The only supported projection is the single field of the exact
-      # registered OfNat inductive: OfNat α n -> α.
-      [[ "${names[right]}" == OfNat && -n "${signatures[right]}" ]] || reject "unsupported projection at $index"
-      infer "$left" "$depth"
-      whnf "$resultId"
-      local structureType: number = "$resultId"
-      [[ "${kind[structureType]}" == app ]] || reject "invalid OfNat projection at $index"
-      local family: number = "${first[structureType]}"
-      [[ "${kind[family]}" == app ]] || reject "invalid OfNat projection at $index"
-      local head: number = "${first[family]}"
-      [[ "${kind[head]}" == const && "${first[head]}" == "$right" && "${second[head]}" =~ ^[0-9]+$ ]] || reject "invalid OfNat projection at $index"
-      resultId="${second[family]}"
+      infer_projection "$left" "$right" "$depth" "$index"
       ;;
     lam|forallE)
       infer_sort "$left" "$depth"
@@ -114,23 +103,197 @@ function infer(index: number, depth: number): boolean {
   esac
 }
 
+# Projection is typed from the checked constructor's field domain, never
+# from exporter metadata or a name-specific assumption.
+function infer_projection(receiver: number, family: number, depth: number, index: number): boolean {
+  local constructor: number = "${structureConstructors[family]:-0}"
+  (( constructor > 0 )) || reject "unsupported projection at $index"
+  local count: number = "${structureParameters[family]}"
+  infer "$receiver" "$depth"
+  whnf "$resultId"
+  local spine: number = "$resultId"
+  local projectionPosition: number = 0
+  local -a arguments
+  for ((projectionPosition=0; projectionPosition<count; projectionPosition++)); do
+    spend
+    [[ "${kind[spine]}" == app ]] || reject "invalid structure projection at $index"
+    arguments+=("${second[spine]}")
+    spine="${first[spine]}"
+  done
+  [[ "${kind[spine]}" == const && "${first[spine]}" == "$family" ]] || reject "invalid structure projection at $index"
+  constant_type "$constructor" "${second[spine]}"
+  local telescope: number = "$resultId"
+  for ((projectionPosition=count-1; projectionPosition>=0; projectionPosition--)); do
+    spend
+    [[ "${kind[telescope]}" == forallE ]] || reject "invalid structure telescope at $index"
+    substitute "${second[telescope]}" "${arguments[projectionPosition]}"
+    telescope="$resultId"
+  done
+  [[ "${kind[telescope]}" == forallE ]] || reject "missing projection field at $index"
+  resultId="${first[telescope]}"
+}
+
+function reserved_kernel_name(name: string): boolean {
+  case "$name" in
+    Eq|Eq.refl|Eq.rec|Nat|Nat.zero|Nat.succ|Nat.rec|True|True.intro|False|Bool|Bool.false|Bool.true|Bool.rec|And|And.intro|Iff|Iff.intro|Nonempty|Nonempty.intro|OfNat|OfNat.mk|Quot|Quot.mk|Quot.lift|Quot.ind) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+function fresh_structure_name(identifier: number): boolean {
+  local name: string = "${names[identifier]}"
+  [[ -n "$name" && -z "${signatures[identifier]}" ]] || reject "invalid or repeated structure declaration $name"
+  if reserved_kernel_name "$name"; then
+    reject "reserved primitive name $name"
+  fi
+  case "$name" in
+    propext|Classical.choice|Quot.sound) reject "reserved axiom name $name" ;;
+  esac
+}
+
+function activate_universes(universes: string): boolean {
+  local -a declared
+  read -r -a declared <<< "$universes"
+  active=()
+  for parameter in "${declared[@]}"; do
+    spend
+    [[ "$parameter" != 0 && -z "${active[parameter]}" ]] || reject "invalid universe parameter"
+    active[parameter]=1
+  done
+}
+
+function level_bound(lower: number, upper: number): boolean {
+  level max "$lower" "$upper"
+  equal_levels "$resultId" "$upper"
+}
+
+# Validate a conservative single-field Type-valued structure independently
+# of the untrusted exporter's recursor metadata. No self/constructor is
+# registered while type/field domains are being checked.
+function register_structure(base: Record<string, unknown>, ctor: Record<string, unknown>): boolean {
+  local identifier: number = "${base[name]}"
+  local constructor: number = "${ctor[name]}"
+  local name: string = "${names[identifier]}"
+  fresh_structure_name "$identifier"
+  fresh_structure_name "$constructor"
+  [[ "$identifier" != "$constructor" ]] || reject "repeated structure identifier $name"
+  [[ -n "${base[all]}" && -n "${base[ctors]}" &&
+     "${base[isRec]}" == false && "${base[isReflexive]}" == false &&
+     "${base[isUnsafe]}" == false && "${base[numIndices]}" == 0 && "${base[numNested]}" == 0 &&
+     "${ctor[induct]}" == "$identifier" && "${ctor[cidx]}" == 0 &&
+     "${ctor[isUnsafe]}" == false && "${ctor[numFields]}" == 1 ]] ||
+    reject "unsupported inductive $name (expected a nonrecursive one-field structure)"
+  local all: number[] = "${base[all]}"
+  local constructors: number[] = "${base[ctors]}"
+  [[ "${all[*]}" == "$identifier" && "${constructors[*]}" == "$constructor" ]] ||
+    reject "invalid structure group identities $name"
+  local universes: number[] = "${base[levelParams]}"
+  local constructorUniverses: number[] = "${ctor[levelParams]}"
+  [[ "${universes[*]}" == "${constructorUniverses[*]}" ]] || reject "structure constructor universe mismatch"
+  activate_universes "${universes[*]}"
+
+  # Derive parameters from the actual forall telescope, not numParams.
+  local family: number = "${base[type]}"
+  local constructorType: number = "${ctor[type]}"
+  infer_sort "$family" 0
+  local count: number = 0
+  local telescope: number = "$family"
+  local structurePosition: number = 0
+  local -a domains
+  while [[ "${kind[telescope]}" == forallE ]]; do
+    spend
+    domains+=("${first[telescope]}")
+    telescope="${second[telescope]}"
+    count=$((count+1))
+    (( count <= 99 )) || reject "too many structure parameters $name"
+  done
+  [[ "${kind[telescope]}" == sort && "${base[numParams]}" == "$count" &&
+     "${ctor[numParams]}" == "$count" ]] || reject "unsupported structure type telescope $name"
+  local structureSort: number = "${first[telescope]}"
+  level succ 0
+  level_bound "$resultId" "$structureSort" || reject "structure must always be Type-valued $name"
+
+  # The constructor parameter telescope must agree with the family's
+  # telescope under the same de Bruijn context.
+  telescope="$constructorType"
+  for ((structurePosition=0; structurePosition<count; structurePosition++)); do
+    spend
+    [[ "${kind[telescope]}" == forallE ]] || reject "missing structure constructor parameter $name"
+    local domain: number = "${first[telescope]}"
+    infer_sort "$domain" "$structurePosition"
+    defeq "$domain" "${domains[structurePosition]}" || reject "structure constructor parameter mismatch $name"
+    context[structurePosition]="$domain"
+    telescope="${second[telescope]}"
+  done
+  [[ "${kind[telescope]}" == forallE ]] || reject "missing structure field $name"
+  infer_sort "${first[telescope]}" "$count"
+  level_bound "$resultId" "$structureSort" || reject "structure field universe too large $name"
+
+  # After exactly one field, the result must be the family applied to
+  # each original parameter. The field occupies de Bruijn index zero.
+  local result: number = "${second[telescope]}"
+  for ((structurePosition=1; structurePosition<=count; structurePosition++)); do
+    spend
+    [[ "${kind[result]}" == app ]] || reject "invalid structure constructor result $name"
+    local argument: number = "${second[result]}"
+    [[ "${kind[argument]}" == bvar && "${first[argument]}" == "$structurePosition" ]] ||
+      reject "invalid structure constructor parameter result $name"
+    result="${first[result]}"
+  done
+  [[ "${kind[result]}" == const && "${first[result]}" == "$identifier" ]] ||
+    reject "invalid structure constructor result $name"
+  local -a resultLevels
+  read -r -a resultLevels <<< "${second[result]}"
+  [[ "${#resultLevels[@]}" == "${#universes[@]}" ]] || reject "structure result universe arity mismatch"
+  for structurePosition in "${!universes[@]}"; do
+    spend
+    local universe: number = "${resultLevels[structurePosition]}"
+    [[ "${levelKind[universe]}" == param && "${levelLeft[universe]}" == "${universes[structurePosition]}" ]] ||
+      reject "structure result universe mismatch"
+  done
+
+  signatures[identifier]="$family"
+  signatures[constructor]="$constructorType"
+  parameters[identifier]="${universes[*]}"
+  parameters[constructor]="${universes[*]}"
+  structureConstructors[identifier]="$constructor"
+  structureParameters[identifier]="$count"
+}
+
+function verify_inductive(payload: string): boolean {
+  local group: Record<string, unknown> = "$payload"
+  local types: Record<string, unknown>[] = "${group[types]}"
+  local constructors: Record<string, unknown>[] = "${group[ctors]}"
+  [[ "${#types[@]}" == 1 ]] || reject "unsupported mutual inductive"
+  local base: Record<string, unknown> = "${types[0]}"
+  local identifier: number = "${base[name]}"
+  case "${names[identifier]}" in
+    Nat|Eq|True|False|Bool|And|Iff|Nonempty|OfNat)
+      register_inductive "$payload"
+      if [[ "${names[identifier]}" == OfNat ]]; then
+        local ctor: Record<string, unknown> = "${constructors[0]}"
+        structureConstructors[identifier]="${ctor[name]}"
+        structureParameters[identifier]=2
+      fi
+      ;;
+    *)
+      [[ "${#constructors[@]}" == 1 ]] || reject "unsupported inductive ${names[identifier]} (expected one constructor)"
+      register_structure "${types[0]}" "${constructors[0]}"
+      ;;
+  esac
+}
+
 function verify_declaration(tag: string, entry: Record<string, unknown>): boolean {
   local identifier: number = "${entry[name]}"
   local name: string = "${names[identifier]}"
   [[ -n "$name" && -z "${signatures[identifier]}" ]] || reject "invalid or repeated declaration $name"
   # Never let a regular declaration counterfeit a kernel primitive or its
   # constructor; axiom signatures rely on their validated identities.
-  case "$name" in
-    Eq|Eq.refl|Eq.rec|Nat|Nat.zero|Nat.succ|Nat.rec|True|True.intro|False|Bool|Bool.false|Bool.true|Bool.rec|And|And.intro|Iff|Iff.intro|Nonempty|Nonempty.intro|OfNat|OfNat.mk|Quot|Quot.mk|Quot.lift|Quot.ind)
-      reject "reserved primitive name $name" ;;
-  esac
+  if reserved_kernel_name "$name"; then
+    reject "reserved primitive name $name"
+  fi
   local universes: number[] = "${entry[levelParams]}"
-  active=()
-  for parameter in "${universes[@]}"; do
-    spend
-    [[ "$parameter" != 0 && -z "${active[parameter]}" ]] || reject "invalid universe parameter"
-    active[parameter]=1
-  done
+  activate_universes "${universes[*]}"
   case "$tag" in
     axiom)
       [[ "${entry[isUnsafe]}" == false ]] || reject "unsafe axiom $name"
@@ -165,6 +328,8 @@ export function verify(limit: number, verbosity: string): boolean {
   signatures=()
   parameters=()
   definitions=()
+  structureConstructors=()
+  structureParameters=()
   naturalName=0
   theoremCount=0
   axiomCount=0
@@ -178,7 +343,7 @@ export function verify(limit: number, verbosity: string): boolean {
     fi
     (( quotientStage == 0 || quotientStage == 4 )) || reject "incomplete quotient package"
     if [[ "$tag" == inductive ]]; then
-      register_inductive "$payload"
+      verify_inductive "$payload"
       continue
     fi
     verify_declaration "$tag" "$payload"

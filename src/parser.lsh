@@ -81,7 +81,7 @@ function read_expression(index: string, tag: string, payload: string): boolean {
   if [[ "$tag" == proj ]]; then
     reference "${fields[typeName]}" "${#names[@]}"
     natural "${fields[idx]}"
-    [[ "${names[${fields[typeName]}]}" == OfNat && "${fields[idx]}" == 0 ]] || invalid "unsupported expression proj (only OfNat field 0 is supported)"
+    [[ "${fields[typeName]}" != 0 && "${fields[idx]}" == 0 ]] || invalid "unsupported expression proj (only field 0 of a named structure is supported)"
     reference "${fields[struct]}" "$index"
     first[index]="${fields[struct]}"
     second[index]="${fields[typeName]}"

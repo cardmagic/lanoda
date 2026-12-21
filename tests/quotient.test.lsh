@@ -79,10 +79,24 @@ function try_quotient_reduction(which: string): boolean {
   esac
 }
 
-it "does not reduce partial applications or noncanonical major premises" do
-  for invalid in partial constructor neutral partial-major wrong-universe; do
-    run -1 { try_quotient_reduction "$invalid" }
-  done
+it "does not reduce a partial quotient eliminator application" do
+  run -1 { try_quotient_reduction partial }
+done
+
+it "does not treat a quotient constructor as an eliminator" do
+  run -1 { try_quotient_reduction constructor }
+done
+
+it "does not reduce a quotient with a neutral major premise" do
+  run -1 { try_quotient_reduction neutral }
+done
+
+it "does not reduce an incompletely applied quotient constructor" do
+  run -1 { try_quotient_reduction partial-major }
+done
+
+it "does not reduce a quotient constructor in the wrong universe" do
+  run -1 { try_quotient_reduction wrong-universe }
 done
 
 it "rejects a lift on a constructor for an ill-typed relation before reduction" do

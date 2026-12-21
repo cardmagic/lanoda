@@ -46,10 +46,9 @@ it "admits the real Classical.choice signature as a reported assumption" do
   expect "$stderr" to-contain "Assumption: Classical.choice"
 done
 
-it "rejects a real projection outside the supported numeral structure" do
-  run -1 { lucash bin/lanoda.lsh fixtures/audit-projectionRefl.ndjson }
-  expect "$stderr" to-contain "unsupported"
-  expect "$stderr" to-contain "proj"
+it "checks a real projection on a validated single-field structure" do
+  run -0 { lucash bin/lanoda.lsh fixtures/audit-projectionRefl.ndjson }
+  expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
 done
 
 it "checks the real quotient proof and reports its exact axiom" do

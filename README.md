@@ -1,8 +1,8 @@
 # lanoda
 
 lanoda independently type-checks small Lean 4 NDJSON 3.1.0 exports.
-The checker is written in [Lucash](https://github.com/lucash-org/lucash)
-with gradual typing. It runs without Lean, a separate JSON parser or a solver.
+The checker is written in a strongly typed bash alternative called [Lucash](https://github.com/lucash-org/lucash).
+It runs without Lean, a separate JSON parser or a solver.
 
 The examples cover polymorphic reflexivity, composition of implications,
 natural numerals and a small set of Prelude inductives. The checked-in real
@@ -66,11 +66,17 @@ including malformed JSON.
   constructor signatures and rejects repeated/reserved declarations. Only
   exact `Nat.rec`, `Bool.rec` and `Eq.rec` signatures are registered, with
   built-in checked constructor reductions; exporter-provided rewrite rules
-  are ignored. `Eq.ndrec` works as an ordinary checked definition. The only
-  implemented projection is field 0 of the validated `OfNat` structure.
-  Other projections, general inductives and recursors, string literals,
-  metadata expressions, η reduction and proof irrelevance are unsupported.
-  Valid Lean exports can fail.
+  are ignored. `Eq.ndrec` works as an ordinary checked definition.
+* Nonrecursive, nonindexed one-constructor structures with exactly one field
+  and an always-Type-valued result are checked independently of their names.
+  The checker verifies the parameter telescope, field domain and universe
+  bound, exact constructor result and group identities before registration.
+  Field-zero projections use that checked constructor signature for inference
+  and reduce only on its fully applied constructor. This includes `OfNat`
+  and ordinary one-field classes such as `Zero`, `Add` and `HAdd`. Generic
+  structure recursors, recursive/indexed inductive families, multiple fields,
+  other projection indices, string literals, metadata expressions, η reduction
+  and proof irrelevance remain unsupported. Valid Lean exports can fail.
 * The four canonical quotient declarations (`Quot`, `Quot.mk`, `Quot.lift`,
   `Quot.ind`) must have exact signatures and universe parameters, be in order,
   and form a complete package. The two eliminators reduce only on an actual
@@ -148,8 +154,8 @@ synthetic.
 
 The additional audit fixtures in `fixtures/Audit.lean` are produced by the
 same exact Lean and exporter versions. They cover real hygienic names,
-numerals, Prelude inductives and valid axiom signatures, as well as deliberately
-unsupported projections. From the exporter checkout used above:
+numerals, Prelude inductives, valid axiom signatures and a real single-field
+structure projection. From the exporter checkout used above:
 
 ```sh
 cp "$fixtures/Audit.lean" .
@@ -173,6 +179,21 @@ for file in "$fixtures"/rec-*.ndjson "$fixtures"/quot-*.ndjson; do
   declaration="${declaration%.ndjson}"
   case "$leaf" in rec-*) module=Recursors;; quot-*) module=Quotient;; esac
   LEAN_PATH=. lake env .lake/build/bin/lean4export "$module" -- "$declaration" > "$leaf"
+  cmp "$leaf" "$file"
+done
+```
+
+The generic structure tests include actual single-field and dependent-parameter
+structures, plus valid Lean constructs this checker conservatively rejects:
+
+```sh
+cp "$fixtures/Structures.lean" .
+lean -o Structures.olean Structures.lean
+for file in "$fixtures"/struct-*.ndjson; do
+  leaf="${file##*/}"
+  declaration="${leaf#struct-}"
+  declaration="${declaration%.ndjson}"
+  LEAN_PATH=. lake env .lake/build/bin/lean4export Structures -- "$declaration" > "$leaf"
   cmp "$leaf" "$file"
 done
 ```

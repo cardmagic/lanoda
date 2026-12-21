@@ -44,10 +44,27 @@ The prefix is exactly 6,301 bytes with SHA-256
 Given a local verified full export, extract this small reproducible checkpoint
 with `head -n 121 compact-solution.ndjson > prefix.ndjson`, check the digest,
 and run `lucash scripts/measure-export.lsh prefix.ndjson`. Do not download the
-entire export merely to reproduce the small test. The next declaration, a
-`Zero` inductive at record 150, is rejected. At record 253 the first unsupported
-projection is `HAdd` field 0. The accepted prefix has **zero theorems**; it only
-establishes a portion of format and kernel primitive compatibility.
+entire export merely to reproduce the small test.
+
+With independently validated nonrecursive one-field structures enabled, the
+next stage accepts the complete prefix through record 454. It checks `Zero`,
+`Add`, `HAdd` (including the dependent third parameter annotated by `outParam`)
+and `NSMul`, as well as the checked definitions using their projections:
+
+```
+Parsed: 87 names, 335 expressions, 15 levels, 18 declaration records
+Checked 0 theorem(s), 0 axiom assumption(s)
+Verified: 643 expressions (+308), 122 levels (+107), 2866 fuel used
+```
+
+This prefix is 27,444 bytes, SHA-256
+`1a13e1e9f55d2627dbda2ec5444263cda81ff29c4bd589a3569c27c7e7bcffd3`.
+At record 511 the recursive multi-constructor `List` is deliberately rejected.
+Next known obstacles in the sampled export include indexed `Nat.le` (640),
+`Fin` with two fields (692), and recursive eliminator `Nat.brecOn.go` (1009).
+The first actual theorem record is `Decidable.reflects_decide` at 2732.
+The accepted prefix has **zero theorems**; it only establishes a portion of
+format and kernel primitive compatibility.
 
 The checked-in genuine Lean 4.34.0 fixtures exercise Eq transport, dependent
 Nat induction, Boolean and natural recursor computation, and quotient
@@ -83,14 +100,16 @@ Every milestone needs actual exporter-produced positives, independently
 constructed or mutated negatives, deterministic exit status, full strong checks
 and Lest suite. A proof with an unsupported construct should fail, not be skipped.
 
-1. **Primitive kernel bootstrap (this stage):** exact approved axiom signatures,
+1. **Primitive kernel bootstrap:** exact approved axiom signatures,
    canonical quotient declarations and eliminator computations, small fixed
-   Prelude inductives and recursors. Actual compact prefix checks through 121.
+   Prelude inductives and recursors. Primitive checkpoint through record 121.
 2. **First Mathlib dependency closure:** validate inductive types and constructors
    with positivity, universe restrictions, parameters, indices, field typing and
    generated eliminator signatures/rules. Implement general checked projections,
-   termination/recursors and dependent transport, starting with `Zero`, `Add` and
-   `HAdd`; exercise real exports and adversarial counterfeit rules. Extend prefix
+   termination/recursors and dependent transport. Checked one-field structures
+   (`Zero`, `Add`, `HAdd`, `NSMul`) advance the actual prefix through 454. Next is
+   general strictly-positive nonindexed `List`, then indexed `Nat.le` and
+   multi-field dependent `Fin`; exercise real exports and adversarial counterfeit rules. Extend prefix
    verification only at declaration boundaries; separately verify a small genuine
    Mathlib theorem and its complete dependency closure with no unsupported terms.
 3. **Core conversions:** proof irrelevance, function/structure eta, universe
@@ -107,7 +126,11 @@ and Lest suite. A proof with an unsupported construct should fail, not be skippe
    headroom.
 5. **Statement comparator:** parse the pinned challenge separately, requiring
    exact statement identity modulo only kernel-valid equivalence and validated
-   dependency definitions. Challenge placeholders are not accepted as axioms in
+   dependency definitions. The five pinned target names are
+   `riemannHypothesis`, `riemannZeta_eq_zero_re`, `LFunction_ne_zero_of_half_lt_re`,
+   `LFunction_eq_zero_re`, and `LFunction_eq_zero_re_of_isPrimitive` (see the
+   [pinned statements](https://github.com/lsernau/grh-lean/blob/72fead10/grh-compact/src/Statements.lean)).
+   Challenge placeholders are not accepted as axioms in
    the solution. Negative tests must reject renamed or weakened statements,
    missing/extra target theorems, changed definitions, and disallowed axioms.
 6. **Final acceptance:** both pinned source hashes and full artifact digests
