@@ -1,7 +1,7 @@
 # typed: strong
 import { spend } from "./budget.lsh"
 
-declare -ga names signatures parameters kind first second structureConstructors structureParameters structureFields
+declare -ga names signatures parameters kind first second structureConstructors structureParameters structureFields structureProofFields
 declare -gi resultId
 
 # Only a validated single-constructor structure can reduce. The independently
@@ -16,6 +16,11 @@ export function reduce_projection(receiver: number, typeIdentifier: number, fiel
   local fields: string = "${structureFields[typeIdentifier]}"
   [[ "$fields" =~ ^[1-9][0-9]?$ ]] || return 1
   (( fieldIndex >= 0 && fieldIndex < fields )) || return 1
+  local proofFields: string = "${structureProofFields[typeIdentifier]}"
+  if [[ -n "$proofFields" ]]; then
+    [[ "$proofFields" =~ ^(0|[1-9][0-9]?)$ ]] || return 1
+    (( fieldIndex < proofFields )) || return 1
+  fi
   local selected: number = 0
   local spine: number = "$receiver"
   local position: number = 0

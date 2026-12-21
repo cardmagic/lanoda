@@ -89,9 +89,19 @@ it "rejects forged Eq.rec signatures and swapped or repeated universes" do
   rm -f "$scratch"
 done
 
-it "does not reduce a neutral equality proof, even with forged K metadata" do
+it "derives same-endpoint typed K independently of supplied metadata" do
   local scratch: string = "$(mktemp)"
-  sed 's/"arg":97,"fn":98/"arg":46,"fn":98/; s/"rhs":41/"rhs":12/' fixtures/rec-eqRecNeutral.ndjson > "$scratch"
+  # Neutral Eq zero zero can reduce in typed conversion. Disable the exporter
+  # K flag and corrupt the rule RHS; the checker derives the result itself.
+  sed 's/"arg":97,"fn":98/"arg":46,"fn":98/; s/"rhs":41/"rhs":12/; s/"k":true/"k":false/' fixtures/rec-eqRecNeutral.ndjson > "$scratch"
+  run -0 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$output" to-contain "1 theorem(s), 0 axiom assumption(s)"
+  rm -f "$scratch"
+done
+
+it "does not reduce unequal endpoints from forged K rule metadata" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"arg":108,"fn":109/"arg":8,"fn":109/; s/"rhs":72/"rhs":2/' fixtures/eqconv-recDistinctControl.ndjson > "$scratch"
   run -1 { lucash bin/lanoda.lsh "$scratch" }
   expect "$stderr" to-contain "type mismatch"
   rm -f "$scratch"

@@ -8,9 +8,11 @@ import { level, equal_levels } from "./levels.lsh"
 import { instantiate, lift, lift_at, node, substitute } from "./expr.lsh"
 import { whnf } from "./whnf.lsh"
 import { defeq } from "./defeq.lsh"
+import { reduce_recursor } from "./recursors.lsh"
+declare -gA nameIds
 
-declare -ga context signatures definitions parameters active structureConstructors structureParameters structureFields declarationLines
-declare -ga genericRecConstructors genericRecParams genericCtorFields genericCtorRecursive
+declare -ga context signatures definitions parameters active structureConstructors structureParameters structureFields structureProofFields declarationLines
+declare -ga genericRecConstructors genericRecParams genericRecIndices genericRecMotiveOffset genericCtorFields genericCtorRecursive
 declare -gi resultId naturalName theoremCount axiomCount quotientStage
 
 function scope_level(index: number): boolean {
@@ -46,9 +48,153 @@ function infer_sort(index: number, depth: number): boolean {
   resultId="${first[resultId]}"
 }
 
+# Ordinary structural conversion remains the fast path. Proof irrelevance
+# is only available in check_value, after inference of the actual term and
+# with an expected type from an independently checked signature/context.
+# Rechecking a candidate proof uses strict conversion, so that inference
+# cannot recursively assume the proof equality it is trying to establish.
+declare -gi proofComparisonDisabled=0
+
+function same_checked_proposition(leftProof: number, rightProof: number, comparisonDepth: number): boolean {
+  case "${kind[leftProof]}:${kind[rightProof]}" in
+    sort:*|*:sort|forallE:*|*:forallE|natVal:*|*:natVal) return 1 ;;
+  esac
+  local proofComparisonDisabled: number = 1
+  infer "$leftProof" "$comparisonDepth"
+  local leftProposition: number = "$resultId"
+  infer "$rightProof" "$comparisonDepth"
+  local rightProposition: number = "$resultId"
+  defeq "$leftProposition" "$rightProposition" || return 1
+  infer_sort "$leftProposition" "$comparisonDepth"
+  equal_levels "$resultId" 0 || return 1
+  infer_sort "$rightProposition" "$comparisonDepth"
+  equal_levels "$resultId" 0
+}
+
+# Canonical Eq is a checked zero-field singleton in Prop. In typed
+# conversion only, replace a neutral Eq.rec major by its refl constructor
+# when both endpoints are convertible and the candidate refl is independently
+# checked against the exact major proposition. Never let this rule enter the
+# context-free whnf cache or use it for other inductives.
+function checked_eq_rec_step(application: number, comparisonDepth: number): boolean {
+  local spine: number = "$application"
+  local -a recArgs recLevels
+  while [[ "${kind[spine]}" == app ]]; do
+    (( ${#recArgs[@]} < 198 )) || return 1
+    spend
+    recArgs+=("${second[spine]}")
+    spine="${first[spine]}"
+  done
+  [[ "${kind[spine]}" == const && "${names[${first[spine]}]}" == Eq.rec &&
+     -n "${signatures[${first[spine]}]}" ]] || return 1
+  (( ${#recArgs[@]} >= 6 )) || return 1
+  read -r -a recLevels <<< "${second[spine]}"
+  [[ "${#recLevels[@]}" == 2 ]] || return 1
+  local extraCount: number = "$((${#recArgs[@]}-6))"
+  local saturated: number = "$application"
+  local eqPosition: number = 0
+  for ((eqPosition=0; eqPosition<extraCount; eqPosition++)); do
+    spend
+    saturated="${first[saturated]}"
+  done
+
+  local proofComparisonDisabled: number = 1
+  local major: number = "${recArgs[extraCount]}"
+  infer "$major" "$comparisonDepth"
+  local majorType: number = "$resultId"
+  whnf "$majorType"
+  local equality: number = "$resultId"
+  [[ "${kind[equality]}" == app ]] || return 1
+  local endpointB: number = "${second[equality]}"
+  equality="${first[equality]}"
+  [[ "${kind[equality]}" == app ]] || return 1
+  local endpointA: number = "${second[equality]}"
+  equality="${first[equality]}"
+  [[ "${kind[equality]}" == app ]] || return 1
+  local carrier: number = "${second[equality]}"
+  equality="${first[equality]}"
+  [[ "${kind[equality]}" == const && "${names[${first[equality]}]}" == Eq &&
+     -n "${signatures[${first[equality]}]}" && "${second[equality]}" =~ ^[0-9]+$ ]] || return 1
+  local equalityLevel: number = "${second[equality]}"
+  equal_levels "$equalityLevel" "${recLevels[1]}" || return 1
+  defeq "$carrier" "${recArgs[extraCount+5]}" || return 1
+  defeq "$endpointA" "${recArgs[extraCount+4]}" || return 1
+  defeq "$endpointB" "${recArgs[extraCount+1]}" || return 1
+  defeq "$endpointA" "$endpointB" || return 1
+  infer_sort "$majorType" "$comparisonDepth"
+  equal_levels "$resultId" 0 || return 1
+
+  local reflName: number = "${nameIds[Eq.refl]:-0}"
+  [[ "$reflName" != 0 && -n "${signatures[reflName]}" ]] || return 1
+  node const "$reflName" "$equalityLevel"
+  node app "$resultId" "$carrier"
+  node app "$resultId" "$endpointA"
+  local refl: number = "$resultId"
+  infer "$refl" "$comparisonDepth"
+  defeq "$resultId" "$majorType" || return 1
+  reduce_recursor "$saturated" "$refl" || return 1
+  # Reduce only the saturated prefix; ordinary application congruence
+  # reapplies any trailing arguments such as the transported value.
+  for ((eqPosition=extraCount-1; eqPosition>=0; eqPosition--)); do
+    spend
+    node app "$resultId" "${recArgs[eqPosition]}"
+  done
+}
+
+function checked_whnf(term: number, comparisonDepth: number): boolean {
+  whnf "$term"
+  local normal: number = "$resultId"
+  while checked_eq_rec_step "$normal" "$comparisonDepth"; do
+    spend
+    whnf "$resultId"
+    normal="$resultId"
+  done
+  resultId="$normal"
+}
+
+# Congruence on well-typed normal forms: for dependent binders compare
+# their domains first, then compare the bodies with the left domain in
+# the extended context. A convertible right domain has the same typing
+# meaning. Entries at or beyond comparisonDepth are disposable scratch.
+function checked_defeq(leftTerm: number, rightTerm: number, comparisonDepth: number): boolean {
+  defeq "$leftTerm" "$rightTerm" && return 0
+  (( proofComparisonDisabled == 0 )) || return 1
+  spend
+  checked_whnf "$leftTerm" "$comparisonDepth"
+  local checkedLeft: number = "$resultId"
+  checked_whnf "$rightTerm" "$comparisonDepth"
+  local checkedRight: number = "$resultId"
+  defeq "$checkedLeft" "$checkedRight" && return 0
+  if [[ "${kind[checkedLeft]}" == "${kind[checkedRight]}" ]]; then
+    case "${kind[checkedLeft]}" in
+      app)
+        if checked_defeq "${first[checkedLeft]}" "${first[checkedRight]}" "$comparisonDepth" &&
+           checked_defeq "${second[checkedLeft]}" "${second[checkedRight]}" "$comparisonDepth"; then
+          return 0
+        fi
+        ;;
+      lam|forallE)
+        if checked_defeq "${first[checkedLeft]}" "${first[checkedRight]}" "$comparisonDepth"; then
+          context[comparisonDepth]="${first[checkedLeft]}"
+          if checked_defeq "${second[checkedLeft]}" "${second[checkedRight]}" "$((comparisonDepth+1))"; then
+            return 0
+          fi
+        fi
+        ;;
+      proj)
+        if [[ "${second[checkedLeft]}" == "${second[checkedRight]}" && "${third[checkedLeft]}" == "${third[checkedRight]}" ]] &&
+           checked_defeq "${first[checkedLeft]}" "${first[checkedRight]}" "$comparisonDepth"; then
+          return 0
+        fi
+        ;;
+    esac
+  fi
+  same_checked_proposition "$checkedLeft" "$checkedRight" "$comparisonDepth"
+}
+
 function check_value(value: number, expected: number, depth: number): boolean {
   infer "$value" "$depth"
-  defeq "$resultId" "$expected" || reject "type mismatch at expression $value (expected $expected)"
+  checked_defeq "$resultId" "$expected" "$depth" || reject "type mismatch at expression $value (expected $expected)"
 }
 
 function infer(index: number, depth: number): boolean {
@@ -112,6 +258,10 @@ function infer_projection(receiver: number, family: number, depth: number, index
   local count: number = "${structureParameters[family]}"
   local fieldCount: number = "${structureFields[family]:-0}"
   (( fieldIndex >= 0 && fieldIndex < fieldCount )) || reject "projection field out of bounds at $index"
+  local proofFieldCount: string = "${structureProofFields[family]}"
+  if [[ -n "$proofFieldCount" ]]; then
+    (( fieldIndex < proofFieldCount )) || reject "unsupported data projection from Prop at $index"
+  fi
   infer "$receiver" "$depth"
   whnf "$resultId"
   local spine: number = "$resultId"
@@ -137,11 +287,19 @@ function infer_projection(receiver: number, family: number, depth: number, index
   for ((projectionPosition=0; projectionPosition<fieldIndex; projectionPosition++)); do
     spend
     [[ "${kind[telescope]}" == forallE ]] || reject "missing projection field at $index"
+    if [[ -n "$proofFieldCount" ]]; then
+      infer_sort "${first[telescope]}" "$depth"
+      equal_levels "$resultId" 0 || reject "unsupported dependent data projection from Prop at $index"
+    fi
     node proj "$receiver" "$family" "$projectionPosition"
     substitute "${second[telescope]}" "$resultId"
     telescope="$resultId"
   done
   [[ "${kind[telescope]}" == forallE ]] || reject "missing projection field at $index"
+  if [[ -n "$proofFieldCount" ]]; then
+    infer_sort "${first[telescope]}" "$depth"
+    equal_levels "$resultId" 0 || reject "unsupported data projection from Prop at $index"
+  fi
   resultId="${first[telescope]}"
 }
 
@@ -283,10 +441,33 @@ function generic_applied(identifier: number, universeArguments: string, count: n
   resultId="$term"
 }
 
-function generic_minor(constructor: number, count: number, minorPosition: number, universeArguments: string): boolean {
+# Apply a motive to the index terms from a checked family application.
+# First insert the motive/earlier minors above its original field binders,
+# then shift all variables under later fields and preceding IH binders.
+function generic_index_motive(motiveTerm: number, familyExpression: number, indexCount: number, priorFields: number, minorPosition: number, extraFields: number): boolean {
+  local spine: number = "$familyExpression"
+  local -a indexTerms
+  local indexPosition: number = 0
+  for ((indexPosition=0; indexPosition<indexCount; indexPosition++)); do
+    spend
+    indexTerms+=("${second[spine]}")
+    spine="${first[spine]}"
+  done
+  local motiveResult: number = "$motiveTerm"
+  for ((indexPosition=indexCount-1; indexPosition>=0; indexPosition--)); do
+    spend
+    lift_at "${indexTerms[indexPosition]}" "$priorFields" "$((minorPosition+1))"
+    lift "$resultId" "$extraFields"
+    node app "$motiveResult" "$resultId"
+    motiveResult="$resultId"
+  done
+  resultId="$motiveResult"
+}
+
+function generic_minor(constructor: number, count: number, indexCount: number, minorPosition: number, universeArguments: string): boolean {
   local telescope: number = "${signatures[constructor]}"
   local minorFieldCount: number = "${genericCtorFields[constructor]}"
-  local -a binderDomains recursivePositions
+  local -a binderDomains recursivePositions fieldDomains
   read -r -a recursivePositions <<< "${genericCtorRecursive[constructor]}"
   local minorField: number = 0
   for ((minorField=0; minorField<count; minorField++)); do
@@ -294,6 +475,7 @@ function generic_minor(constructor: number, count: number, minorPosition: number
   done
   for ((minorField=0; minorField<minorFieldCount; minorField++)); do
     spend
+    fieldDomains+=("${first[telescope]}")
     lift_at "${first[telescope]}" "$minorField" "$((minorPosition+1))"
     binderDomains+=("$resultId")
     telescope="${second[telescope]}"
@@ -302,6 +484,7 @@ function generic_minor(constructor: number, count: number, minorPosition: number
   for minorField in "${recursivePositions[@]}"; do
     spend
     node bvar "$((minorPosition+minorFieldCount+minorIHCount))"
+    generic_index_motive "$resultId" "${fieldDomains[minorField]}" "$indexCount" "$minorField" "$minorPosition" "$((minorFieldCount-minorField+minorIHCount))"
     local motive: number = "$resultId"
     node bvar "$((minorFieldCount-1-minorField+minorIHCount))"
     node app "$motive" "$resultId"
@@ -317,6 +500,7 @@ function generic_minor(constructor: number, count: number, minorPosition: number
     term="$resultId"
   done
   node bvar "$((minorPosition+minorFieldCount+minorIHCount))"
+  generic_index_motive "$resultId" "$telescope" "$indexCount" "$minorFieldCount" "$minorPosition" "$minorIHCount"
   node app "$resultId" "$term"
   for ((minorField=${#binderDomains[@]}-1; minorField>=0; minorField--)); do
     spend
@@ -324,17 +508,17 @@ function generic_minor(constructor: number, count: number, minorPosition: number
   done
 }
 
-function register_generic_rec(rec: Record<string, unknown>, familyIdentifier: number, count: number, constructorNames: string): boolean {
+function register_generic_rec(rec: Record<string, unknown>, familyIdentifier: number, count: number, indexCount: number, motiveOffset: number, constructorNames: string): boolean {
   local recIdentifier: number = "${rec[name]}"
   fresh_structure_name "$recIdentifier"
-  local -a recUniverses familyUniverses constructorIds binderDomains universeArguments
+  local -a recUniverses familyUniverses constructorIds binderDomains universeArguments indexDomains
   local declared: number[] = "${rec[levelParams]}"
   read -r -a recUniverses <<< "${declared[*]}"
   read -r -a familyUniverses <<< "${parameters[familyIdentifier]}"
   read -r -a constructorIds <<< "$constructorNames"
-  [[ "${#recUniverses[@]}" == "$((1+${#familyUniverses[@]}))" &&
+  [[ "${#recUniverses[@]}" == "$((motiveOffset+${#familyUniverses[@]}))" &&
      "${rec[isUnsafe]}" == false ]] || reject "invalid generic recursor universes"
-  [[ "${recUniverses[*]:1}" == "${familyUniverses[*]}" ]] || reject "generic recursor universe order mismatch"
+  [[ "${recUniverses[*]:motiveOffset}" == "${familyUniverses[*]}" ]] || reject "generic recursor universe order mismatch"
   activate_universes "${recUniverses[*]}"
   local recPosition: number = 0
   local telescope: number = "${signatures[familyIdentifier]}"
@@ -343,26 +527,57 @@ function register_generic_rec(rec: Record<string, unknown>, familyIdentifier: nu
     binderDomains+=("${first[telescope]}")
     telescope="${second[telescope]}"
   done
+  for ((recPosition=0; recPosition<indexCount; recPosition++)); do
+    spend
+    indexDomains+=("${first[telescope]}")
+    telescope="${second[telescope]}"
+  done
   local recUniverse: number = 0
   for recUniverse in "${familyUniverses[@]}"; do
     level param "$recUniverse"
     universeArguments+=("$resultId")
   done
-  generic_applied "$familyIdentifier" "${universeArguments[*]}" "$count" 0
+  generic_applied "$familyIdentifier" "${universeArguments[*]}" "$((count+indexCount))" 0
   local familyDomain: number = "$resultId"
-  level param "${recUniverses[0]}"
-  node sort "$resultId"
+  if (( motiveOffset == 1 )); then
+    level param "${recUniverses[0]}"
+    node sort "$resultId"
+  else
+    node sort 0
+  fi
   node forallE "$familyDomain" "$resultId"
+  for ((recPosition=indexCount-1; recPosition>=0; recPosition--)); do
+    spend
+    node forallE "${indexDomains[recPosition]}" "$resultId"
+  done
   binderDomains+=("$resultId")
   for recPosition in "${!constructorIds[@]}"; do
     spend
-    generic_minor "${constructorIds[recPosition]}" "$count" "$recPosition" "${universeArguments[*]}"
+    generic_minor "${constructorIds[recPosition]}" "$count" "$indexCount" "$recPosition" "${universeArguments[*]}"
     binderDomains+=("$resultId")
   done
-  generic_applied "$familyIdentifier" "${universeArguments[*]}" "$count" "$((1+${#constructorIds[@]}))"
-  binderDomains+=("$resultId")
-  node bvar "$((1+${#constructorIds[@]}))"
+  for ((recPosition=0; recPosition<indexCount; recPosition++)); do
+    spend
+    lift_at "${indexDomains[recPosition]}" "$recPosition" "$((1+${#constructorIds[@]}))"
+    binderDomains+=("$resultId")
+  done
+  generic_applied "$familyIdentifier" "${universeArguments[*]}" "$count" "$((1+${#constructorIds[@]}+indexCount))"
+  local familyTerm: number = "$resultId"
+  for ((recPosition=indexCount-1; recPosition>=0; recPosition--)); do
+    spend
+    node bvar "$recPosition"
+    node app "$familyTerm" "$resultId"
+    familyTerm="$resultId"
+  done
+  binderDomains+=("$familyTerm")
+  node bvar "$((1+${#constructorIds[@]}+indexCount))"
   local motive: number = "$resultId"
+  for ((recPosition=indexCount; recPosition>0; recPosition--)); do
+    spend
+    node bvar "$recPosition"
+    node app "$motive" "$resultId"
+    motive="$resultId"
+  done
   node bvar 0
   node app "$motive" "$resultId"
   for ((recPosition=${#binderDomains[@]}-1; recPosition>=0; recPosition--)); do
@@ -376,6 +591,8 @@ function register_generic_rec(rec: Record<string, unknown>, familyIdentifier: nu
   parameters[recIdentifier]="${recUniverses[*]}"
   genericRecConstructors[recIdentifier]="$constructorNames"
   genericRecParams[recIdentifier]="$count"
+  genericRecIndices[recIdentifier]="$indexCount"
+  genericRecMotiveOffset[recIdentifier]="$motiveOffset"
 }
 
 # Validate a first-order, strictly-positive inductive family in any bounded sort.
@@ -439,8 +656,13 @@ function register_family(payload: string): boolean {
   local structurePosition: number = 0
   local constructorPosition: number = 0
   local fields: number = 0
+  local proofProjectionCount: number = 0
   local recursiveFamily: string = false
-  local -a recursiveFieldPositions recursionOrder
+  local -a recursiveFieldPositions recursionOrder nonProofFields
+  local largeElimination: string = false
+  if [[ "$alwaysType" == false && "${#constructors[@]}" -le 1 ]]; then
+    largeElimination=true
+  fi
   for constructorPosition in "${!constructors[@]}"; do
     spend
     local ctor: Record<string, unknown> = "${constructors[constructorPosition]}"
@@ -467,8 +689,10 @@ function register_family(payload: string): boolean {
     done
 
     fields=0
+    proofProjectionCount=0
     recursiveFieldPositions=()
     recursionOrder=()
+    nonProofFields=()
     while [[ "${kind[telescope]}" == forallE ]]; do
       spend
       local fieldDomain: number = "${first[telescope]}"
@@ -478,11 +702,21 @@ function register_family(payload: string): boolean {
         recursiveFamily=true
         recursiveFieldPositions[fields]=1
         recursionOrder+=("$fields")
+        if [[ "$proposition" == false && "$alwaysType" == false ]]; then
+          largeElimination=false
+        fi
       else
         independent_field "$fieldDomain" "$fields" 0 "$identifier" || reject "unsupported dependent field $name"
         infer_sort "$fieldDomain" "$((count+fields))"
+        local fieldSort: number = "$resultId"
+        if [[ "$proposition" == true ]] && (( proofProjectionCount == fields )) && equal_levels "$fieldSort" 0; then
+          proofProjectionCount=$((proofProjectionCount+1))
+        fi
         if [[ "$proposition" == false ]]; then
-          level_bound "$resultId" "$structureSort" || reject "structure field universe too large $name"
+          level_bound "$fieldSort" "$structureSort" || reject "structure field universe too large $name"
+        fi
+        if [[ "$largeElimination" == true ]] && ! equal_levels "$fieldSort" 0; then
+          nonProofFields+=("$fields")
         fi
       fi
       context[count+fields]="$fieldDomain"
@@ -493,6 +727,33 @@ function register_family(payload: string): boolean {
     [[ "${ctor[numFields]}" == "$fields" ]] || reject "structure field count mismatch $name"
     family_application "$telescope" "$identifier" "$count" "$indexCount" "$fields" "${universes[*]}" "$family" ||
       reject "invalid structure constructor parameter result $name"
+    if [[ "$largeElimination" == true ]]; then
+      # Singleton Prop elimination: every non-proof field must be a
+      # literal variable among the result indices, not nested in a term.
+      local -a resultIndexTerms
+      resultIndexTerms=()
+      local indexSpine: number = "$telescope"
+      local singletonPosition: number = 0
+      for ((singletonPosition=0; singletonPosition<indexCount; singletonPosition++)); do
+        spend
+        resultIndexTerms+=("${second[indexSpine]}")
+        indexSpine="${first[indexSpine]}"
+      done
+      for singletonPosition in "${nonProofFields[@]}"; do
+        local indexedField: string = false
+        for resultTerm in "${resultIndexTerms[@]}"; do
+          spend
+          if [[ "${kind[resultTerm]}" == bvar && "${first[resultTerm]}" == "$((fields-1-singletonPosition))" ]]; then
+            indexedField=true
+            break
+          fi
+        done
+        if [[ "$indexedField" == false ]]; then
+          largeElimination=false
+          break
+        fi
+      done
+    fi
     ids+=("$constructor")
     checkedTypes+=("$constructorType")
     genericCtorFields[constructor]="$fields"
@@ -508,21 +769,36 @@ function register_family(payload: string): boolean {
     signatures[constructor]="${checkedTypes[constructorPosition]}"
     parameters[constructor]="${universes[*]}"
   done
-  if [[ "$alwaysType" == true && "$indexCount" == 0 ]]; then
+  if [[ "$alwaysType" == true || "$proposition" == true || "$largeElimination" == true ]]; then
     local recursors: Record<string, unknown>[] = "${group[recs]}"
     for recMember in "${recursors[@]}"; do
       local recEntry: Record<string, unknown> = "$recMember"
       if [[ "${names[${recEntry[name]}]}" == "$name.rec" ]]; then
-        register_generic_rec "$recMember" "$identifier" "$count" "${ids[*]}"
+        local recLevels: number[] = "${recEntry[levelParams]}"
+        if [[ "$alwaysType" == true || "$proposition" == false ]]; then
+          register_generic_rec "$recMember" "$identifier" "$count" "$indexCount" 1 "${ids[*]}"
+        elif [[ "${#recLevels[@]}" == "${#universes[@]}" ]]; then
+          register_generic_rec "$recMember" "$identifier" "$count" "$indexCount" 0 "${ids[*]}"
+        elif [[ "$largeElimination" == true ]]; then
+          register_generic_rec "$recMember" "$identifier" "$count" "$indexCount" 1 "${ids[*]}"
+        else
+          reject "unsupported large elimination for $name"
+        fi
       fi
     done
   fi
-  # A field can be projected only for a nonrecursive, one-constructor,
-  # Type-valued structure. Other accepted families have constructor constants only.
-  if [[ "$alwaysType" == true && "$indexCount" == 0 && "$recursiveFamily" == false && "${#ids[@]}" == 1 && "$fields" != 0 ]]; then
-    structureConstructors[identifier]="${ids[0]}"
-    structureParameters[identifier]="$count"
-    structureFields[identifier]="$fields"
+  # Only nonrecursive, nonindexed singleton constructors may project.
+  # Exact Prop families expose only the independently checked proof prefix.
+  # Conditional sorts and data fields of propositions remain unsupported.
+  if [[ "$indexCount" == 0 && "$recursiveFamily" == false && "${#ids[@]}" == 1 && "$fields" != 0 ]]; then
+    if [[ "$alwaysType" == true || "$proposition" == true ]]; then
+      structureConstructors[identifier]="${ids[0]}"
+      structureParameters[identifier]="$count"
+      structureFields[identifier]="$fields"
+      if [[ "$proposition" == true ]]; then
+        structureProofFields[identifier]="$proofProjectionCount"
+      fi
+    fi
   fi
 }
 
@@ -541,6 +817,24 @@ function verify_inductive(payload: string): boolean {
         structureConstructors[identifier]="${ctor[name]}"
         structureParameters[identifier]=2
         structureFields[identifier]=1
+      elif [[ "${names[identifier]}" == And || "${names[identifier]}" == Iff ]]; then
+        local ctor: Record<string, unknown> = "${constructors[0]}"
+        structureConstructors[identifier]="${ctor[name]}"
+        structureParameters[identifier]=2
+        structureFields[identifier]=2
+        structureProofFields[identifier]=2
+        # The pinned constructor has two proposition-valued fields. Its
+        # singleton recursor can eliminate to any universe by the same
+        # independently synthesized, zero-IH signature.
+        genericCtorFields[${ctor[name]}]=2
+        genericCtorRecursive[${ctor[name]}]=""
+        local recursors: Record<string, unknown>[] = "${group[recs]}"
+        for recMember in "${recursors[@]}"; do
+          local recEntry: Record<string, unknown> = "$recMember"
+          if [[ "${names[${recEntry[name]}]}" == "${names[identifier]}.rec" ]]; then
+            register_generic_rec "$recMember" "$identifier" 2 0 1 "${ctor[name]}"
+          fi
+        done
       fi
       ;;
     *)
@@ -597,8 +891,11 @@ export function verify(limit: number, verbosity: string): boolean {
   structureConstructors=()
   structureParameters=()
   structureFields=()
+  structureProofFields=()
   genericRecConstructors=()
   genericRecParams=()
+  genericRecIndices=()
+  genericRecMotiveOffset=()
   genericCtorFields=()
   genericCtorRecursive=()
   naturalName=0

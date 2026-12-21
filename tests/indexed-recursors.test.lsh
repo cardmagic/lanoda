@@ -1,0 +1,62 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+import { parse_export } from "../src/parser.lsh"
+import { verify } from "../src/tc.lsh"
+import { defeq } from "../src/defeq.lsh"
+import { reduce_recursor } from "../src/recursors.lsh"
+
+it "checks genuine indexed Type and Prop recursors with changing recursive indices" do
+  for theorem in chainRec leRecProof hiddenSmallRec; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/indexed-rec-$theorem.ndjson" }
+    expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+it "derives legal singleton and conditional large elimination independently" do
+  for theorem in markLargeRec heqRecRefl punitRec; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/indexed-rec-$theorem.ndjson" }
+    expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+it "rejects forged large elimination for a nested index and multi-constructor Prop" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"levelParams":\[\],"name":23,"numIndices":1,"numMinors":1/"levelParams":[1],"name":23,"numIndices":1,"numMinors":1/' fixtures/indexed-rec-hiddenSmallRec.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "unsupported large elimination for Hidden"
+  sed 's/"levelParams":\[\],"name":31,"numIndices":1,"numMinors":2/"levelParams":[1],"name":31,"numIndices":1,"numMinors":2/' fixtures/indexed-rec-leRecProof.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "unsupported large elimination for Nat.le"
+  rm -f "$scratch"
+done
+
+it "rejects forged indexed recursor signatures and wrong major index" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"rhs":116}],"type":99/"rhs":116}],"type":73/' fixtures/indexed-rec-chainRec.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "wrong generic recursor signature IndexedChain.rec"
+  sed 's/"arg":141,"fn":139/"arg":140,"fn":139/' fixtures/indexed-rec-chainRec.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "type mismatch"
+  rm -f "$scratch"
+done
+
+it "ignores forged indexed RHS metadata and does not prove a false recursion result" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"rhs":116/"rhs":102/' fixtures/indexed-rec-chainRec.ndjson > "$scratch"
+  run -0 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  sed 's/"rhs":116/"rhs":102/; s/"arg":141,"fn":148/"arg":46,"fn":148/' fixtures/indexed-rec-chainRec.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "type mismatch"
+  rm -f "$scratch"
+done
+
+
+it "reduces concrete Nat.le recursion without proof irrelevance and leaves neutral proof stuck" do
+  parse_export fixtures/indexed-rec-leRecProof.ndjson
+  verify 50000 quiet
+  # Strict untyped defeq (not checked proof conversion) witnesses iota.
+  run -0 { defeq 171 75 }
+  run -1 { reduce_recursor 171 5 }
+done

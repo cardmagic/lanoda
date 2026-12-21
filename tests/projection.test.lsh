@@ -135,9 +135,9 @@ it "rejects out-of-range indices and a wrong registered projection family" do
   rm -f "$scratch"
 done
 
-it "reports the remaining proof-irrelevance limitation for opaque Fin.isLt" do
-  run -1 { lucash bin/lanoda.lsh fixtures/proj-finBoundConstructor.ndjson }
-  expect "$stderr" to-contain "type mismatch"
+it "checks equality of opaque Fin.isLt proof and its constructor proof without unfolding" do
+  run -0 { lucash bin/lanoda.lsh fixtures/proj-finBoundConstructor.ndjson }
+  expect "$output" to-contain "Checked 2 theorem(s), 0 axiom assumption(s)"
 done
 
 function distinct_neutral_fields(): boolean {

@@ -1,0 +1,64 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+import { parse_export } from "../src/parser.lsh"
+import { verify } from "../src/tc.lsh"
+
+declare -gi proofComparisonDisabled
+
+it "checks two different proofs of one proposition including proof functions under binders" do
+  for fixture in proofIrrel proofFamilyIrrel distinctProofDomainControl; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/proof-$fixture.ndjson" }
+    expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+it "uses proof irrelevance in a dependent result type" do
+  run -0 { lucash bin/lanoda.lsh fixtures/proof-changeProofIndex.ndjson }
+  expect "$output" to-contain "Checked 0 theorem(s), 0 axiom assumption(s)"
+done
+
+it "does not identify unequal Nat values or unequal propositions" do
+  local scratch: string = "$(mktemp)"
+  run -0 { lucash bin/lanoda.lsh fixtures/proof-dataIdentity.ndjson }
+  sed 's/"arg":12,"fn":86/"arg":5,"fn":86/' fixtures/proof-dataIdentity.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "type mismatch"
+  run -0 { lucash bin/lanoda.lsh fixtures/proof-propositionIdentity.ndjson }
+  sed 's/"arg":2,"fn":55/"arg":1,"fn":55/' fixtures/proof-propositionIdentity.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "type mismatch"
+  rm -f "$scratch"
+done
+
+it "rejects a purported proof of equality when the proofs inhabit different propositions" do
+  local scratch: string = "$(mktemp)"
+  # Change h₂'s domain from p to q in the theorem type and the value's lambda.
+  # The resulting equality still names p as the common type of both proofs.
+  sed 's/"body":56,"name":20,"type":13/"body":56,"name":20,"type":2/;s/"body":63,"name":20,"type":13/"body":63,"name":20,"type":2/' fixtures/proof-distinctProofDomainControl.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "type mismatch"
+  rm -f "$scratch"
+done
+
+it "ignores proof binder names but rejects distinct dependent propositions under shadowed names" do
+  local scratch: string = "$(mktemp)"
+  # Same spelling for h₁ and h₂ does not identify their de Bruijn variables.
+  sed 's/"body":91,"name":28/"body":91,"name":27/;s/"body":99,"name":28/"body":99,"name":27/' fixtures/proof-dependentDomainControl.ndjson > "$scratch"
+  run -0 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  # Change the latter proof's type p n to p m under the four enclosing binders.
+  # Both names remain h₁; their propositions differ despite the same spelling.
+  sed 's/"body":91,"name":28/"body":91,"name":27/;s/"body":99,"name":28/"body":99,"name":27/;s/"arg":8,"fn":10},"ie":86/"arg":12,"fn":10},"ie":86/' fixtures/proof-dependentDomainControl.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "type mismatch"
+  rm -f "$scratch"
+done
+
+it "restores the dynamic strict-recheck guard after successful proof comparisons" do
+  parse_export fixtures/proof-proofFamilyIrrel.ndjson
+  verify 50000 quiet
+  expect "$proofComparisonDisabled" to-be 0
+  parse_export fixtures/proof-changeProofIndex.ndjson
+  verify 50000 quiet
+  expect "$proofComparisonDisabled" to-be 0
+done
