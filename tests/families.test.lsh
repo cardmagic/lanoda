@@ -113,12 +113,52 @@ it "does not register exported indexed proposition eliminators" do
   expect "$stderr" to-contain "unknown constant Nat.le.rec"
 done
 
-it "rejects conditional universe sort families and false index arity" do
-  run -1 { lucash bin/lanoda.lsh fixtures/family-universeConditional.ndjson }
-  expect "$stderr" to-contain "structure must always be Type-valued or Prop PUnit"
+it "rejects false index arity" do
   local scratch: string = "$(mktemp)"
   sed 's/"name":26,"numIndices":1/"name":26,"numIndices":0/' fixtures/family-natLeStep.ndjson > "$scratch"
   run -1 { lucash bin/lanoda.lsh "$scratch" }
   expect "$stderr" to-contain "invalid family index telescope Nat.le"
   rm -f "$scratch"
+done
+
+it "checks real universe-polymorphic PUnit and PProd constructor exports" do
+  for theorem in universeConditional pprodConstructor; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/family-$theorem.ndjson" }
+    expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+it "checks conditional field universe bounds for every assignment" do
+  # Synthetic constructor field is α : Sort u, so its domain is bounded.
+  run -0 { lucash bin/lanoda.lsh fixtures/conditional-field.ndjson }
+  expect "$output" to-contain "Checked 0 theorem(s), 0 axiom assumption(s)"
+  local scratch: string = "$(mktemp)"
+  # A field of type Prop has sort 1. Its universe exceeds u when u = 0.
+  sed 's/"type":4,"body":6/"type":1,"body":6/' fixtures/conditional-field.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "structure field universe too large ConditionalField"
+  rm -f "$scratch"
+done
+
+it "does not enable projection from a conditionally Prop-valued family" do
+  local scratch: string = "$(mktemp)"
+  cat fixtures/conditional-field.ndjson > "$scratch"
+  cat >> "$scratch" <<'ROWS'
+{"in":4,"str":{"pre":0,"str":"project"}}
+{"ie":9,"app":{"fn":3,"arg":4}}
+{"ie":10,"forallE":{"name":0,"type":9,"body":5,"binderInfo":"default"}}
+{"ie":11,"forallE":{"name":0,"type":0,"body":10,"binderInfo":"default"}}
+{"ie":12,"proj":{"idx":0,"struct":4,"typeName":1}}
+{"ie":13,"lam":{"name":0,"type":9,"body":12,"binderInfo":"default"}}
+{"ie":14,"lam":{"name":0,"type":0,"body":13,"binderInfo":"default"}}
+{"def":{"all":[4],"hints":"abbrev","levelParams":[2],"name":4,"safety":"safe","type":11,"value":14}}
+ROWS
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "unsupported projection at 12"
+  rm -f "$scratch"
+done
+
+it "still rejects multi-field structures' projections" do
+  run -1 { lucash bin/lanoda.lsh fixtures/family-pprodProjection.ndjson }
+  expect "$stderr" to-contain "unsupported projection"
 done

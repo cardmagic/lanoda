@@ -256,7 +256,7 @@ function independent_field(expression: number, fields: number, cutoff: number, f
   esac
 }
 
-# Validate a first-order, strictly-positive inductive family in Prop or Type.
+# Validate a first-order, strictly-positive inductive family in any bounded sort.
 # Register no new names before every constructor has been checked.
 function register_family(payload: string): boolean {
   local group: Record<string, unknown> = "$payload"
@@ -297,11 +297,18 @@ function register_family(payload: string): boolean {
   count="${base[numParams]}"
   local structureSort: number = "${first[telescope]}"
   local proposition: string = false
+  local alwaysType: string = false
   if equal_levels "$structureSort" 0; then
     proposition=true
   else
+    # A sort may become Prop under some universe substitutions. For every
+    # non-Prop family require the field universe bound for ALL assignments,
+    # even those with result Sort 0. This is conservative and avoids
+    # admitting field sorts that exceed some instantiations of the family.
     level succ 0
-    level_bound "$resultId" "$structureSort" || reject "structure must always be Type-valued or Prop $name"
+    if level_bound "$resultId" "$structureSort"; then
+      alwaysType=true
+    fi
   fi
 
   local -a ids checkedTypes
@@ -377,7 +384,7 @@ function register_family(payload: string): boolean {
   done
   # A field can be projected only for a nonrecursive, one-constructor,
   # one-field type. Other accepted families have constructor constants only.
-  if [[ "$proposition" == false && "$indexCount" == 0 && "$recursiveFamily" == false && "${#ids[@]}" == 1 && "$fields" == 1 ]]; then
+  if [[ "$alwaysType" == true && "$indexCount" == 0 && "$recursiveFamily" == false && "${#ids[@]}" == 1 && "$fields" == 1 ]]; then
     structureConstructors[identifier]="${ids[0]}"
     structureParameters[identifier]="$count"
   fi

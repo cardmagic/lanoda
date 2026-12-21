@@ -84,8 +84,21 @@ Verified: 1406 expressions (+715), 283 levels (+268), 6694 fuel used
 
 This prefix is 55,900 bytes, SHA-256
 `b0c2b439e3029776b1917c1ae7494e49f9ce2aef8f4551a4f273c134aa079fdc`.
-The next blocker is universe-conditional `PUnit` at record 900,
-followed by `PProd` (940) and recursive eliminator `Nat.brecOn.go` (1009).
+Requiring the field universe bound for every universe assignment admits
+universe-conditional `PUnit` (900) and preserves the always-Type projection
+restriction. The next accepted declarations are `PProd` (940), `Nat.below`
+(960), and `Nat.brecOn.go` (1009), using already checked primitive recursors:
+
+```
+Parsed: 160 names, 794 expressions, 18 levels, 38 declaration records
+Checked 0 theorem(s), 0 axiom assumption(s)
+Verified: 2107 expressions (+1313), 325 levels (+307), 11097 fuel used
+```
+
+This prefix is 63,287 bytes, SHA-256
+`4144ba997364bb72adffc87ecbe73e004d584a9ad889c2a8e6a8f690a6958a3c`.
+The next blocker is `Nat.brecOn` (1021), which uses the field-zero projection
+of the two-field structure `PProd`. Generalized projections remain unsupported.
 The generic recursor signatures and rules are not yet generated or registered
 by Lanoda; a real export using `Nat.le.rec` still fails explicitly.
 The first actual theorem record is `Decidable.reflects_decide` at 2732.
@@ -136,8 +149,9 @@ and Lest suite. A proof with an unsupported construct should fail, not be skippe
    (`Zero`, `Add`, `HAdd`, `NSMul`) advance the actual prefix through 454. Next is
    direct-recursive, nonindexed Type-valued `List`, now checked through record 572
    together with `Array` and `LT`. Checked indexed `Nat.le` and dependent-field
-   `Fin` advance through 886. Next: universe-conditional families such as
-   `PUnit` and independently synthesized recursor types and rules. Recursor
+   `Fin` advance through 886. The universal field-universe bound admits `PUnit` and advances through
+   `Nat.brecOn.go` (1009); next are independently checked multi-field
+   projections and synthesized recursor types and rules. Recursor
    minors take constructor fields then induction hypotheses, in field order;
    do not trust metadata or exported RHS as rules. Exercise real exports and
    adversarial counterfeit rules. Extend prefix

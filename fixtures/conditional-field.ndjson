@@ -1,0 +1,15 @@
+{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"githash":"293d5d0c0c3f3dded4688b3ccd6a33939ac5102b","version":"4.34.0"}}}
+{"in":1,"str":{"pre":0,"str":"ConditionalField"}}
+{"in":2,"str":{"pre":0,"str":"u"}}
+{"in":3,"str":{"pre":1,"str":"mk"}}
+{"il":1,"param":2}
+{"ie":0,"sort":1}
+{"ie":1,"sort":0}
+{"ie":2,"forallE":{"name":0,"type":0,"body":0,"binderInfo":"default"}}
+{"ie":3,"const":{"name":1,"us":[1]}}
+{"ie":4,"bvar":0}
+{"ie":5,"bvar":1}
+{"ie":6,"app":{"fn":3,"arg":5}}
+{"ie":7,"forallE":{"name":0,"type":4,"body":6,"binderInfo":"default"}}
+{"ie":8,"forallE":{"name":0,"type":0,"body":7,"binderInfo":"default"}}
+{"inductive":{"types":[{"all":[1],"ctors":[3],"isUnsafe":false,"levelParams":[2],"name":1,"type":2,"isRec":false,"isReflexive":false,"numIndices":0,"numNested":0,"numParams":1}],"ctors":[{"cidx":0,"induct":1,"isUnsafe":false,"levelParams":[2],"name":3,"type":8,"numFields":1,"numParams":1}],"recs":[]}}
