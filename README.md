@@ -1,8 +1,8 @@
 # lanoda
 
 lanoda independently type-checks small Lean 4 NDJSON 3.1.0 exports.
-The checker is written in [Lucash](https://github.com/lucash-org/lucash)
-with gradual typing. It runs without Lean, a separate JSON parser or a solver.
+The checker is written in a strongly typed bash alternative called [Lucash](https://github.com/lucash-org/lucash).
+It runs without Lean, a separate JSON parser or a solver.
 
 The examples cover polymorphic reflexivity, composition of implications,
 natural numerals and a small set of Prelude inductives. The checked-in real
