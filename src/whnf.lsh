@@ -3,6 +3,7 @@ import { spend } from "./budget.lsh"
 import { instantiate, node, substitute } from "./expr.lsh"
 import { recursor_major, reduce_recursor } from "./recursors.lsh"
 import { quotient_major, reduce_quotient } from "./quotient.lsh"
+import { reduce_projection } from "./projection.lsh"
 
 declare -ga definitions parameters signatures names
 declare -gi resultId
@@ -23,27 +24,12 @@ export function whnf(index: number): boolean {
         instantiate "${definitions[left]}" "${parameters[left]}" "$right"
         ;;
       proj)
-        # Only reduce field zero of a checked, fully applied OfNat.mk.
         whnf "$left"
         local receiver: number = "$resultId"
-        local spine: number = "$receiver"
-        for position in 1 2 3; do
-          if [[ "${kind[spine]}" != app ]]; then
-            node proj "$receiver" "$right"
-            return 0
-          fi
-          spine="${first[spine]}"
-        done
-        if [[ "${kind[spine]}" != const ]]; then
+        if ! reduce_projection "$receiver" "$right"; then
           node proj "$receiver" "$right"
           return 0
         fi
-        local constructor: number = "${first[spine]}"
-        if [[ "${names[constructor]}" != OfNat.mk || "${names[right]}" != OfNat || -z "${signatures[constructor]}" || -z "${signatures[right]}" || ! "${second[spine]}" =~ ^[0-9]+$ ]]; then
-          node proj "$receiver" "$right"
-          return 0
-        fi
-        resultId="${second[receiver]}"
         ;;
       app)
         whnf "$left"

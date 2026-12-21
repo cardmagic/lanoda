@@ -1,0 +1,48 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+
+it "checks plain and multiple-universe dependent structure projections" do
+  for theorem in plainProjection functionProjection dependentProjection; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/struct-$theorem.ndjson" }
+    expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+it "rejects recursive, multi-field and Prop-valued structures" do
+  run -1 { lucash bin/lanoda.lsh fixtures/struct-recursiveBox.ndjson }
+  expect "$stderr" to-contain "unsupported inductive RecursiveBox"
+  run -1 { lucash bin/lanoda.lsh fixtures/struct-multiField.ndjson }
+  expect "$stderr" to-contain "unsupported inductive Pair"
+  run -1 { lucash bin/lanoda.lsh fixtures/struct-propBox.ndjson }
+  expect "$stderr" to-contain "structure must always be Type-valued"
+done
+
+it "independently rejects hidden recursion and extra fields despite metadata" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"isRec":true/"isRec":false/' fixtures/struct-recursiveBox.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "unknown constant RecursiveBox"
+  sed 's/"numFields":2,"numParams":0/"numFields":1,"numParams":0/' fixtures/struct-multiField.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "invalid structure constructor result Pair"
+  rm -f "$scratch"
+done
+
+it "rejects a field whose type is in a universe higher than its structure" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"body":73,"name":25,"type":43/"body":73,"name":25,"type":42/' fixtures/struct-plainProjection.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "structure field universe too large Plain"
+  rm -f "$scratch"
+done
+
+it "rejects wrong parameter domains and constructor result variables" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"body":51,"name":17,"type":43/"body":51,"name":17,"type":42/' fixtures/struct-functionProjection.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "structure constructor parameter mismatch FunctionBox"
+  sed 's/"arg":2,"fn":49/"arg":1,"fn":49/' fixtures/struct-functionProjection.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "invalid structure constructor parameter result FunctionBox"
+  rm -f "$scratch"
+done

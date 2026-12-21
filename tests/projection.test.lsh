@@ -1,0 +1,99 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+import { parse_export } from "../src/parser.lsh"
+import { verify } from "../src/tc.lsh"
+import { node } from "../src/expr.lsh"
+import { reduce_projection } from "../src/projection.lsh"
+import { whnf } from "../src/whnf.lsh"
+
+declare -gi resultId
+
+function test_zero_parameter_projection(mode: string): boolean {
+  parse_export fixtures/audit-projectionRefl.ndjson
+  verify 50000 ""
+  node const 13
+  local ctor: number = "$resultId"
+  node const 2
+  local field: number = "$resultId"
+  node app "$ctor" "$field"
+  local receiver: number = "$resultId"
+  case "$mode" in
+    reduce)
+      reduce_projection "$receiver" 12
+      [[ "$resultId" == "$field" ]]
+      ;;
+    whnf)
+      node proj "$receiver" 12
+      whnf "$resultId"
+      [[ "$resultId" == "$field" ]]
+      ;;
+    partial) reduce_projection "$ctor" 12 ;;
+    extra)
+      node app "$receiver" "$field"
+      reduce_projection "$resultId" 12
+      ;;
+    wrong-constructor)
+      node const 3
+      node app "$resultId" "$field"
+      reduce_projection "$resultId" 12
+      ;;
+    wrong-type) reduce_projection "$receiver" 1 ;;
+    unregistered-type) reduce_projection "$receiver" 4 ;;
+    wrong-universe)
+      node const 13 "0"
+      node app "$resultId" "$field"
+      reduce_projection "$resultId" 12
+      ;;
+    neutral)
+      node bvar 0
+      local neutral: number = "$resultId"
+      node proj "$neutral" 12
+      whnf "$resultId"
+      [[ "${kind[resultId]}" == proj && "${first[resultId]}" == "$neutral" && "${second[resultId]}" == 12 ]]
+      ;;
+    *) return 2 ;;
+  esac
+}
+
+it "reduces a single-field zero-parameter structure and leaves a neutral projection stuck" do
+  run -0 { test_zero_parameter_projection reduce }
+  run -0 { test_zero_parameter_projection whnf }
+  run -0 { test_zero_parameter_projection neutral }
+done
+
+it "refuses an incorrect head, incomplete or excess arguments, unknown type or incorrect universe arity" do
+  for mode in partial extra wrong-constructor wrong-type unregistered-type wrong-universe; do
+    run -1 { test_zero_parameter_projection "$mode" }
+  done
+done
+
+function test_ofnat_projection(mode: string): boolean {
+  parse_export fixtures/audit-zeroEq.ndjson
+  verify 50000 ""
+  case "$mode" in
+    reduce)
+      reduce_projection 117 23
+      [[ "$resultId" == 1 ]]
+      ;;
+    partial) reduce_projection 116 23 ;;
+    extra)
+      node app 117 1
+      reduce_projection "$resultId" 23
+      ;;
+    wrong-universe)
+      node const 32
+      node app "$resultId" 43
+      node app "$resultId" 1
+      node app "$resultId" 1
+      reduce_projection "$resultId" 23
+      ;;
+    *) return 2 ;;
+  esac
+}
+
+it "reduces only saturated canonical OfNat applications with the required universe" do
+  run -0 { test_ofnat_projection reduce }
+  for mode in partial extra wrong-universe; do
+    run -1 { test_ofnat_projection "$mode" }
+  done
+done

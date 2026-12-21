@@ -123,5 +123,5 @@ it "rejects ordinary declarations masquerading as axiom dependency primitives" d
 done
 
 it "rejects an OfNat projection on an expression of the wrong type" do
-  reject_edit audit-zeroEq 's/"idx":0,"struct":1,"typeName":23/"idx":0,"struct":43,"typeName":23/' "invalid OfNat projection"
+  reject_edit audit-zeroEq 's/"idx":0,"struct":1,"typeName":23/"idx":0,"struct":43,"typeName":23/' "invalid structure projection"
 done
