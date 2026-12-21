@@ -1,7 +1,13 @@
 # typed: strong
 import { it, expect, run } from "gh:lucash-org/lest@^0"
 import { check_shift, check_lower } from "../src/debruijn.lsh"
-import { node, lift, substitute } from "../src/expr.lsh"
+import { node, lift, lift_at, substitute, instantiate } from "../src/expr.lsh"
+import { level } from "../src/levels.lsh"
+import { reset_fuel } from "../src/budget.lsh"
+import { parse_export } from "../src/parser.lsh"
+
+declare -gA rewriteResults
+declare -gi remaining
 
 it "respects the cutoff and checks lower bounds" do
   run -0 { check_shift 1 2 3 1 }
@@ -96,4 +102,68 @@ it "interns exact generated nodes but not distinct projection indices or univers
   [[ "$resultId" != "$firstConstant" ]]
   node const 23 "1"
   expect "$resultId" to-be "$firstConstant"
+done
+
+it "reuses completed rewrites and distinguishes cutoffs, operations and replacements" do
+  reset_fuel 200
+  node bvar 0
+  local inner: number = "$resultId"
+  node bvar 1
+  local outer: number = "$resultId"
+  node app "$inner" "$outer"
+  local body: number = "$resultId"
+  lift_at "$body" 1 2
+  local shifted: number = "$resultId"
+  expect "${first[shifted]}" to-be "$inner"
+  expect "${first[${second[shifted]}]}" to-be 3
+  local before: number = "$remaining"
+  lift_at "$body" 1 2
+  expect "$resultId" to-be "$shifted"
+  expect "$remaining" to-be "$((before-1))"
+  lift_at "$body" 0 2
+  expect "${first[${first[resultId]}]}" to-be 2
+  lift_at "$body" 1 3
+  expect "${first[${second[resultId]}]}" to-be 4
+  node sort 0
+  local replacement: number = "$resultId"
+  substitute "$body" "$replacement"
+  expect "${first[resultId]}" to-be "$replacement"
+  substitute "$body" "$outer"
+  expect "${first[resultId]}" to-be "$outer"
+done
+
+it "keys instantiation on the full ordered universe mapping" do
+  level zero
+  level param 4
+  level param 5
+  level succ 0
+  node sort 1
+  local leftSort: number = "$resultId"
+  node sort 2
+  local rightSort: number = "$resultId"
+  node app "$leftSort" "$rightSort"
+  local body: number = "$resultId"
+  instantiate "$body" "4 5" "0 3"
+  local firstOrder: number = "$resultId"
+  expect "${first[${first[firstOrder]}]}" to-be 0
+  expect "${first[${second[firstOrder]}]}" to-be 3
+  instantiate "$body" "4 5" "3 0"
+  expect "${first[${first[resultId]}]}" to-be 3
+  expect "${first[${second[resultId]}]}" to-be 0
+  instantiate "$body" "5 4" "0 3"
+  expect "${first[${first[resultId]}]}" to-be 3
+  expect "${first[${second[resultId]}]}" to-be 0
+  instantiate "$body" "4 5" "0 3"
+  expect "$resultId" to-be "$firstOrder"
+done
+
+it "discards pure rewrite cache on each independent parse" do
+  parse_export fixtures/eq_refl.ndjson
+  node bvar 0
+  local variable: number = "$resultId"
+  node app "$variable" "$variable"
+  lift "$resultId" 2
+  (( ${#rewriteResults[@]} > 0 ))
+  parse_export fixtures/broken.ndjson
+  expect "${#rewriteResults[@]}" to-be 0
 done

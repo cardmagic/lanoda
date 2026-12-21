@@ -3,7 +3,7 @@ import { reject } from "./errors.lsh"
 import { check_dag_order } from "./guards.lsh"
 
 declare -ga names levelKind levelLeft levelRight kind first second third declarations declarationLines
-declare -gA nameIds generatedNodes
+declare -gA nameIds generatedNodes rewriteResults
 declare -gi lineNumber
 
 function invalid(reason: string): boolean {
@@ -203,6 +203,7 @@ export function parse_export(path: string): boolean {
   names=("")
   nameIds=()
   generatedNodes=()
+  rewriteResults=()
   levelKind=(zero)
   levelLeft=()
   levelRight=()
