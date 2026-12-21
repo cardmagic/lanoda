@@ -1,0 +1,53 @@
+# typed: strong
+export function bounded_family_size(count: number): boolean
+  ensures result == (count >= 0 && count <= 99)
+{
+  if (count < 0 || count > 99) {
+    return 1
+  }
+  return 0
+}
+
+export function matches_arity(total: number, parameters: number, extra: number): boolean
+  ensures result == (parameters >= 0 && extra >= 0 && total == parameters + extra)
+  ensures !result || (total >= parameters && total >= extra)
+{
+  if (parameters < 0 || extra < 0) {
+    return 1
+  }
+  if (total - parameters == extra) {
+    return 0
+  }
+  return 1
+}
+
+export function recursor_saturated(total: number, parameters: number, indices: number, constructors: number): boolean
+  ensures result == (total == parameters + indices + constructors + 2)
+{
+  const motive_and_major: number = total - parameters - indices - constructors
+  if (motive_and_major == 2) {
+    return 0
+  }
+  return 1
+}
+
+export function valid_minor_slot(indices: number, constructors: number, position: number, slot: number): boolean
+  requires indices >= 0 && position >= 0 && position + 1 <= constructors
+  ensures result == (slot == indices + constructors - position)
+  ensures !result || (indices < slot && slot <= indices + constructors)
+{
+  if (slot + position - indices == constructors) {
+    return 0
+  }
+  return 1
+}
+
+export function valid_eq_spine(count: number): boolean
+  ensures result == (count >= 6 && count <= 198)
+  ensures !result || (count - 6 >= 0 && count - 6 + 5 < count)
+{
+  if (count < 6 || count > 198) {
+    return 1
+  }
+  return 0
+}

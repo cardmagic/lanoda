@@ -1,4 +1,5 @@
 # typed: strong
+import { valid_field, projection_slot } from "./debruijn.lsh"
 import { spend } from "./budget.lsh"
 
 declare -ga names signatures parameters kind first second structureConstructors structureParameters structureFields structureProofFields
@@ -15,19 +16,21 @@ export function reduce_projection(receiver: number, typeIdentifier: number, fiel
   [[ "$constructor" =~ ^[1-9][0-9]*$ && "$count" =~ ^(0|[1-9][0-9]?)$ && -n "${signatures[constructor]}" ]] || return 1
   local fields: string = "${structureFields[typeIdentifier]}"
   [[ "$fields" =~ ^[1-9][0-9]?$ ]] || return 1
-  (( fieldIndex >= 0 && fieldIndex < fields )) || return 1
+  valid_field "$fieldIndex" "$fields" || return 1
   local proofFields: string = "${structureProofFields[typeIdentifier]}"
   if [[ -n "$proofFields" ]]; then
     [[ "$proofFields" =~ ^(0|[1-9][0-9]?)$ ]] || return 1
-    (( fieldIndex < proofFields )) || return 1
+    valid_field "$fieldIndex" "$proofFields" || return 1
   fi
+  local targetSlot: number = "$((fields-1-fieldIndex))"
+  projection_slot "$fieldIndex" "$fields" "$targetSlot" || return 1
   local selected: number = 0
   local spine: number = "$receiver"
   local position: number = 0
   for ((position=0; position<count+fields; position++)); do
     spend
     [[ "${kind[spine]}" == app ]] || return 1
-    if (( position == fields-1-fieldIndex )); then
+    if (( position == targetSlot )); then
       selected="${second[spine]}"
     fi
     spine="${first[spine]}"

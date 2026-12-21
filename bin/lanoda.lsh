@@ -1,6 +1,6 @@
 #!/usr/bin/env lucash
 # typed: strong
-needs lucash ">=0.5"
+needs lucash ">=0.6.0"
 import { lanoda } from "../mod.lsh"
 
 function usage(): boolean {

@@ -19,3 +19,44 @@ export function check_lower(index: number, cutoff: number, lowered: number): boo
   }
   return 1
 }
+
+export function in_context(index: number, depth: number, position: number): boolean
+  ensures result == (index >= 0 && index + 1 <= depth && position == depth - index - 1)
+  ensures !result || (position >= 0 && position < depth)
+{
+  if (index >= 0 && position >= 0 && position + index + 1 == depth) {
+    return 0
+  }
+  return 1
+}
+
+export function refers_to_field(index: number, cutoff: number, fields: number): boolean
+  ensures result == (index >= cutoff && index + 1 <= cutoff + fields)
+  ensures !result || (fields - 1 - index + cutoff >= 0 && fields - 1 - index + cutoff < fields)
+{
+  const position: number = index - cutoff
+  if (position < 0 || position > fields - 1) {
+    return 1
+  }
+  return 0
+}
+
+export function valid_field(index: number, fields: number): boolean
+  ensures result == (index >= 0 && index + 1 <= fields)
+{
+  if (index < 0 || index > fields - 1) {
+    return 1
+  }
+  return 0
+}
+
+export function projection_slot(index: number, fields: number, slot: number): boolean
+  requires index >= 0 && index + 1 <= fields
+  ensures result == (slot == fields - 1 - index)
+  ensures !result || (slot >= 0 && slot < fields)
+{
+  if (index + slot + 1 == fields) {
+    return 0
+  }
+  return 1
+}

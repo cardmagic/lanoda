@@ -1,4 +1,7 @@
 # typed: strong
+import { bounded_family_size, valid_eq_spine, matches_arity } from "./arity.lsh"
+import { in_context, refers_to_field, valid_field } from "./debruijn.lsh"
+import { quotient_complete, allows_quotient_axiom, fresh_declaration, is_allowed_axiom } from "./guards.lsh"
 import { reject } from "./errors.lsh"
 import { spend, reset_fuel } from "./budget.lsh"
 import { verify_axiom_signature } from "./axioms.lsh"
@@ -87,7 +90,7 @@ function checked_eq_rec_step(application: number, comparisonDepth: number): bool
   done
   [[ "${kind[spine]}" == const && "${names[${first[spine]}]}" == Eq.rec &&
      -n "${signatures[${first[spine]}]}" ]] || return 1
-  (( ${#recArgs[@]} >= 6 )) || return 1
+  valid_eq_spine "${#recArgs[@]}" || return 1
   read -r -a recLevels <<< "${second[spine]}"
   [[ "${#recLevels[@]}" == 2 ]] || return 1
   local extraCount: number = "$((${#recArgs[@]}-6))"
@@ -203,8 +206,9 @@ function infer(index: number, depth: number): boolean {
   local right: string = "${second[index]}"
   case "${kind[index]}" in
     bvar)
-      (( left < depth )) || reject "unbound variable $left at expression $index"
-      lift "${context[depth-left-1]}" "$((left+1))"
+      local contextPosition: number = "$((depth-left-1))"
+      in_context "$left" "$depth" "$contextPosition" || reject "unbound variable $left at expression $index"
+      lift "${context[contextPosition]}" "$((left+1))"
       ;;
     sort)
       scope_level "$left"
@@ -257,10 +261,10 @@ function infer_projection(receiver: number, family: number, depth: number, index
   (( constructor > 0 )) || reject "unsupported projection at $index"
   local count: number = "${structureParameters[family]}"
   local fieldCount: number = "${structureFields[family]:-0}"
-  (( fieldIndex >= 0 && fieldIndex < fieldCount )) || reject "projection field out of bounds at $index"
+  valid_field "$fieldIndex" "$fieldCount" || reject "projection field out of bounds at $index"
   local proofFieldCount: string = "${structureProofFields[family]}"
   if [[ -n "$proofFieldCount" ]]; then
-    (( fieldIndex < proofFieldCount )) || reject "unsupported data projection from Prop at $index"
+    valid_field "$fieldIndex" "$proofFieldCount" || reject "unsupported data projection from Prop at $index"
   fi
   infer "$receiver" "$depth"
   whnf "$resultId"
@@ -312,13 +316,13 @@ function reserved_kernel_name(name: string): boolean {
 
 function fresh_structure_name(identifier: number): boolean {
   local name: string = "${names[identifier]}"
-  [[ -n "$name" && -z "${signatures[identifier]}" ]] || reject "invalid or repeated structure declaration $name"
+  fresh_declaration "$name" "${signatures[identifier]}" || reject "invalid or repeated structure declaration $name"
   if reserved_kernel_name "$name"; then
     reject "reserved primitive name $name"
   fi
-  case "$name" in
-    propext|Classical.choice|Quot.sound) reject "reserved axiom name $name" ;;
-  esac
+  if is_allowed_axiom "$name"; then
+    reject "reserved axiom name $name"
+  fi
 }
 
 function activate_universes(universes: string): boolean {
@@ -394,7 +398,7 @@ function independent_field(expression: number, fields: number, cutoff: number, f
   case "${kind[expression]}" in
     bvar)
       local variable: number = "${first[expression]}"
-      if (( variable < cutoff || variable >= cutoff+fields )); then
+      if ! refers_to_field "$variable" "$cutoff" "$fields"; then
         return 0
       fi
       [[ -z "${recursiveFieldPositions[fields-1-variable+cutoff]}" ]]
@@ -613,7 +617,7 @@ function register_family(payload: string): boolean {
   local all: number[] = "${base[all]}"
   local declaredConstructors: number[] = "${base[ctors]}"
   [[ "${all[*]}" == "$identifier" && "${#declaredConstructors[@]}" == "${#constructors[@]}" ]] || reject "invalid structure group identities $name"
-  (( ${#constructors[@]} <= 99 )) || reject "too many constructors $name"
+  bounded_family_size "${#constructors[@]}" || reject "too many constructors $name"
 
   local universes: number[] = "${base[levelParams]}"
   activate_universes "${universes[*]}"
@@ -627,12 +631,12 @@ function register_family(payload: string): boolean {
     domains+=("${first[telescope]}")
     telescope="${second[telescope]}"
     count=$((count+1))
-    (( count <= 99 )) || reject "too many structure parameters $name"
+    bounded_family_size "$count" || reject "too many structure parameters $name"
   done
   [[ "${kind[telescope]}" == sort && "${base[numParams]}" =~ ^(0|[1-9][0-9]?)$ &&
      "${base[numIndices]}" =~ ^(0|[1-9][0-9]?)$ ]] || reject "unsupported structure type telescope $name"
   local indexCount: number = "${base[numIndices]}"
-  [[ "$count" == "$((${base[numParams]}+indexCount))" ]] || reject "invalid family index telescope $name"
+  matches_arity "$count" "${base[numParams]}" "$indexCount" || reject "invalid family index telescope $name"
   count="${base[numParams]}"
   local structureSort: number = "${first[telescope]}"
   local proposition: string = false
@@ -722,7 +726,7 @@ function register_family(payload: string): boolean {
       context[count+fields]="$fieldDomain"
       telescope="${second[telescope]}"
       fields=$((fields+1))
-      (( fields <= 99 )) || reject "too many structure fields $name"
+      bounded_family_size "$fields" || reject "too many structure fields $name"
     done
     [[ "${ctor[numFields]}" == "$fields" ]] || reject "structure field count mismatch $name"
     family_application "$telescope" "$identifier" "$count" "$indexCount" "$fields" "${universes[*]}" "$family" ||
@@ -846,7 +850,7 @@ function verify_inductive(payload: string): boolean {
 function verify_declaration(tag: string, entry: Record<string, unknown>): boolean {
   local identifier: number = "${entry[name]}"
   local name: string = "${names[identifier]}"
-  [[ -n "$name" && -z "${signatures[identifier]}" ]] || reject "invalid or repeated declaration $name"
+  fresh_declaration "$name" "${signatures[identifier]}" || reject "invalid or repeated declaration $name"
   # Never let a regular declaration counterfeit a kernel primitive or its
   # constructor; axiom signatures rely on their validated identities.
   if reserved_kernel_name "$name"; then
@@ -858,7 +862,7 @@ function verify_declaration(tag: string, entry: Record<string, unknown>): boolea
     axiom)
       [[ "${entry[isUnsafe]}" == false ]] || reject "unsafe axiom $name"
       verify_axiom_signature "$name" "${entry[type]}" "${universes[*]}"
-      [[ "$name" != Quot.sound || "$quotientStage" == 4 ]] || reject "Quot.sound requires the complete quotient package"
+      allows_quotient_axiom "$name" "$quotientStage" || reject "Quot.sound requires the complete quotient package"
       ;;
     def) [[ "${entry[safety]}" == safe ]] || reject "unsafe definition $name" ;;
     opaque) [[ "${entry[isUnsafe]}" == false ]] || reject "unsafe opaque $name" ;;
@@ -913,7 +917,7 @@ export function verify(limit: number, verbosity: string): boolean {
     if [[ "$tag" == quot ]]; then
       register_quotient "$payload"
     else
-      (( quotientStage == 0 || quotientStage == 4 )) || reject "incomplete quotient package"
+      quotient_complete "$quotientStage" || reject "incomplete quotient package"
       if [[ "$tag" == inductive ]]; then
         verify_inductive "$payload"
       else
@@ -929,6 +933,6 @@ export function verify(limit: number, verbosity: string): boolean {
     fi
     verificationPosition=$((verificationPosition+1))
   done
-  (( quotientStage == 0 || quotientStage == 4 )) || reject "incomplete quotient package"
+  quotient_complete "$quotientStage" || reject "incomplete quotient package"
   echo "Checked $theoremCount theorem(s), $axiomCount axiom assumption(s)"
 }

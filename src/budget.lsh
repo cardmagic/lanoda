@@ -11,6 +11,7 @@ export function reset_fuel(limit: number): boolean {
 export function spend(): boolean {
   (( remaining > 0 )) || reject "kernel fuel exhausted"
   (( ${#FUNCNAME[@]} < 130 )) || reject "recursion limit exceeded"
-  check_fuel_step "$remaining"
-  remaining=$((remaining-1))
+  local nextFuel: number = "$((remaining-1))"
+  check_fuel_step "$remaining" "$nextFuel"
+  remaining="$nextFuel"
 }

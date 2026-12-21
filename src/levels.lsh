@@ -1,4 +1,5 @@
 # typed: strong
+import { can_add_universe } from "./guards.lsh"
 import { reject } from "./errors.lsh"
 import { spend } from "./budget.lsh"
 
@@ -60,7 +61,7 @@ function collect_parameters(index: number): boolean {
     zero) ;;
     param)
       if [[ -z "${parameterBits[$left]}" ]]; then
-        (( ${#parameterBits[@]} < 6 )) || reject "too many universe parameters"
+        can_add_universe "${#parameterBits[@]}" || reject "too many universe parameters"
         parameterBits[$left]=$((1 << ${#parameterBits[@]}))
       fi
       ;;

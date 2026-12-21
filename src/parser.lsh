@@ -1,6 +1,6 @@
 # typed: strong
 import { reject } from "./errors.lsh"
-import { check_dag_order } from "./guards.lsh"
+import { check_dag_order, valid_header, valid_projection, has_declarations } from "./guards.lsh"
 
 declare -ga names levelKind levelLeft levelRight kind first second third declarations declarationLines
 declare -gA nameIds generatedNodes rewriteResults
@@ -81,7 +81,7 @@ function read_expression(index: string, tag: string, payload: string): boolean {
   if [[ "$tag" == proj ]]; then
     reference "${fields[typeName]}" "${#names[@]}"
     natural "${fields[idx]}"
-    [[ "${fields[typeName]}" != 0 && "${fields[idx]}" -lt 99 ]] || invalid "unsupported expression proj (expected a named structure and bounded field index)"
+    valid_projection "${fields[typeName]}" "${fields[idx]}" || invalid "unsupported expression proj (expected a named structure and bounded field index)"
     reference "${fields[struct]}" "$index"
     first[index]="${fields[struct]}"
     second[index]="${fields[typeName]}"
@@ -195,7 +195,7 @@ function read_record(row: IndexedName | Level | Atom | Compound | Declaration | 
 function header(row: { meta: { format: { version: string }; lean: { version: string; githash: string }; exporter: { name: string; version: string } } }): boolean {
   local metadata: Record<string, unknown> = "${row[meta]}"
   local format: Record<string, string> = "${metadata[format]}"
-  [[ "${#row[@]}" == 1 && "${format[version]}" == 3.1.0 ]] || invalid "expected Lean NDJSON 3.1.0"
+  valid_header "${#row[@]}" "${format[version]}" || invalid "expected Lean NDJSON 3.1.0"
 }
 
 export function parse_export(path: string): boolean {
@@ -223,5 +223,5 @@ export function parse_export(path: string): boolean {
       read_record "$line"
     fi
   done < "$path" || reject "read failed"
-  (( lineNumber > 1 && ${#declarations[@]} > 0 )) || reject "no declarations"
+  has_declarations "$lineNumber" "${#declarations[@]}" || reject "no declarations"
 }

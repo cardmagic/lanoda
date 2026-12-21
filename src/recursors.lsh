@@ -1,4 +1,5 @@
 # typed: strong
+import { matches_arity, recursor_saturated, valid_minor_slot } from "./arity.lsh"
 import { spend } from "./budget.lsh"
 import { node, instantiate, substitute } from "./expr.lsh"
 import { equal_levels } from "./levels.lsh"
@@ -33,8 +34,8 @@ function recursor_head(application: number): boolean {
         read -r -a constructors <<< "${genericRecConstructors[identifier]}"
         read -r -a required <<< "${parameters[identifier]}"
         read -r -a supplied <<< "${second[spine]}"
-        [[ "$slot" == "$((${genericRecParams[identifier]}+${genericRecIndices[identifier]}+${#constructors[@]}+2))" &&
-           "${#required[@]}" == "${#supplied[@]}" ]] || return 1
+        recursor_saturated "$slot" "${genericRecParams[identifier]}" "${genericRecIndices[identifier]}" "${#constructors[@]}" || return 1
+        [[ "${#required[@]}" == "${#supplied[@]}" ]] || return 1
         ;;
     esac
     resultId="$spine"
@@ -91,16 +92,18 @@ function reduce_generic_rec(application: number, major: number, head: number): b
   (( minorPosition >= 0 )) || return 1
   [[ -n "${signatures[constructor]}" ]] || return 1
   local fieldCount: number = "${genericCtorFields[constructor]}"
-  (( ${#majorArguments[@]} == paramCount+fieldCount )) || return 1
+  matches_arity "${#majorArguments[@]}" "$paramCount" "$fieldCount" || return 1
   read -r -a recursivePositions <<< "${genericCtorRecursive[constructor]}"
   read -r -a recLevels <<< "${second[head]}"
   read -r -a constructorLevels <<< "${second[spine]}"
-  (( ${#recLevels[@]} == ${#constructorLevels[@]}+motiveOffset )) || return 1
+  matches_arity "${#recLevels[@]}" "${#constructorLevels[@]}" "$motiveOffset" || return 1
   for genericPosition in "${!constructorLevels[@]}"; do
     spend
     equal_levels "${recLevels[genericPosition+motiveOffset]}" "${constructorLevels[genericPosition]}" || return 1
   done
-  local selected: number = "${recArguments[indexCount+${#constructors[@]}-minorPosition]}"
+  local minorSlot: number = "$((indexCount+${#constructors[@]}-minorPosition))"
+  valid_minor_slot "$indexCount" "${#constructors[@]}" "$minorPosition" "$minorSlot" || return 1
+  local selected: number = "${recArguments[minorSlot]}"
   for ((genericPosition=0; genericPosition<fieldCount; genericPosition++)); do
     spend
     node app "$selected" "${majorArguments[fieldCount-1-genericPosition]}"
