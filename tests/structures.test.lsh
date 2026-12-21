@@ -8,23 +8,23 @@ it "checks plain and multiple-universe dependent structure projections" do
   done
 done
 
-it "rejects recursive, multi-field and Prop-valued structures" do
-  run -1 { lucash bin/lanoda.lsh fixtures/struct-recursiveBox.ndjson }
-  expect "$stderr" to-contain "unsupported inductive RecursiveBox"
+it "allows direct recursive constructors but rejects multifield projections and Prop families" do
+  run -0 { lucash bin/lanoda.lsh fixtures/struct-recursiveBox.ndjson }
+  expect "$output" to-contain "1 theorem(s), 0 axiom assumption(s)"
   run -1 { lucash bin/lanoda.lsh fixtures/struct-multiField.ndjson }
-  expect "$stderr" to-contain "unsupported inductive Pair"
+  expect "$stderr" to-contain "unsupported projection"
   run -1 { lucash bin/lanoda.lsh fixtures/struct-propBox.ndjson }
   expect "$stderr" to-contain "structure must always be Type-valued"
 done
 
-it "independently rejects hidden recursion and extra fields despite metadata" do
+it "independently rejects forged recursion and field count metadata" do
   local scratch: string = "$(mktemp)"
   sed 's/"isRec":true/"isRec":false/' fixtures/struct-recursiveBox.ndjson > "$scratch"
   run -1 { lucash bin/lanoda.lsh "$scratch" }
-  expect "$stderr" to-contain "unknown constant RecursiveBox"
+  expect "$stderr" to-contain "structure recursion metadata mismatch RecursiveBox"
   sed 's/"numFields":2,"numParams":0/"numFields":1,"numParams":0/' fixtures/struct-multiField.ndjson > "$scratch"
   run -1 { lucash bin/lanoda.lsh "$scratch" }
-  expect "$stderr" to-contain "invalid structure constructor result Pair"
+  expect "$stderr" to-contain "structure field count mismatch Pair"
   rm -f "$scratch"
 done
 

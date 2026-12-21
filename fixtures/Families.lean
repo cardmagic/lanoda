@@ -1,0 +1,41 @@
+-- Lean 4.34.0, exported by lean4export 3.1.0.
+universe u
+
+theorem listConstructor (α : Type u) (a : α) :
+    List.cons a (List.nil : List α) = List.cons a List.nil := rfl
+
+inductive AuditTree (α : Type u) where
+  | leaf : α → AuditTree α
+  | branch : AuditTree α → AuditTree α → AuditTree α
+
+theorem treeConstructor (α : Type u) (a : α) :
+    AuditTree.branch (AuditTree.leaf a) (AuditTree.leaf a) =
+      AuditTree.branch (AuditTree.leaf a) (AuditTree.leaf a) := rfl
+
+inductive NestedTree (α : Type u) where
+  | node : List (NestedTree α) → NestedTree α
+
+theorem nestedIdentity (α : Type u) (t : NestedTree α) : t = t := rfl
+
+mutual
+  inductive MutualA where
+    | fromB : MutualB → MutualA
+  inductive MutualB where
+    | fromA : MutualA → MutualB
+end
+
+theorem mutualIdentity (t : MutualA) : t = t := rfl
+
+inductive IndexedBox : Nat → Type where
+  | zero : IndexedBox Nat.zero
+
+theorem indexedIdentity (t : IndexedBox Nat.zero) : t = t := rfl
+
+structure DependentFields where
+  α : Type
+  value : α
+
+theorem dependentFieldsIdentity (t : DependentFields) : t = t := rfl
+
+inductive EmptyType : Type
+theorem emptyTypeIdentity (t : EmptyType) : t = t := rfl

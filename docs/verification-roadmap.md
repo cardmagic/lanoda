@@ -59,9 +59,22 @@ Verified: 643 expressions (+308), 122 levels (+107), 2866 fuel used
 
 This prefix is 27,444 bytes, SHA-256
 `1a13e1e9f55d2627dbda2ec5444263cda81ff29c4bd589a3569c27c7e7bcffd3`.
-At record 511 the recursive multi-constructor `List` is deliberately rejected.
-Next known obstacles in the sampled export include indexed `Nat.le` (640),
-`Fin` with two fields (692), and recursive eliminator `Nat.brecOn.go` (1009).
+The next stage independently admits direct-recursive, nonindexed Type-valued
+inductive families, advancing beyond `List` (record 511), then `Array` (536),
+`LT` (565) and a checked projection definition at 572:
+
+```
+Parsed: 105 names, 431 expressions, 15 levels, 22 declaration records
+Checked 0 theorem(s), 0 axiom assumption(s)
+Verified: 772 expressions (+341), 154 levels (+139), 3298 fuel used
+```
+
+This prefix is 35,611 bytes, SHA-256
+`98d1bf2c04ea322a904d241cb30f20dc95c712f2313787d83cf44a61fcf70e09`.
+The next blocker is indexed recursive proposition family `Nat.le` (640),
+followed by `Fin` with two dependent fields (692) and recursive eliminator
+`Nat.brecOn.go` (1009). The generic recursor signatures and rules are not
+yet generated or registered by Lanoda.
 The first actual theorem record is `Decidable.reflects_decide` at 2732.
 The accepted prefix has **zero theorems**; it only establishes a portion of
 format and kernel primitive compatibility.
@@ -108,8 +121,12 @@ and Lest suite. A proof with an unsupported construct should fail, not be skippe
    generated eliminator signatures/rules. Implement general checked projections,
    termination/recursors and dependent transport. Checked one-field structures
    (`Zero`, `Add`, `HAdd`, `NSMul`) advance the actual prefix through 454. Next is
-   general strictly-positive nonindexed `List`, then indexed `Nat.le` and
-   multi-field dependent `Fin`; exercise real exports and adversarial counterfeit rules. Extend prefix
+   direct-recursive, nonindexed Type-valued `List`, now checked through record 572
+   together with `Array` and `LT`. Next: indexed `Nat.le`, multi-field dependent
+   `Fin`, and independently synthesized recursor types and rules. Recursor
+   minors take constructor fields then induction hypotheses, in field order;
+   do not trust metadata or exported RHS as rules. Exercise real exports and
+   adversarial counterfeit rules. Extend prefix
    verification only at declaration boundaries; separately verify a small genuine
    Mathlib theorem and its complete dependency closure with no unsupported terms.
 3. **Core conversions:** proof irrelevance, function/structure eta, universe
