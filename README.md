@@ -5,9 +5,9 @@ The checker is written in a strongly typed bash alternative called [Lucash](http
 It runs without Lean, a separate JSON parser or a solver.
 
 The examples cover polymorphic reflexivity, composition of implications,
-natural numerals and a small set of Prelude inductives. The checked-in real
-exports range from 1.3 to 11.3 KB. This experimental subset cannot check full
-Mathlib or multi-GB exports.
+natural numerals, small inductive families and quotient computations. The
+checked-in exports are small, reproducible examples. This experimental subset
+cannot check full Mathlib or multi-GB exports.
 
 ## Run without a checkout
 
@@ -87,16 +87,20 @@ including malformed JSON.
   exact `Nat.rec`, `Bool.rec` and `Eq.rec` signatures are registered, with
   built-in checked constructor reductions; exporter-provided rewrite rules
   are ignored. `Eq.ndrec` works as an ordinary checked definition.
-* Nonrecursive, nonindexed one-constructor structures with exactly one field
-  and an always-Type-valued result are checked independently of their names.
-  The checker verifies the parameter telescope, field domain and universe
-  bound, exact constructor result and group identities before registration.
-  Field-zero projections use that checked constructor signature for inference
-  and reduce only on its fully applied constructor. This includes `OfNat`
-  and ordinary one-field classes such as `Zero`, `Add` and `HAdd`. Generic
-  structure recursors, recursive/indexed inductive families, multiple fields,
-  other projection indices, string literals, metadata expressions, η reduction
-  and proof irrelevance remain unsupported. Valid Lean exports can fail.
+* Nonindexed, non-mutual Type-valued inductive families are checked independently
+  of their names, including multiple constructors and direct, uniform recursive
+  fields such as a list tail or tree child. The checker independently verifies
+  each constructor's parameter telescope, field domains and universe bounds,
+  exact constructor result and group identities before registering the family.
+  Fields may depend on original parameters, but not previous fields; a recursive
+  field must be the exact family applied to all original parameters. Nested or
+  higher-order recursion and indexed/Prop-valued families are unsupported.
+* For a validated nonrecursive family having exactly one constructor and one
+  field, field-zero projections use the checked constructor signature for
+  inference and reduce only on its fully applied constructor. Examples include
+  `OfNat` and ordinary one-field classes such as `Zero`, `Add` and `HAdd`.
+  Generic recursors, multi-field projections, string literals, metadata expressions,
+  η reduction and proof irrelevance remain unsupported. Valid Lean exports can fail.
 * The four canonical quotient declarations (`Quot`, `Quot.mk`, `Quot.lift`,
   `Quot.ind`) must have exact signatures and universe parameters, be in order,
   and form a complete package. The two eliminators reduce only on an actual
@@ -214,6 +218,21 @@ for file in "$fixtures"/struct-*.ndjson; do
   declaration="${leaf#struct-}"
   declaration="${declaration%.ndjson}"
   LEAN_PATH=. lake env .lake/build/bin/lean4export Structures -- "$declaration" > "$leaf"
+  cmp "$leaf" "$file"
+done
+```
+
+The general family tests include real list and tree constructors, and valid
+Lean families outside the supported subset:
+
+```sh
+cp "$fixtures/Families.lean" .
+lean -o Families.olean Families.lean
+for file in "$fixtures"/family-*.ndjson; do
+  leaf="${file##*/}"
+  declaration="${leaf#family-}"
+  declaration="${declaration%.ndjson}"
+  LEAN_PATH=. lake env .lake/build/bin/lean4export Families -- "$declaration" > "$leaf"
   cmp "$leaf" "$file"
 done
 ```

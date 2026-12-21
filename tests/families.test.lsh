@@ -1,0 +1,49 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+
+it "checks genuine List and strictly positive recursive tree constructors" do
+  for theorem in listConstructor treeConstructor; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/family-$theorem.ndjson" }
+    expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+it "rejects unsupported nested, mutual, indexed and dependent-field families" do
+  run -1 { lucash bin/lanoda.lsh fixtures/family-nestedIdentity.ndjson }
+  expect "$stderr" to-contain "unsupported inductive NestedTree"
+  run -1 { lucash bin/lanoda.lsh fixtures/family-mutualIdentity.ndjson }
+  expect "$stderr" to-contain "unsupported mutual inductive"
+  run -1 { lucash bin/lanoda.lsh fixtures/family-indexedIdentity.ndjson }
+  expect "$stderr" to-contain "unsupported inductive IndexedBox"
+  run -1 { lucash bin/lanoda.lsh fixtures/family-dependentFieldsIdentity.ndjson }
+  expect "$stderr" to-contain "unsupported dependent field DependentFields"
+done
+
+it "rejects a forged negative occurrence independently of export metadata" do
+  local scratch: string = "$(mktemp)"
+  head -1 fixtures/parser.ndjson > "$scratch"
+  cat >> "$scratch" <<'ROWS'
+{"in":1,"str":{"pre":0,"str":"Bad"}}
+{"in":2,"str":{"pre":1,"str":"mk"}}
+{"il":1,"succ":0}
+{"ie":0,"sort":1}
+{"ie":1,"const":{"name":1,"us":[]}}
+{"ie":2,"forallE":{"name":0,"type":1,"body":0,"binderInfo":"default"}}
+{"ie":3,"forallE":{"name":0,"type":2,"body":1,"binderInfo":"default"}}
+{"inductive":{"types":[{"all":[1],"ctors":[2],"isUnsafe":false,"levelParams":[],"name":1,"type":0,"isRec":false,"isReflexive":false,"numIndices":0,"numNested":0,"numParams":0}],"ctors":[{"cidx":0,"induct":1,"isUnsafe":false,"levelParams":[],"name":2,"type":3,"numFields":1,"numParams":0}],"recs":[]}}
+ROWS
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "unknown constant Bad"
+  rm -f "$scratch"
+done
+
+it "rejects constructor result indices and duplicate constructor identities" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"arg":13,"fn":44/"arg":2,"fn":44/' fixtures/family-treeConstructor.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "invalid structure constructor parameter result AuditTree"
+  sed 's/"levelParams":\[11\],"name":17,"numFields":2/"levelParams":[11],"name":16,"numFields":2/; s/"ctors":\[16,17\]/"ctors":[16,16]/' fixtures/family-treeConstructor.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "repeated structure identifier AuditTree"
+  rm -f "$scratch"
+done

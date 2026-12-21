@@ -167,38 +167,86 @@ function level_bound(lower: number, upper: number): boolean {
   equal_levels "$resultId" "$upper"
 }
 
-# Validate a conservative single-field Type-valued structure independently
-# of the untrusted exporter's recursor metadata. No self/constructor is
-# registered while type/field domains are being checked.
-function register_structure(base: Record<string, unknown>, ctor: Record<string, unknown>): boolean {
+# Match the literal family application with original parameters in order.
+# For field j, the most recent original parameter is de Bruijn variable j.
+# The same check is used for direct recursive fields and constructor results.
+function family_application(expression: number, identifier: number, count: number, fields: number, universeNames: string): boolean {
+  local spine: number = "$expression"
+  local shapePosition: number = 0
+  for ((shapePosition=0; shapePosition<count; shapePosition++)); do
+    spend
+    [[ "${kind[spine]}" == app ]] || return 1
+    local argument: number = "${second[spine]}"
+    [[ "${kind[argument]}" == bvar && "${first[argument]}" == "$((fields+shapePosition))" ]] || return 1
+    spine="${first[spine]}"
+  done
+  [[ "${kind[spine]}" == const && "${first[spine]}" == "$identifier" ]] || return 1
+  local -a expected supplied
+  read -r -a expected <<< "$universeNames"
+  read -r -a supplied <<< "${second[spine]}"
+  [[ "${#expected[@]}" == "${#supplied[@]}" ]] || return 1
+  for shapePosition in "${!expected[@]}"; do
+    spend
+    local universe: number = "${supplied[shapePosition]}"
+    [[ "${levelKind[universe]}" == param && "${levelLeft[universe]}" == "${expected[shapePosition]}" ]] || return 1
+  done
+}
+
+# Conservative first-order fields may depend on original parameters but
+# not on previous fields. Account for binders introduced inside the field.
+function independent_field(expression: number, fields: number, cutoff: number): boolean {
+  spend
+  case "${kind[expression]}" in
+    bvar)
+      local variable: number = "${first[expression]}"
+      (( variable < cutoff || variable >= cutoff+fields ))
+      ;;
+    const|sort|natVal) return 0 ;;
+    app)
+      independent_field "${first[expression]}" "$fields" "$cutoff" &&
+      independent_field "${second[expression]}" "$fields" "$cutoff"
+      ;;
+    forallE|lam)
+      independent_field "${first[expression]}" "$fields" "$cutoff" &&
+      independent_field "${second[expression]}" "$fields" "$((cutoff+1))"
+      ;;
+    letE)
+      independent_field "${first[expression]}" "$fields" "$cutoff" &&
+      independent_field "${third[expression]}" "$fields" "$cutoff" &&
+      independent_field "${second[expression]}" "$fields" "$((cutoff+1))"
+      ;;
+    proj) independent_field "${first[expression]}" "$fields" "$cutoff" ;;
+    *) return 1 ;;
+  esac
+}
+
+# Validate a first-order, strictly-positive Type-valued inductive family.
+# Register no new names before every constructor has been checked.
+function register_family(payload: string): boolean {
+  local group: Record<string, unknown> = "$payload"
+  local types: Record<string, unknown>[] = "${group[types]}"
+  local constructors: Record<string, unknown>[] = "${group[ctors]}"
+  local base: Record<string, unknown> = "${types[0]}"
   local identifier: number = "${base[name]}"
-  local constructor: number = "${ctor[name]}"
   local name: string = "${names[identifier]}"
   fresh_structure_name "$identifier"
-  fresh_structure_name "$constructor"
-  [[ "$identifier" != "$constructor" ]] || reject "repeated structure identifier $name"
   [[ -n "${base[all]}" && -n "${base[ctors]}" &&
-     "${base[isRec]}" == false && "${base[isReflexive]}" == false &&
-     "${base[isUnsafe]}" == false && "${base[numIndices]}" == 0 && "${base[numNested]}" == 0 &&
-     "${ctor[induct]}" == "$identifier" && "${ctor[cidx]}" == 0 &&
-     "${ctor[isUnsafe]}" == false && "${ctor[numFields]}" == 1 ]] ||
-    reject "unsupported inductive $name (expected a nonrecursive one-field structure)"
+     ( "${base[isRec]}" == true || "${base[isRec]}" == false ) &&
+     "${base[isReflexive]}" == false && "${base[isUnsafe]}" == false &&
+     "${base[numIndices]}" == 0 && "${base[numNested]}" == 0 ]] ||
+    reject "unsupported inductive $name (expected a nonindexed first-order family)"
   local all: number[] = "${base[all]}"
-  local constructors: number[] = "${base[ctors]}"
-  [[ "${all[*]}" == "$identifier" && "${constructors[*]}" == "$constructor" ]] ||
-    reject "invalid structure group identities $name"
-  local universes: number[] = "${base[levelParams]}"
-  local constructorUniverses: number[] = "${ctor[levelParams]}"
-  [[ "${universes[*]}" == "${constructorUniverses[*]}" ]] || reject "structure constructor universe mismatch"
-  activate_universes "${universes[*]}"
+  local declaredConstructors: number[] = "${base[ctors]}"
+  [[ "${all[*]}" == "$identifier" && "${#declaredConstructors[@]}" == "${#constructors[@]}" &&
+     "${#constructors[@]}" != 0 ]] || reject "invalid structure group identities $name"
+  (( ${#constructors[@]} <= 99 )) || reject "too many constructors $name"
 
-  # Derive parameters from the actual forall telescope, not numParams.
+  local universes: number[] = "${base[levelParams]}"
+  activate_universes "${universes[*]}"
   local family: number = "${base[type]}"
-  local constructorType: number = "${ctor[type]}"
   infer_sort "$family" 0
   local count: number = 0
   local telescope: number = "$family"
-  local structurePosition: number = 0
   local -a domains
   while [[ "${kind[telescope]}" == forallE ]]; do
     spend
@@ -207,57 +255,84 @@ function register_structure(base: Record<string, unknown>, ctor: Record<string, 
     count=$((count+1))
     (( count <= 99 )) || reject "too many structure parameters $name"
   done
-  [[ "${kind[telescope]}" == sort && "${base[numParams]}" == "$count" &&
-     "${ctor[numParams]}" == "$count" ]] || reject "unsupported structure type telescope $name"
+  [[ "${kind[telescope]}" == sort && "${base[numParams]}" == "$count" ]] ||
+    reject "unsupported structure type telescope $name"
   local structureSort: number = "${first[telescope]}"
   level succ 0
   level_bound "$resultId" "$structureSort" || reject "structure must always be Type-valued $name"
 
-  # The constructor parameter telescope must agree with the family's
-  # telescope under the same de Bruijn context.
-  telescope="$constructorType"
-  for ((structurePosition=0; structurePosition<count; structurePosition++)); do
+  local -a ids checkedTypes
+  local -A seen
+  seen[$identifier]=1
+  local structurePosition: number = 0
+  local constructorPosition: number = 0
+  local fields: number = 0
+  local recursiveFamily: string = false
+  for constructorPosition in "${!constructors[@]}"; do
     spend
-    [[ "${kind[telescope]}" == forallE ]] || reject "missing structure constructor parameter $name"
-    local domain: number = "${first[telescope]}"
-    infer_sort "$domain" "$structurePosition"
-    defeq "$domain" "${domains[structurePosition]}" || reject "structure constructor parameter mismatch $name"
-    context[structurePosition]="$domain"
-    telescope="${second[telescope]}"
-  done
-  [[ "${kind[telescope]}" == forallE ]] || reject "missing structure field $name"
-  infer_sort "${first[telescope]}" "$count"
-  level_bound "$resultId" "$structureSort" || reject "structure field universe too large $name"
+    local ctor: Record<string, unknown> = "${constructors[constructorPosition]}"
+    local constructor: number = "${ctor[name]}"
+    local constructorType: number = "${ctor[type]}"
+    fresh_structure_name "$constructor"
+    [[ -z "${seen[$constructor]}" ]] || reject "repeated structure identifier $name"
+    seen[$constructor]=1
+    [[ "${declaredConstructors[constructorPosition]}" == "$constructor" &&
+       "${ctor[induct]}" == "$identifier" && "${ctor[cidx]}" == "$constructorPosition" &&
+       "${ctor[isUnsafe]}" == false && "${ctor[numParams]}" == "$count" ]] ||
+      reject "invalid structure constructor metadata $name"
+    local constructorUniverses: number[] = "${ctor[levelParams]}"
+    [[ "${universes[*]}" == "${constructorUniverses[*]}" ]] || reject "structure constructor universe mismatch"
+    telescope="$constructorType"
+    for ((structurePosition=0; structurePosition<count; structurePosition++)); do
+      spend
+      [[ "${kind[telescope]}" == forallE ]] || reject "missing structure constructor parameter $name"
+      local domain: number = "${first[telescope]}"
+      infer_sort "$domain" "$structurePosition"
+      defeq "$domain" "${domains[structurePosition]}" || reject "structure constructor parameter mismatch $name"
+      context[structurePosition]="$domain"
+      telescope="${second[telescope]}"
+    done
 
-  # After exactly one field, the result must be the family applied to
-  # each original parameter. The field occupies de Bruijn index zero.
-  local result: number = "${second[telescope]}"
-  for ((structurePosition=1; structurePosition<=count; structurePosition++)); do
-    spend
-    [[ "${kind[result]}" == app ]] || reject "invalid structure constructor result $name"
-    local argument: number = "${second[result]}"
-    [[ "${kind[argument]}" == bvar && "${first[argument]}" == "$structurePosition" ]] ||
+    fields=0
+    while [[ "${kind[telescope]}" == forallE ]]; do
+      spend
+      local fieldDomain: number = "${first[telescope]}"
+      if family_application "$fieldDomain" "$identifier" "$count" "$fields" "${universes[*]}"; then
+        # Direct self is strictly positive; all its parameters are already
+        # validated and the exact family has the checked sort.
+        recursiveFamily=true
+      else
+        independent_field "$fieldDomain" "$fields" 0 || reject "unsupported dependent field $name"
+        infer_sort "$fieldDomain" "$((count+fields))"
+        level_bound "$resultId" "$structureSort" || reject "structure field universe too large $name"
+      fi
+      context[count+fields]="$fieldDomain"
+      telescope="${second[telescope]}"
+      fields=$((fields+1))
+      (( fields <= 99 )) || reject "too many structure fields $name"
+    done
+    [[ "${ctor[numFields]}" == "$fields" ]] || reject "structure field count mismatch $name"
+    family_application "$telescope" "$identifier" "$count" "$fields" "${universes[*]}" ||
       reject "invalid structure constructor parameter result $name"
-    result="${first[result]}"
+    ids+=("$constructor")
+    checkedTypes+=("$constructorType")
   done
-  [[ "${kind[result]}" == const && "${first[result]}" == "$identifier" ]] ||
-    reject "invalid structure constructor result $name"
-  local -a resultLevels
-  read -r -a resultLevels <<< "${second[result]}"
-  [[ "${#resultLevels[@]}" == "${#universes[@]}" ]] || reject "structure result universe arity mismatch"
-  for structurePosition in "${!universes[@]}"; do
-    spend
-    local universe: number = "${resultLevels[structurePosition]}"
-    [[ "${levelKind[universe]}" == param && "${levelLeft[universe]}" == "${universes[structurePosition]}" ]] ||
-      reject "structure result universe mismatch"
-  done
+  [[ "${base[isRec]}" == "$recursiveFamily" ]] || reject "structure recursion metadata mismatch $name"
 
   signatures[identifier]="$family"
-  signatures[constructor]="$constructorType"
   parameters[identifier]="${universes[*]}"
-  parameters[constructor]="${universes[*]}"
-  structureConstructors[identifier]="$constructor"
-  structureParameters[identifier]="$count"
+  for constructorPosition in "${!ids[@]}"; do
+    spend
+    local constructor: number = "${ids[constructorPosition]}"
+    signatures[constructor]="${checkedTypes[constructorPosition]}"
+    parameters[constructor]="${universes[*]}"
+  done
+  # A field can be projected only for a nonrecursive, one-constructor,
+  # one-field type. Other accepted families have constructor constants only.
+  if [[ "$recursiveFamily" == false && "${#ids[@]}" == 1 && "$fields" == 1 ]]; then
+    structureConstructors[identifier]="${ids[0]}"
+    structureParameters[identifier]="$count"
+  fi
 }
 
 function verify_inductive(payload: string): boolean {
@@ -277,8 +352,7 @@ function verify_inductive(payload: string): boolean {
       fi
       ;;
     *)
-      [[ "${#constructors[@]}" == 1 ]] || reject "unsupported inductive ${names[identifier]} (expected one constructor)"
-      register_structure "${types[0]}" "${constructors[0]}"
+      register_family "$payload"
       ;;
   esac
 }
