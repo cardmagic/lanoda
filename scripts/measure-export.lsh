@@ -7,7 +7,7 @@ import { verify } from "../src/tc.lsh"
 declare -ga kind levelKind names declarations
 declare -gi remaining
 
-if (( $# < 1 || $# > 3 )) || [[ "${3:-}" != "" && "${3:-}" != --trace ]]; then
+if (( $# < 1 || $# > 3 )) || { (( $# == 3 )) && [[ "$3" != --trace || "$2" == --trace ]]; }; then
   echo 'Usage: lucash scripts/measure-export.lsh FILE [FUEL] [--trace]' >&2
   exit 2
 fi
@@ -27,5 +27,14 @@ function measure(path: string, fuel: string, verbosity: string): boolean {
 }
 
 var verbosity: string = "quiet"
-[[ "${3:-}" != --trace ]] || verbosity="trace"
-measure "$1" "${2:-50000}" "$verbosity"
+var fuel: string = "50000"
+if (( $# >= 2 )); then
+  fuel="$2"
+fi
+if [[ "$fuel" == --trace ]]; then
+  fuel="50000"
+  verbosity="trace"
+elif [[ "${3:-}" == --trace ]]; then
+  verbosity="trace"
+fi
+measure "$1" "$fuel" "$verbosity"

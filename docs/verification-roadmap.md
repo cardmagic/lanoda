@@ -102,7 +102,8 @@ always-Type nonindexed, nonrecursive single-constructor structures, the next
 stage passes `Nat.brecOn` (1021), `Nat.add` (1235), `Nat.mul` (1265),
 `Nat.pow` (1307), `BitVec` (1365), `UInt8` (1389), `ByteArray` (1409),
 `UInt32` (1431), `Or` (1484), `And` (1518), `Fin.val` (1548) and
-the final accepted declaration `Char` (1613):
+the final accepted declaration `Char` (1613), using the projection-only build
+before the generic recursor registration and interning changes:
 
 ```
 Parsed: 282 names, 1247 expressions, 18 levels, 67 declaration records
@@ -152,7 +153,8 @@ dependency theorems, not verification of RH or GRH.
 
 Exact generated-expression interning (bounded map, no conversion shortcuts)
 reduced the same 100,127-byte prefix at record 1613, using the generic
-recursor stage before/after the optimization:
+recursor stage before/after the optimization (the added recursor signature
+synthesis explains the difference from the earlier projection-only baseline):
 
 | Metric | Before | After |
 |---|---:|---:|
@@ -213,9 +215,9 @@ and Lest suite. A proof with an unsupported construct should fail, not be skippe
    together with `Array` and `LT`. Checked indexed `Nat.le` and dependent-field
    `Fin` advance through 886. The universal field-universe bound admits `PUnit` and advances through
    `Nat.brecOn.go` (1009); independently checked multi-field
-   projections now check through `Char` (1613), followed by independently
-   synthesized recursor types and rules such as `List.rec`, now checked through
-   four actual target-export theorems through 3392. Recursor minors take constructor
+   projections advance through `Char` (1613). With independently synthesized
+   recursor types and rules such as `List.rec`, the target export prefix probe
+   checks four actual dependency theorems through record 3392. Recursor minors take constructor
    fields then induction hypotheses, in field order;
    do not trust metadata or exported RHS as rules. Exercise real exports and
    adversarial counterfeit rules. Extend prefix

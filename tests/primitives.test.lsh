@@ -74,3 +74,14 @@ it "rejects a forged False.rec signature rather than trusting its name" do
   expect "$stderr" to-contain "wrong signature for False.rec"
   rm -f "$scratch"
 done
+
+it "rejects missing or repeated False.rec universe parameters" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"levelParams":\[3\],"name":2/"levelParams":[],"name":2/' fixtures/primitive-falseElimination.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "invalid False.rec universes"
+  sed 's/"levelParams":\[3\],"name":2/"levelParams":[3,3],"name":2/' fixtures/primitive-falseElimination.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "invalid False.rec universes"
+  rm -f "$scratch"
+done

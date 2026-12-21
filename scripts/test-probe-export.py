@@ -2,6 +2,7 @@
 """Integration tests for the optional diagnostic driver."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -60,6 +61,30 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("fuel exhausted", report["reason"])
         self.assertIsNone(report["last_completed"])
+
+    def test_timeout_retains_partial_trace(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fake = Path(directory) / "lucash"
+            fake.write_text(
+                "#!/bin/sh\n"
+                "printf 'lanoda-trace\\tstart\\t0\\t60\\n'\n"
+                "printf 'lanoda-trace\\tchecked\\t0\\t60\\t0\\t0\\t53\\t3\\t999940\\n'\n"
+                "printf 'lanoda-trace\\tstart\\t1\\t74\\n'\n"
+                "exec sleep 10\n"
+            )
+            fake.chmod(0o755)
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/probe-export.py"),
+                 str(ROOT / "fixtures/eq_refl.ndjson"), "--timeout", "1"],
+                capture_output=True, text=True, cwd=ROOT,
+                env={**os.environ, "PATH": f"{directory}{os.pathsep}{os.environ['PATH']}"},
+            )
+        self.assertEqual(result.returncode, 124)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "timeout")
+        self.assertEqual(report["last_completed"]["record"], 60)
+        self.assertEqual(report["first_unfinished"]["record"], 74)
+        self.assertEqual(report["last_completed"]["theorems"], 0)
 
     def test_prefix_cap(self):
         lines = (ROOT / "fixtures/eq_refl.ndjson").read_bytes().splitlines(keepends=True)

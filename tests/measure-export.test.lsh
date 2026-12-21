@@ -17,3 +17,18 @@ it "fails on a rejected proof and a too-small fuel limit" do
   run -2 { lucash scripts/measure-export.lsh fixtures/eq_refl.ndjson 1000000 }
   expect "$stderr" to-contain "positive fuel limit"
 done
+
+it "reports opt-in declaration traces with default or explicit fuel" do
+  run -0 { lucash scripts/measure-export.lsh fixtures/eq_refl.ndjson --trace }
+  expect "$output" to-contain "lanoda-trace"
+  run -0 { lucash scripts/measure-export.lsh fixtures/eq_refl.ndjson 50000 --trace }
+  expect "$output" to-contain "lanoda-trace"
+  expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+done
+
+it "rejects unknown third arguments and repeated trace switches" do
+  run -2 { lucash scripts/measure-export.lsh fixtures/eq_refl.ndjson 50000 --unknown }
+  expect "$stderr" to-contain "Usage:"
+  run -2 { lucash scripts/measure-export.lsh fixtures/eq_refl.ndjson --trace --trace }
+  expect "$stderr" to-contain "Usage:"
+done
