@@ -87,16 +87,17 @@ including malformed JSON.
   exact `Nat.rec`, `Bool.rec` and `Eq.rec` signatures are registered, with
   built-in checked constructor reductions; exporter-provided rewrite rules
   are ignored. `Eq.ndrec` works as an ordinary checked definition.
-* Non-mutual, first-order inductive families whose results are always Type-valued
-  or exactly Prop are checked independently of their names. This includes
+* Non-mutual, first-order inductive families are checked independently of their
+  names, including universe-conditional results such as `PUnit`. This includes
   empty families, multiple constructors, direct uniform recursion, and indexed
   families such as `Nat.le`. The checker validates parameter/index telescopes,
-  constructor field domains and Type universe bounds, exact ordered original
+  constructor field domains and universe bounds, exact ordered original
   parameters, typechecked index arguments, and group identities before
   registering any name. Fields and indices may depend on prior nonrecursive
-  fields, but not prior recursive fields. Nested/higher-order recursion and
-  universe-conditional Prop/Type families (e.g. `PUnit`) remain unsupported.
-* For a validated nonindexed, Type-valued, nonrecursive family having exactly
+  fields, but not prior recursive fields. For every family whose result is not
+  exactly Prop, field universes must be bounded by the result for all universe
+  assignments. Nested/higher-order recursion remains unsupported.
+* For a validated nonindexed, always-Type-valued, nonrecursive family having exactly
   one constructor and one field, field-zero projections use the checked
   constructor signature for inference and reduce only on its fully applied
   constructor. Examples include `OfNat` and ordinary one-field classes such as
@@ -225,7 +226,7 @@ done
 ```
 
 The general family tests include real list and tree constructors, indexed
-propositions, dependent index telescopes, `Fin`, and valid Lean families
+propositions, dependent index telescopes, `Fin`, `PUnit`, `PProd`, and valid Lean families
 outside the supported subset:
 
 ```sh

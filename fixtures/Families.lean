@@ -66,3 +66,11 @@ theorem natLeElimination (n m : Nat) (h : n ≤ m) : True := by
   | step _ => exact True.intro
 
 theorem universeConditional (t : PUnit.{u}) : t = t := rfl
+
+universe v
+
+theorem pprodConstructor (α : Sort u) (β : Sort v) (a : α) (b : β) :
+    PProd.mk a b = PProd.mk a b := rfl
+
+theorem pprodProjection (α : Sort u) (β : Sort v) (a : α) (b : β) :
+    (PProd.mk a b).fst = a := rfl
