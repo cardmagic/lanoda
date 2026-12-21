@@ -13,27 +13,32 @@ function describe_type(index: number, universe: string): boolean {
       case "${levelKind[left]}" in
         param)
           [[ "${levelLeft[left]}" == "$universe" ]] || reject "unexpected universe"
-          tokens+=(Sort)
+          tokens+=(sort:Sort)
           ;;
-        zero) tokens+=(Prop) ;;
+        zero) tokens+=(sort:Prop) ;;
         succ)
-          [[ "${levelLeft[left]}" == 0 ]] || reject "expected Type"
-          tokens+=(Type)
+          local predecessor: number = "${levelLeft[left]}"
+          if [[ "$predecessor" == 0 ]]; then
+            tokens+=(sort:Type)
+          else
+            [[ "${levelKind[predecessor]}" == param && "${levelLeft[predecessor]}" == "$universe" ]] || reject "unexpected primitive type universe"
+            tokens+=(sort:TypeOf)
+          fi
           ;;
         *) reject "unsupported primitive sort" ;;
       esac
       ;;
     const)
       local argument: string = "${second[index]}"
-      if [[ -n "$universe" ]]; then
-        [[ "$argument" =~ ^[0-9]+$ ]] || reject "expected one level"
+      if [[ -n "$argument" ]]; then
+        [[ -n "$universe" && "$argument" =~ ^[0-9]+$ ]] || reject "unexpected universe argument"
         [[ "${levelKind[argument]}" == param && "${levelLeft[argument]}" == "$universe" ]] || reject "wrong universe"
+        tokens+=("universe-const:${names[left]}")
       else
-        [[ -z "$argument" ]] || reject "unexpected universe argument"
+        tokens+=("const:${names[left]}")
       fi
-      tokens+=("${names[left]}")
       ;;
-    bvar) tokens+=("$left") ;;
+    bvar) tokens+=("bvar:$left") ;;
     forallE|app)
       tokens+=("${kind[index]}")
       describe_type "$left" "$universe"
@@ -65,15 +70,51 @@ export function register_inductive(group: Record<string, unknown>): boolean {
   case "${names[identifier]}" in
     Nat)
       [[ "${#constructors[@]}" == 2 ]] || reject "invalid Nat constructors"
-      register "${types[0]}" Nat "" Type
-      register "${constructors[0]}" Nat.zero "" Nat
-      register "${constructors[1]}" Nat.succ "" "forallE Nat Nat"
+      register "${types[0]}" Nat "" sort:Type
+      register "${constructors[0]}" Nat.zero "" const:Nat
+      register "${constructors[1]}" Nat.succ "" "forallE const:Nat const:Nat"
       naturalName="$identifier"
       ;;
     Eq)
       [[ "${#constructors[@]}" == 1 && "${#universes[@]}" == 1 ]] || reject "invalid Eq group"
-      register "${types[0]}" Eq "${universes[0]}" "forallE Sort forallE 0 forallE 1 Prop"
-      register "${constructors[0]}" Eq.refl "${universes[0]}" "forallE Sort forallE 0 app app app Eq 1 0 0"
+      register "${types[0]}" Eq "${universes[0]}" "forallE sort:Sort forallE bvar:0 forallE bvar:1 sort:Prop"
+      register "${constructors[0]}" Eq.refl "${universes[0]}" "forallE sort:Sort forallE bvar:0 app app app universe-const:Eq bvar:1 bvar:0 bvar:0"
+      ;;
+    True)
+      [[ "${#constructors[@]}" == 1 ]] || reject "invalid True constructors"
+      register "${types[0]}" True "" sort:Prop
+      register "${constructors[0]}" True.intro "" const:True
+      ;;
+    False)
+      [[ "${#constructors[@]}" == 0 ]] || reject "invalid False constructors"
+      register "${types[0]}" False "" sort:Prop
+      ;;
+    Bool)
+      [[ "${#constructors[@]}" == 2 ]] || reject "invalid Bool constructors"
+      register "${types[0]}" Bool "" sort:Type
+      register "${constructors[0]}" Bool.false "" const:Bool
+      register "${constructors[1]}" Bool.true "" const:Bool
+      ;;
+    And)
+      [[ "${#constructors[@]}" == 1 ]] || reject "invalid And constructors"
+      register "${types[0]}" And "" "forallE sort:Prop forallE sort:Prop sort:Prop"
+      register "${constructors[0]}" And.intro "" "forallE sort:Prop forallE sort:Prop forallE bvar:1 forallE bvar:1 app app const:And bvar:3 bvar:2"
+      ;;
+    Iff)
+      [[ "${#constructors[@]}" == 1 ]] || reject "invalid Iff constructors"
+      register "${types[0]}" Iff "" "forallE sort:Prop forallE sort:Prop sort:Prop"
+      register "${constructors[0]}" Iff.intro "" "forallE sort:Prop forallE sort:Prop forallE forallE bvar:1 bvar:1 forallE forallE bvar:1 bvar:3 app app const:Iff bvar:3 bvar:2"
+      ;;
+    Nonempty)
+      [[ "${#constructors[@]}" == 1 && "${#universes[@]}" == 1 ]] || reject "invalid Nonempty group"
+      register "${types[0]}" Nonempty "${universes[0]}" "forallE sort:Sort sort:Prop"
+      register "${constructors[0]}" Nonempty.intro "${universes[0]}" "forallE sort:Sort forallE bvar:0 app universe-const:Nonempty bvar:1"
+      ;;
+    OfNat)
+      [[ "${#constructors[@]}" == 1 && "${#universes[@]}" == 1 ]] || reject "invalid OfNat group"
+      (( naturalName > 0 )) || reject "OfNat requires validated Nat"
+      register "${types[0]}" OfNat "${universes[0]}" "forallE sort:TypeOf forallE const:Nat sort:TypeOf"
+      register "${constructors[0]}" OfNat.mk "${universes[0]}" "forallE sort:TypeOf forallE const:Nat forallE bvar:1 app app universe-const:OfNat bvar:2 bvar:1"
       ;;
     *) reject "unsupported inductive ${names[identifier]}" ;;
   esac

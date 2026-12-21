@@ -26,7 +26,7 @@ function read_name(index: string, tag: string, payload: string): boolean {
   reference "${part[pre]}" "$index"
   local suffix: string = "${part[str]}"
   if [[ "$tag" == num ]]; then
-    natural "${part[i]}"
+    [[ "${part[i]}" =~ ^(0|[1-9][0-9]{0,9})$ ]] || invalid "expected a bounded numeric name component"
     suffix="#${part[i]}"
   else
     [[ -n "$suffix" && "$suffix" != *[.#[:space:]]* && "$suffix" != *[\[\]\$\`]* ]] || invalid "unsupported name component"
@@ -74,10 +74,19 @@ function read_expression(index: string, tag: string, payload: string): boolean {
       ;;
     bvar) natural "$payload"; first[index]="$payload"; return 0 ;;
     sort) reference "$payload" "${#levelKind[@]}"; first[index]="$payload"; return 0 ;;
-    const|app|lam|forallE|letE) ;;
+    const|app|lam|forallE|letE|proj) ;;
     *) invalid "unsupported expression $tag" ;;
   esac
   local fields: Record<string, unknown> = "$payload"
+  if [[ "$tag" == proj ]]; then
+    reference "${fields[typeName]}" "${#names[@]}"
+    natural "${fields[idx]}"
+    [[ "${names[${fields[typeName]}]}" == OfNat && "${fields[idx]}" == 0 ]] || invalid "unsupported expression proj (only OfNat field 0 is supported)"
+    reference "${fields[struct]}" "$index"
+    first[index]="${fields[struct]}"
+    second[index]="${fields[typeName]}"
+    return 0
+  fi
   if [[ "$tag" == app ]]; then
     reference "${fields[fn]}" "$index"
     reference "${fields[arg]}" "$index"
@@ -150,9 +159,11 @@ type IndexedName = { in: number; str: { pre: number; str: string } } | { in: num
 type Level = { il: number; succ: number } | { il: number; param: number } | { il: number; max: number[] } | { il: number; imax: number[] }
 type Atom = { ie: number; sort: number } | { ie: number; bvar: number } | { ie: number; natVal: string } | { ie: number; const: { name: number; us: number[] } }
 type Compound = { ie: number; app: { fn: number; arg: number } } | { ie: number; lam: Binder } | { ie: number; forallE: Binder } | { ie: number; letE: { name: number; type: number; value: number; body: number; nondep: boolean } }
+type UnsupportedExpr = { ie: number; proj: { typeName: number; idx: number; struct: number } } | { ie: number; strVal: string } | { ie: number; mdata: { expr: number; data: Record<string, unknown> } }
+type Quotient = { quot: { name: number; levelParams: number[]; type: number; kind: "type" | "ctor" | "lift" | "ind" } }
 type Declaration = { thm: Proof } | { def: Definition } | { opaque: Opaque } | { axiom: Entry } | { inductive: { types: Entry[]; ctors: Entry[]; recs: Entry[] } }
 
-function read_record(row: IndexedName | Level | Atom | Compound | Declaration): boolean {
+function read_record(row: IndexedName | Level | Atom | Compound | Declaration | UnsupportedExpr | Quotient): boolean {
   local tag: string = ""
   for key in "${!row[@]}"; do
     case "$key" in
@@ -165,6 +176,7 @@ function read_record(row: IndexedName | Level | Atom | Compound | Declaration): 
   if [[ "${#row[@]}" == 1 ]]; then
     case "$tag" in
       def|thm|opaque|axiom|inductive) read_declaration "$tag" "${row[$tag]}"; return ;;
+      quot) invalid "unsupported declaration quot" ;;
     esac
   fi
   [[ "${#row[@]}" == 2 ]] || invalid "unsupported record $tag"

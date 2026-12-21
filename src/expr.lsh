@@ -65,11 +65,15 @@ function rewrite(index: number, operation: string, cutoff: number, value: string
       rewrite_variable "$index" "$operation" "$cutoff" "$value"
       return
       ;;
-    app|lam|forallE|letE) ;;
+    app|lam|forallE|letE|proj) ;;
     *) reject "unknown expression $index" ;;
   esac
   rewrite "${first[index]}" "$operation" "$cutoff" "$value" "$arguments"
   local left: number = "$resultId"
+  if [[ "$tag" == proj ]]; then
+    node proj "$left" "${second[index]}"
+    return
+  fi
   local extra: string = ""
   if [[ "$tag" == letE ]]; then
     rewrite "${third[index]}" "$operation" "$cutoff" "$value" "$arguments"

@@ -2,6 +2,8 @@
 import { it, run, expect } from "gh:lucash-org/lest@^0"
 import { node } from "../src/expr.lsh"
 import { whnf } from "../src/whnf.lsh"
+import { parse_export } from "../src/parser.lsh"
+import { verify } from "../src/tc.lsh"
 import { reset_fuel } from "../src/budget.lsh"
 
 it "reduces a let followed by a beta redex" do
@@ -19,4 +21,47 @@ it "stops with an error when fuel is spent" do
   reset_fuel 0
   run -1 { whnf 0 }
   expect "$stderr" to-contain "fuel exhausted"
+done
+
+it "reduces only fully applied OfNat constructors under projection" do
+  parse_export fixtures/audit-zeroEq.ndjson
+  verify 100000 quiet
+  # Build a fully applied constructor using the signatures verified above.
+  node const 32 0
+  local constructor: number = "$resultId"
+  node sort 0
+  local alpha: number = "$resultId"
+  node natVal 3
+  local numeral: number = "$resultId"
+  node natVal 4
+  local field: number = "$resultId"
+  node app "$constructor" "$alpha"
+  node app "$resultId" "$numeral"
+  local partial: number = "$resultId"
+  node app "$partial" "$field"
+  node proj "$resultId" 23
+  whnf "$resultId"
+  expect "$resultId" to-be "$field"
+
+  node proj "$partial" 23
+  whnf "$resultId"
+  expect "${kind[resultId]}" to-be proj
+
+  node const 15 0
+  node app "$resultId" "$alpha"
+  node app "$resultId" "$numeral"
+  node app "$resultId" "$field"
+  node proj "$resultId" 23
+  whnf "$resultId"
+  expect "${kind[resultId]}" to-be proj
+
+done
+
+it "leaves a neutral projection on a variable unreduced" do
+  node bvar 0
+  node proj 0 23
+  whnf 1
+  expect "${kind[resultId]}" to-be proj
+  expect "${first[resultId]}" to-be 0
+  expect "${second[resultId]}" to-be 23
 done

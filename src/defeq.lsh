@@ -61,6 +61,10 @@ export function defeq(left: number, right: number): boolean {
       [[ "${first[lhs]}" == "${first[rhs]}" ]] || return 1
       same_arguments "${second[lhs]}" "${second[rhs]}"
       ;;
+    proj)
+      [[ "${second[lhs]}" == "${second[rhs]}" ]] || return 1
+      defeq "${first[lhs]}" "${first[rhs]}"
+      ;;
     lam|forallE|app)
       defeq "${first[lhs]}" "${first[rhs]}" || return 1
       defeq "${second[lhs]}" "${second[rhs]}"

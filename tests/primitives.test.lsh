@@ -1,0 +1,61 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+
+it "checks the fixed Prelude and Core signatures" do
+  run -0 { lucash bin/lanoda.lsh fixtures/primitive-signatures.ndjson }
+  expect "$output" to-contain "5 theorem(s), 0 axiom assumption(s)"
+done
+
+it "rejects a forged True.intro signature" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"ctors":\[{"name":2,"levelParams":\[\],"type":2,/"ctors":[{"name":2,"levelParams":[],"type":0,/' fixtures/primitive-signatures.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  rm -f "$scratch"
+  expect "$stderr" to-contain "wrong signature for True.intro"
+done
+
+it "rejects a constant named Prop substituted for the actual sort" do
+  local scratch: string = "$(mktemp)"
+  head -1 fixtures/parser.ndjson > "$scratch"
+  cat >> "$scratch" <<'ROWS'
+{"in":1,"str":{"pre":0,"str":"True"}}
+{"in":2,"str":{"pre":1,"str":"intro"}}
+{"in":3,"str":{"pre":0,"str":"Prop"}}
+{"ie":0,"const":{"name":3,"us":[]}}
+{"ie":1,"const":{"name":1,"us":[]}}
+{"inductive":{"types":[{"name":1,"type":0,"levelParams":[],"isUnsafe":false}],"ctors":[{"name":2,"type":1,"levelParams":[],"isUnsafe":false}],"recs":[]}}
+ROWS
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  rm -f "$scratch"
+  expect "$stderr" to-contain "wrong signature for True"
+done
+
+it "rejects unknown inductive types" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"str":"True"/"str":"Unknown"/' fixtures/primitive-signatures.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  rm -f "$scratch"
+  expect "$stderr" to-contain "unsupported inductive Unknown"
+done
+
+it "rejects a forged OfNat constructor" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"name":32,"numFields":1,"numParams":2,"type":81/"name":32,"numFields":1,"numParams":2,"type":75/' fixtures/audit-zeroEq.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  rm -f "$scratch"
+  expect "$stderr" to-contain "wrong signature for OfNat.mk"
+done
+
+it "rejects an OfNat projection of a different field or type" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"proj":{"idx":0,/"proj":{"idx":1,/' fixtures/audit-zeroEq.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "unsupported expression proj"
+  sed 's/"struct":1,"typeName":23/"struct":1,"typeName":15/' fixtures/audit-zeroEq.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "unsupported expression proj"
+  sed 's/"struct":1,"typeName":23/"struct":2,"typeName":23/' fixtures/audit-zeroEq.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "invalid OfNat projection"
+  rm -f "$scratch"
+done

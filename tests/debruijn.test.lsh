@@ -47,3 +47,15 @@ it "lowers free variables above the substituted index only" do
   expect "${first[resultId]}" to-be 2
   expect "${first[${second[resultId]}]}" to-be 3
 done
+
+it "lifts and substitutes the receiver of a projection, not its name" do
+  node bvar 0
+  node proj 0 23
+  lift 1 2
+  expect "${first[${first[resultId]}]}" to-be 2
+  expect "${second[resultId]}" to-be 23
+  node sort 0
+  substitute 1 "$resultId"
+  expect "${kind[${first[resultId]}]}" to-be sort
+  expect "${second[resultId]}" to-be 23
+done

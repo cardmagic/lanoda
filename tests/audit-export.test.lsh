@@ -1,0 +1,74 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+import { parse_export } from "../src/parser.lsh"
+import { verify_axiom_signature } from "../src/axioms.lsh"
+import { reset_fuel } from "../src/budget.lsh"
+
+# These files come directly from Lean 4.34.0 and lean4export 3.1.0.
+it "checks an unused hygienic binder" do
+  run -0 { lucash bin/lanoda.lsh --verbose fixtures/audit-unusedBinder.ndjson }
+  expect "$output" to-contain "Checked thm unusedBinder"
+  expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+done
+
+it "checks Lean's elaborated natural numeral zero" do
+  run -0 { lucash bin/lanoda.lsh --verbose fixtures/audit-zeroEq.ndjson }
+  expect "$output" to-contain "Checked thm zeroEq"
+  expect "$output" to-contain "0 axiom assumption(s)"
+done
+
+it "checks Lean's elaborated successor numeral" do
+  run -0 { lucash bin/lanoda.lsh --verbose fixtures/audit-succEq.ndjson }
+  expect "$output" to-contain "Checked thm succEq"
+  expect "$output" to-contain "0 axiom assumption(s)"
+done
+
+it "checks the real Prelude inductive exports without assumptions" do
+  const examples: string[] = ["trueTrivial", "falseIdentity", "boolRefl", "andIntro", "iffIntro"]
+  for example in "${examples[@]}"; do
+    run -0 { lucash bin/lanoda.lsh --verbose "fixtures/audit-$example.ndjson" }
+    expect "$output" to-contain "Checked thm $example"
+    expect "$output" to-contain "0 axiom assumption(s)"
+  done
+done
+
+it "admits only the real propext signature as a reported assumption" do
+  run -0 { lucash bin/lanoda.lsh --verbose fixtures/audit-usePropext.ndjson }
+  expect "$output" to-contain "Checked thm usePropext"
+  expect "$output" to-contain "1 axiom assumption(s)"
+  expect "$stderr" to-contain "Assumption: propext"
+done
+
+it "admits the real Classical.choice signature as a reported assumption" do
+  run -0 { lucash bin/lanoda.lsh --verbose fixtures/audit-choiceWitness.ndjson }
+  expect "$output" to-contain "Checked def choiceWitness"
+  expect "$output" to-contain "1 axiom assumption(s)"
+  expect "$stderr" to-contain "Assumption: Classical.choice"
+done
+
+it "rejects a real projection outside the supported numeral structure" do
+  run -1 { lucash bin/lanoda.lsh fixtures/audit-projectionRefl.ndjson }
+  expect "$stderr" to-contain "unsupported"
+  expect "$stderr" to-contain "proj"
+done
+
+it "rejects the unsupported real quotient declaration" do
+  run -1 { lucash bin/lanoda.lsh fixtures/audit-quotientSound.ndjson }
+  expect "$stderr" to-contain "unsupported declaration quot"
+done
+
+# Preserve the real axiom expression DAG but omit quotient declarations, which
+# the parser deliberately rejects. This tests only the structural matcher, not
+# admission of an unimplemented quotient into the kernel.
+function check_exported_quot_signature(path: string): boolean {
+  parse_export "$path"
+  reset_fuel 50000
+  verify_axiom_signature Quot.sound 101 "11"
+}
+
+it "matches the genuine exported Quot.sound signature without admitting quotients" do
+  local scratch: string = "$(mktemp)"
+  awk '/^\{"quot":/{next} {print} /^\{"axiom":/{exit}' fixtures/audit-quotientSound.ndjson > "$scratch"
+  run -0 { check_exported_quot_signature "$scratch" }
+  rm -f "$scratch"
+done
