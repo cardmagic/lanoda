@@ -1,6 +1,6 @@
 #!/usr/bin/env lucash
 # typed: strong
-needs lucash ">=0.5"
+needs lucash ">=0.6.0"
 import { parse_export } from "../src/parser.lsh"
 import { verify } from "../src/tc.lsh"
 

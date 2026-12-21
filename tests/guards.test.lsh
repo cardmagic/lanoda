@@ -4,14 +4,16 @@ import { check_dag_order, check_fuel_step, is_allowed_axiom } from "../src/guard
 
 it "checks back references and positive fuel" do
   run -0 { check_dag_order 1 0 }
-  run -0 { check_fuel_step 1 }
+  run -0 { check_fuel_step 1 0 }
 done
 
 it "rejects self references and spent fuel at runtime" do
   local input: string = "0"
   run -2 { check_dag_order 1 "$((input+1))" }
   expect "$stderr" to-contain "requires"
-  run -2 { check_fuel_step "$input" }
+  run -2 { check_fuel_step "$input" -1 }
+  expect "$stderr" to-contain "requires"
+  run -2 { check_fuel_step 2 "$input" }
   expect "$stderr" to-contain "requires"
 done
 

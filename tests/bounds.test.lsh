@@ -1,0 +1,80 @@
+# typed: strong
+import { it, run } from "gh:lucash-org/lest@^0"
+import { fresh_declaration, valid_header, valid_projection, has_declarations, can_add_universe, quotient_complete, allows_quotient_axiom } from "../src/guards.lsh"
+import { in_context, refers_to_field, valid_field, projection_slot } from "../src/debruijn.lsh"
+import { matches_arity, recursor_saturated, valid_minor_slot, valid_eq_spine, bounded_family_size } from "../src/arity.lsh"
+
+it "accepts exactly one metadata record field and at least one declaration" do
+  run -0 { valid_header 1 3.1.0 }
+  run -1 { valid_header 2 3.1.0 }
+  run -1 { valid_header 1 3.0.0 }
+  run -0 { has_declarations 2 1 }
+  run -1 { has_declarations 1 0 }
+  run -1 { has_declarations 4 0 }
+done
+
+it "rejects anonymous and previously registered declarations, including type zero" do
+  run -0 { fresh_declaration Foo "" }
+  run -1 { fresh_declaration "" "" }
+  run -1 { fresh_declaration Foo "0" }
+done
+
+it "bounds projection syntax, fields and reversed constructor positions" do
+  run -0 { valid_projection 1 98 }
+  run -1 { valid_projection 0 0 }
+  run -1 { valid_projection 1 99 }
+  run -1 { valid_field -1 2 }
+  run -0 { valid_field 1 2 }
+  run -1 { valid_field 2 2 }
+  run -1 { valid_field 0 0 }
+  run -0 { projection_slot 0 3 2 }
+  run -0 { projection_slot 2 3 0 }
+  run -1 { projection_slot 2 3 1 }
+done
+
+it "protects binders and recognizes exactly the preceding field block" do
+  run -1 { in_context 0 0 -1 }
+  run -0 { in_context 3 4 0 }
+  run -1 { in_context 3 4 1 }
+  run -1 { in_context 4 4 -1 }
+  run -1 { refers_to_field 1 2 3 }
+  run -0 { refers_to_field 2 2 3 }
+  run -0 { refers_to_field 4 2 3 }
+  run -1 { refers_to_field 5 2 3 }
+  run -1 { refers_to_field 2 2 0 }
+done
+
+it "keeps the universe enumeration and family telescope bounded" do
+  run -0 { can_add_universe 5 }
+  run -1 { can_add_universe 6 }
+  run -0 { bounded_family_size 0 }
+  run -0 { bounded_family_size 99 }
+  run -1 { bounded_family_size 100 }
+  run -0 { matches_arity 198 99 99 }
+  run -1 { matches_arity 2 2 1 }
+  run -1 { matches_arity 4 2 1 }
+done
+
+it "requires a complete recursor and locates the minor after the indices" do
+  run -0 { recursor_saturated 8 1 2 3 }
+  run -1 { recursor_saturated 7 1 2 3 }
+  run -1 { recursor_saturated 9 1 2 3 }
+  run -0 { valid_minor_slot 2 3 0 5 }
+  run -0 { valid_minor_slot 2 3 2 3 }
+  run -1 { valid_minor_slot 2 3 2 2 }
+  run -1 { valid_eq_spine 5 }
+  run -0 { valid_eq_spine 6 }
+  run -0 { valid_eq_spine 198 }
+  run -1 { valid_eq_spine 199 }
+done
+
+it "permits an absent quotient package but never a partial one or an early axiom" do
+  run -0 { quotient_complete 0 }
+  run -1 { quotient_complete 1 }
+  run -1 { quotient_complete 2 }
+  run -1 { quotient_complete 3 }
+  run -0 { quotient_complete 4 }
+  run -1 { allows_quotient_axiom Quot.sound 0 }
+  run -0 { allows_quotient_axiom Quot.sound 4 }
+  run -0 { allows_quotient_axiom propext 0 }
+done

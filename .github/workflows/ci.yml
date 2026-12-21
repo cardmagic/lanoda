@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Lucash release tag (other versions require Z3 and --verify)
+        description: Lucash release tag (v0.6.0 or newer)
         type: string
-        default: v0.5.0
+        default: v0.6.0
 permissions:
   contents: read
 jobs:
@@ -23,7 +23,7 @@ jobs:
             target: aarch64-apple-darwin
     runs-on: ${{ matrix.os }}
     env:
-      VERSION: ${{ inputs.version || 'v0.5.0' }}
+      VERSION: ${{ inputs.version || 'v0.6.0' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -42,12 +42,7 @@ jobs:
           ln -sf lucash tools/lv
           ln -sf lucash tools/lvx
           echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
-      - run: lv sync
-      - name: Type-check and run all tests
-        if: env.VERSION == 'v0.5.0'
-        run: lucash scripts/self-check.lsh
-      - name: Verify guard contracts and exercise a counterexample
-        if: env.VERSION != 'v0.5.0'
+      - name: Install Z3
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
             sudo apt-get update
@@ -55,7 +50,9 @@ jobs:
           else
             brew install z3
           fi
-          lucash scripts/self-check.lsh --require-verify
+      - run: lv sync
+      - name: Type-check, verify guard contracts and run tests
+        run: lucash scripts/self-check.lsh
       - name: Test bounded diagnostics
         run: |
           python3 scripts/test-probe-export.py

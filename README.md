@@ -11,7 +11,7 @@ cannot check full Mathlib or multi-GB exports.
 
 ## Run without a checkout
 
-With Lucash 0.5 or newer installed, use `lvx` to run the released checker
+With Lucash 0.6.0 or newer installed, use `lvx` to run the released checker
 without cloning the repository. Download a small real Lean export and check it:
 
 ```sh
@@ -31,7 +31,7 @@ own export path in place of `example.ndjson`.
 
 ## Run from a checkout
 
-Use Lucash 0.5.0. Check that `lucash`, `lsc`, `lv` and `lvx` on your PATH come
+Use Lucash 0.6.0 or newer. Check that `lucash`, `lsc`, `lv` and `lvx` on your PATH come
 from the same installation. Run these commands from the repository root.
 
 ```sh
@@ -42,7 +42,7 @@ lv run bin/lanoda.lsh --file fixtures/nat.ndjson --verbose
 
 `lv sync` installs the locked test dependency, [lest](https://github.com/lucash-org/lest).
 The CLI also runs directly from the checkout, including unreleased changes.
-Lucash 0.5 reads `lucash.toml`. The accompanying `lucash.json` mirrors the entry points.
+Lucash reads `lucash.toml`. The accompanying `lucash.json` mirrors the entry points.
 
 ```console
 $ lucash bin/lanoda.lsh --verbose fixtures/nat.ndjson
@@ -144,32 +144,35 @@ including malformed JSON.
 
 ## Check the checker
 
+Install Z3 for the self-check. Running lanoda on an export does not need Z3.
+
 ```sh
+lv sync
 lucash scripts/self-check.lsh
 ```
 
-This runs `lsc --level strong` on every source and test file and executes the
-full suite with `lvx lest tests`. For a focused run use `lucash tests/tc.test.lsh`.
+CI runs the same self-check on Linux and macOS with Lucash 0.6.0. It runs
+`lsc --level strong --verify` on every source and test file, then runs the
+suite with `lvx lest tests`. For a focused run use `lucash tests/tc.test.lsh`.
 
-| Property | Evidence on Lucash 0.5.0 |
+To check just the pure contracts, run:
+
+```sh
+lsc --level strong --verify src/guards.lsh src/debruijn.lsh src/arity.lsh
+```
+
+| Module | What Z3 checks |
 | --- | --- |
-| Function and contract types, literal preconditions | Static checks by `lsc` |
-| Child indices, positive fuel, axiom names | Runtime contracts in `src/guards.lsh` |
-| Exact axiom/primitive signatures, restricted projections and reductions | Runtime checks and positive and adversarial negative tests; not statically proven |
-| Shift and decrement bounds | Runtime contracts in `src/debruijn.lsh` on the computed indices |
-| Substitution, level comparison, reduction and proof checking | Positive and negative tests |
-| Z3 proofs | Unavailable on 0.5.0 |
+| `guards.lsh` | Export header, nonempty declarations, child order, projection syntax, fuel decrement, universe cap, declaration freshness, axiom names and quotient availability |
+| `debruijn.lsh` | Shift and lowering bounds, context positions, binder cutoffs, field bounds and reversed projection slots |
+| `arity.lsh` | Family sizes, argument counts, recursor saturation, minor positions and the bounds of the equality recursor spine |
 
-The last line of a successful 0.5.0 self-check reads
-`Static proof unavailable with lsc 0.5.0. Strong checks and runtime tests passed.`
-
-For a future `lsc` with `--verify`, install Z3 and run
-`lucash scripts/self-check.lsh --require-verify`. This mode fails if verification
-is unavailable. It requests `lsc --level strong --verify src/guards.lsh src/debruijn.lsh`,
-then inverts a postcondition in a temporary copy and requires a counterexample.
-This path awaits a compatible release. Even a successful guard proof would cover
-only those contracts. CI uses 0.5.0 by default and accepts a different release
-tag for the verification run.
+CI requires all 27 postconditions to be proven and checks that reversing the
+child-order postcondition produces a counterexample. The proofs assume each
+function’s preconditions and use exact arithmetic. Calls involving mutable
+shell state or test blocks can report a skip. Their preconditions remain
+runtime checks. Tests cover parsing, signatures, substitution, reduction
+and proof checking. These local proofs do not establish kernel soundness.
 
 ## Reproduce the fixtures
 

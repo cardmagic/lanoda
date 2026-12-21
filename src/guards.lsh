@@ -9,11 +9,11 @@ export function check_dag_order(parent_id: number, child_id: number): boolean
   return 1
 }
 
-export function check_fuel_step(fuel: number): boolean
-  requires fuel > 0
-  ensures result == true
+export function check_fuel_step(fuel: number, after: number): boolean
+  requires fuel >= 1 && after == fuel - 1
+  ensures result && after >= 0 && after < fuel
 {
-  if (fuel > 0) {
+  if (after >= 0 && after < fuel) {
     return 0
   }
   return 1
@@ -26,4 +26,67 @@ export function is_allowed_axiom(name: string): boolean
     return 0
   }
   return 1
+}
+
+export function valid_header(keys: number, version: string): boolean
+  ensures result == (keys == 1 && version == "3.1.0")
+{
+  if (keys != 1 || version != "3.1.0") {
+    return 1
+  }
+  return 0
+}
+
+export function valid_projection(family: number, field: number): boolean
+  ensures result == (family > 0 && field >= 0 && field < 99)
+{
+  if (family <= 0 || field < 0 || field >= 99) {
+    return 1
+  }
+  return 0
+}
+
+export function has_declarations(rows: number, declarations: number): boolean
+  ensures result == (rows > 1 && declarations > 0)
+{
+  if (rows <= 1 || declarations <= 0) {
+    return 1
+  }
+  return 0
+}
+
+export function can_add_universe(count: number): boolean
+  ensures result == (count >= 0 && count + 1 <= 6)
+{
+  if (count >= 0 && count <= 5) {
+    return 0
+  }
+  return 1
+}
+
+export function quotient_complete(stage: number): boolean
+  ensures result == (stage == 0 || stage == 4)
+{
+  if (stage != 0 && stage != 4) {
+    return 1
+  }
+  return 0
+}
+
+export function allows_quotient_axiom(name: string, stage: number): boolean
+  ensures result == (name != "Quot.sound" || stage == 4)
+{
+  if (name == "Quot.sound" && stage != 4) {
+    return 1
+  }
+  return 0
+}
+
+export function fresh_declaration(name: string, signature: string): boolean
+  ensures result == (name != "" && signature == "")
+{
+  if (name == "" || signature != "") {
+    return 1
+  }
+  return 0
 }
