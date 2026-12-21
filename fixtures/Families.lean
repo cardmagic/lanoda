@@ -39,3 +39,30 @@ theorem dependentFieldsIdentity (t : DependentFields) : t = t := rfl
 
 inductive EmptyType : Type
 theorem emptyTypeIdentity (t : EmptyType) : t = t := rfl
+
+theorem natLeRefl (n : Nat) : n ≤ n := Nat.le.refl
+
+theorem natLeStep (n m : Nat) (h : n ≤ m) : n ≤ Nat.succ m :=
+  Nat.le.step h
+
+theorem finConstructor (n k : Nat) (h : k < n) :
+    (Fin.mk k h : Fin n) = Fin.mk k h := rfl
+
+inductive IndexedValue (α : Type u) : Nat → Type u where
+  | make (n : Nat) (a : α) : IndexedValue α (Nat.succ n)
+
+theorem indexedValueConstructor (α : Type u) (n : Nat) (a : α) :
+    IndexedValue.make n a = IndexedValue.make n a := rfl
+
+inductive DependentIndex : (α : Type) → α → Type 1 where
+  | nat (n : Nat) : DependentIndex Nat n
+
+theorem dependentIndexConstructor (n : Nat) :
+    DependentIndex.nat n = DependentIndex.nat n := rfl
+
+theorem natLeElimination (n m : Nat) (h : n ≤ m) : True := by
+  cases h with
+  | refl => exact True.intro
+  | step _ => exact True.intro
+
+theorem universeConditional (t : PUnit.{u}) : t = t := rfl

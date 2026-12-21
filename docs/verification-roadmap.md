@@ -71,10 +71,23 @@ Verified: 772 expressions (+341), 154 levels (+139), 3298 fuel used
 
 This prefix is 35,611 bytes, SHA-256
 `98d1bf2c04ea322a904d241cb30f20dc95c712f2313787d83cf44a61fcf70e09`.
-The next blocker is indexed recursive proposition family `Nat.le` (640),
-followed by `Fin` with two dependent fields (692) and recursive eliminator
-`Nat.brecOn.go` (1009). The generic recursor signatures and rules are not
-yet generated or registered by Lanoda.
+With independently checked indexed families and nonrecursive field
+dependencies, the next stage passes `Nat.le` (640), `Fin` (692), `HPow` (730),
+`HPow.hPow` (741), `Pow` (782), `Pow.pow` (791), `instHPow` (823),
+`NatPow` (853), `NatPow.pow` (860), and `instPowNat` (886):
+
+```
+Parsed: 147 names, 691 expressions, 15 levels, 34 declaration records
+Checked 0 theorem(s), 0 axiom assumption(s)
+Verified: 1406 expressions (+715), 283 levels (+268), 6694 fuel used
+```
+
+This prefix is 55,900 bytes, SHA-256
+`b0c2b439e3029776b1917c1ae7494e49f9ce2aef8f4551a4f273c134aa079fdc`.
+The next blocker is universe-conditional `PUnit` at record 900,
+followed by `PProd` (940) and recursive eliminator `Nat.brecOn.go` (1009).
+The generic recursor signatures and rules are not yet generated or registered
+by Lanoda; a real export using `Nat.le.rec` still fails explicitly.
 The first actual theorem record is `Decidable.reflects_decide` at 2732.
 The accepted prefix has **zero theorems**; it only establishes a portion of
 format and kernel primitive compatibility.
@@ -122,8 +135,9 @@ and Lest suite. A proof with an unsupported construct should fail, not be skippe
    termination/recursors and dependent transport. Checked one-field structures
    (`Zero`, `Add`, `HAdd`, `NSMul`) advance the actual prefix through 454. Next is
    direct-recursive, nonindexed Type-valued `List`, now checked through record 572
-   together with `Array` and `LT`. Next: indexed `Nat.le`, multi-field dependent
-   `Fin`, and independently synthesized recursor types and rules. Recursor
+   together with `Array` and `LT`. Checked indexed `Nat.le` and dependent-field
+   `Fin` advance through 886. Next: universe-conditional families such as
+   `PUnit` and independently synthesized recursor types and rules. Recursor
    minors take constructor fields then induction hypotheses, in field order;
    do not trust metadata or exported RHS as rules. Exercise real exports and
    adversarial counterfeit rules. Extend prefix

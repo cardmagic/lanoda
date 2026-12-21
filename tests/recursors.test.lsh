@@ -1,8 +1,22 @@
 # typed: strong
 import { it, expect, run } from "gh:lucash-org/lest@^0"
 
-it "checks real Lean Nat and Bool recursor exports" do
-  for theorem in natRecZero natRecSucc natRecLiteral natRecTwenty natRecBigPredecessor natInduction boolRecFalse boolRecTrue; do
+it "checks Nat zero, successor and literal recursor exports" do
+  for theorem in natRecZero natRecSucc natRecLiteral; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/rec-$theorem.ndjson" }
+    expect "$output" to-contain "1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+it "checks Nat recursor computation at larger numerals and dependent induction" do
+  for theorem in natRecTwenty natRecBigPredecessor natInduction; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/rec-$theorem.ndjson" }
+    expect "$output" to-contain "1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+it "checks both Boolean recursor branches" do
+  for theorem in boolRecFalse boolRecTrue; do
     run -0 { lucash bin/lanoda.lsh "fixtures/rec-$theorem.ndjson" }
     expect "$output" to-contain "1 theorem(s), 0 axiom assumption(s)"
   done
@@ -47,8 +61,15 @@ it "does not trust constructor or recursor index metadata" do
   rm -f "$scratch"
 done
 
-it "checks dependent equality transport and Eq.ndrec definitions" do
-  for theorem in eqRecRefl eqRecDependent eqNdrecRefl eqTransport eqRecNeutral; do
+it "checks dependent equality recursor exports" do
+  for theorem in eqRecRefl eqRecDependent eqRecNeutral; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/rec-$theorem.ndjson" }
+    expect "$output" to-contain "1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+it "checks equality transport and Eq.ndrec definitions" do
+  for theorem in eqNdrecRefl eqTransport; do
     run -0 { lucash bin/lanoda.lsh "fixtures/rec-$theorem.ndjson" }
     expect "$output" to-contain "1 theorem(s), 0 axiom assumption(s)"
   done
