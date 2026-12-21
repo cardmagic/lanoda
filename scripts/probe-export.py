@@ -70,7 +70,8 @@ def select_prefix(path, max_records, max_bytes):
                 annotations[boundary] = {"kind": tag, "name": label}
                 break
         else:
-            limit = "record_cap"
+            # One-byte EOF lookahead does not enter the checked payload.
+            limit = "record_cap" if source.read(1) else "eof"
     # A prefix that stops at a cap ends at the last declaration, unless full
     # input was read. No malformed rows from a full input are discarded.
     if limit != "eof":

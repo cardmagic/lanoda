@@ -58,5 +58,7 @@ it "reduces concrete Nat.le recursion without proof irrelevance and leaves neutr
   verify 50000 quiet
   # Strict untyped defeq (not checked proof conversion) witnesses iota.
   run -0 { defeq 171 75 }
+  # Same saturated application: actual constructor 170 reduces, neutral 5 does not.
+  run -0 { reduce_recursor 171 170 }
   run -1 { reduce_recursor 171 5 }
 done

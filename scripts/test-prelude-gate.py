@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """No-toolchain unit tests for fail-closed Prelude acceptance accounting."""
+import hashlib
 import importlib.util
+import json
+import tempfile
 from pathlib import Path
 import unittest
 import sys
@@ -28,6 +31,34 @@ class PreludeGateTest(unittest.TestCase):
         self.assertFalse(gate.complete_gate(self.oracle, export, self.probe))
         self.assertFalse(gate.complete_gate(self.oracle, dict(export, axioms=[]), self.probe))
         self.assertTrue(gate.complete_gate(self.oracle, dict(export, axioms=["Classical.choice"]), self.probe))
+
+    def test_census_actual_rows(self):
+        rows = [{"meta": {"format": {"version": "3.1.0"}}},
+                {"in": 1, "str": {"pre": 0, "str": "Classical"}},
+                {"in": 2, "str": {"pre": 1, "str": "choice"}},
+                {"axiom": {"name": 2}}, {"in": 3, "str": {"pre": 0, "str": "sorryAx"}},
+                {"axiom": {"name": 3}}, {"thm": {"name": 1}}]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sample.ndjson"
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            actual = gate.census(path)
+            self.assertEqual(actual["sha256"], gate.digest(path))
+            self.assertEqual(actual["bytes"], path.stat().st_size)
+        self.assertEqual(actual["records"], len(rows))
+        self.assertEqual(actual["declarations"], {"axiom": 2, "thm": 1})
+        self.assertEqual(actual["axioms"], ["Classical.choice", "sorryAx"])
+        self.assertEqual(actual["unapproved_axioms"], ["sorryAx"])
+
+    def test_pinned_tools_reject_missing_or_changed_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tool = root / "oracle"
+            expected = {"oracle": hashlib.sha256(b"pinned").hexdigest()}
+            self.assertEqual(gate.mismatched_tools(root, expected), ["oracle"])
+            tool.write_bytes(b"not pinned")
+            self.assertEqual(gate.mismatched_tools(root, expected), ["oracle"])
+            tool.write_bytes(b"pinned")
+            self.assertEqual(gate.mismatched_tools(root, expected), [])
 
     def test_pinned_external_oracle(self):
         self.assertTrue(gate.complete_gate(self.oracle, self.export, self.probe, {"exit_code": 0}))

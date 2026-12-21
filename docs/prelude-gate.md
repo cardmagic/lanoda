@@ -22,7 +22,8 @@ python3 scripts/prelude-gate.py \
   --out /path/to/new/prelude-baseline
 ```
 
-For the official pinned 4.35.0 distribution with its bundled tools:
+For the checksum-pinned official **Darwin ARM64** 4.35.0 distribution
+with its bundled tools (other architecture binaries are not yet pinned):
 
 ```sh
 python3 scripts/prelude-gate.py --lean-version 4.35.0 \
@@ -30,7 +31,9 @@ python3 scripts/prelude-gate.py --lean-version 4.35.0 \
   --out /path/to/new/prelude435-baseline
 ```
 
-This additionally records an independent strict Nanoda result on the exact
+This verifies the bundled Lean, leanchecker, leanexport and Nanoda
+executable hashes from the official checksum-verified archive before execution,
+and additionally records an independent strict Nanoda result on the exact
 export bytes; failure prevents full acceptance. No unapproved axiom is
 permitted by the gate.
 
@@ -105,9 +108,12 @@ The paired Lanoda 4.34.0 run advanced to record 5998 (181 declarations,
 13 dependency theorems, zero axiom assumptions) before the 180-second timeout,
 not a deterministic rejection. The separate MIT 4.35 prefix progress is
 recorded in the [verification roadmap](verification-roadmap.md). Neither
-verifier or replay result is used to bypass a Lanoda proof check.
+verifier nor replay result is used to bypass a Lanoda proof check.
 
-On the exact MIT compact solution bytes, the 6,282-record prefix
+On the exact [MIT compact solution](https://math.mit.edu/~drew/shortgrh/compact-solution.ndjson.zst)
+bytes (published full uncompressed SHA-256
+`ab7b4223b9bd748a1aa68bdb63afb6d6264121fc834aadba7ba3d3796c32115b`, not
+verified for the whole file), the 6,282-record prefix
 (354,591 bytes; SHA-256
 `e8f11161af8a4a8bd5382c36462f6f25b56bb10a5fc21f947bbbd448f66802df`)
 passed strict Nanoda in 0.015 seconds (258 expanded declarations). The
@@ -115,5 +121,6 @@ passed strict Nanoda in 0.015 seconds (258 expanded declarations). The
 `4ea0d1ade87f14589e9f42c1f1bdc6b16e44d9edb618988940510e8c597a44d1`
 also passed in 0.014 seconds (272 expanded declarations). Only the first
 65,536 compressed bytes were fetched, by a verified HTTP 206 range; the
-selected complete-line bytes matched the MacBook sample exactly. This is
+selected complete-line bytes matched the prior independently fetched bounded
+MacBook sample used for Lanoda prefix measurement exactly. This is
 an independent oracle, not a substitute for Lanoda checking.

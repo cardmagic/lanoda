@@ -117,8 +117,9 @@ The next blocker was `List.below` (1638), which needs `List.rec`.
 Independently synthesizing nonindexed, always-Type single-family recursor
 signatures and constructor rules (including direct recursion, nonrecursive
 families and empty families) admits this dependency and subsequent
-definitions. No exported rule is trusted. A real export using indexed
-proposition recursor `Nat.le.rec` still fails explicitly.
+definitions. No exported rule is trusted. At that earlier stage, a real
+export using indexed proposition recursor `Nat.le.rec` failed explicitly;
+that gap was resolved by the later indexed-elimination milestone below.
 
 The first actual theorem in the pinned compact export now independently
 checks: `Decidable.reflects_decide` at record 2732. The byte-identical
@@ -184,11 +185,11 @@ through record 3392 (SHA-256 `d8a2136a2f8de30515dd0c0c8d4275801310caef86fdd93127
 | Elapsed seconds | 54.330 | 25.827 |
 | Peak RSS bytes | 26,984,448 | 29,540,352 |
 
-The previously unfinished definition now checks in a standalone prefix
-through record 3575 in 38.895 seconds. The same 3982-record prefix that timed
-out at 120 seconds now reaches a deterministic rejection in 39.241 seconds:
-`Nat.le.brecOn` (record 3798) references the unsupported indexed proposition
-recursor `Nat.le.rec`.
+At the earlier rewrite-cache milestone, the previously unfinished definition
+checked in a standalone prefix through record 3575 in 38.895 seconds. The same 3982-record prefix that timed
+out at 120 seconds reached a deterministic rejection in 39.241 seconds:
+`Nat.le.brecOn` (record 3798) referenced the then-unsupported indexed
+proposition recursor `Nat.le.rec`. The later milestone resolves that gap.
 
 A separate successful fresh prefix through record 3757 verifies 135 declaration
 records, **five dependency theorems** (the additional theorem is `Nat.zero_le`
@@ -197,7 +198,8 @@ at 3631), zero axiom assumptions, 12,853 expressions, 1,394 levels and
 The 221,423-byte prefix has SHA-256
 `567758ea6691c19ed9a3be9c989c3427452ba3f87cb92e308e3d17adab29c3f6`.
 This is still a bounded prefix, not a proof of the five RH/GRH challenge
-statements. Indexed proposition elimination remains the immediate kernel gap.
+statements. Indexed proposition elimination was the next gap at that time;
+the current state is recorded below.
 
 The checked-in genuine Lean 4.34.0 fixtures exercise Eq transport, dependent
 Nat induction, Boolean and natural recursor computation, and quotient
@@ -239,7 +241,8 @@ now supports carefully checked proof irrelevance and canonical Eq.rec reduction
 on a neutral proof only after checking its proposition, endpoints and
 reflexivity constructor. The ordinary strict signature comparison remains
 unchanged. This verifies the actual Lean 4.35 compact proof dependency prefix
-through record 6282: 183 declarations and **17 dependency theorems**, with
+through record 6282 (`Nat.lt_of_lt_of_le`): 183 declarations and **17
+dependency theorems**, with
 zero axiom assumptions, 27,567 expressions, 2,178 levels and 389,465 fuel.
 The selected 7,010-record sample (392,633 bytes) has SHA-256
 `4ea0d1ade87f14589e9f42c1f1bdc6b16e44d9edb618988940510e8c597a44d1`.

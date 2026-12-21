@@ -20,6 +20,13 @@ LEAN_HASHES = {
     "4.34.0": "293d5d0c0c3f3dded4688b3ccd6a33939ac5102b",
     "4.35.0": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc",
 }
+# Hashes measured from the checksum-verified official Darwin ARM64 archive.
+PINNED_435_MAC_TOOLS = {
+    "lean": "d1d9c26a539f54fe839d2aa7760bf1ac1dd76a30b26e2c9684bebf2900038fcf",
+    "leanchecker": "d70e645ea2b0e597d0ff4cf67aa0c268483fac0b5b2b991ca2d4cd7fb78ab73c",
+    "leanexport": "01327b83d6a69dbc84fa04fd671c61068b2f074e51d1bf607bf6a6b9aed5339e",
+    "nanoda_bin": "b5a75a50d07b06a25b3ddb9519144ebdeed8e0f3489222c88ba4049dfe8ce627",
+}
 EXPORTER_HASH = "076e8e57707e813375e8f9da8bf989799ace9680"
 EXPORT_CAP = 32 * 1024 * 1024
 APPROVED_AXIOMS = frozenset(("propext", "Classical.choice", "Quot.sound"))
@@ -29,6 +36,11 @@ DECLS = ("axiom", "def", "thm", "opaque", "inductive", "quot")
 def digest(path):
     with path.open("rb") as source:
         return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def mismatched_tools(directory, expected):
+    return [name for name, sha in expected.items()
+            if not (directory / name).is_file() or digest(directory / name) != sha]
 
 
 def census(path):
@@ -106,7 +118,7 @@ def main():
     scope.add_argument("--full", action="store_true",
                        help="explicitly attempt the entire export within 100k records, 8 MiB, 999999 fuel")
     parser.add_argument("--max-bytes", type=int, default=2 * 1024 * 1024,
-                        metavar="BYTES", help="prefix cap, max 8 MiB; full mode chooses exact export size + 1")
+                        metavar="BYTES", help="prefix cap, max 8 MiB; full mode chooses exact export size")
     args = parser.parse_args()
     if not 1 <= args.max_bytes <= 8 * 1024 * 1024:
         parser.error("expected --max-bytes in 1..8388608")
@@ -127,6 +139,11 @@ def main():
         exporter = lean_bin / "leanexport"
         nanoda = lean_bin / "nanoda_bin"
         exporter_hash = lean_hash
+        if (os.uname().sysname, os.uname().machine) != ("Darwin", "arm64"):
+            parser.error("only the checksum-pinned official Darwin ARM64 Lean 4.35.0 distribution is supported")
+        wrong_tools = mismatched_tools(lean_bin, PINNED_435_MAC_TOOLS)
+        if wrong_tools:
+            parser.error("unexpected or missing pinned bundled executable: " + ", ".join(wrong_tools))
     env = dict(os.environ)
     env["PATH"] = str(lean_bin) + os.pathsep + env.get("PATH", "")
     env.pop("LEAN_PATH", None)
@@ -135,17 +152,19 @@ def main():
     if subprocess.check_output([str(lean), "--githash"], env=env, text=True).strip() != lean_hash:
         parser.error(f"expected the pinned Lean {lean_version} commit")
     if lean_version == "4.34.0":
+        if not exporter.is_file():
+            parser.error("expected built lean4export executable")
         if subprocess.check_output(["git", "-C", str(exporter_root), "rev-parse", "HEAD"], text=True).strip() != exporter_hash:
             parser.error("expected lean4export v4.34.0 commit")
         if subprocess.run(["git", "-C", str(exporter_root), "diff", "--quiet", "HEAD", "--"]).returncode:
             parser.error("exporter tracked files changed")
-    elif not exporter.is_file() or not nanoda.is_file():
-        parser.error("expected bundled leanexport and nanoda_bin")
     out.mkdir()  # Never overwrite an existing baseline directory.
     artifact = out / "prelude.ndjson"
     ledger = {"schema": 1, "module": "Init.Prelude", "scope": "default safe, non-internal roots and dependencies",
               "lean_commit": lean_hash, "exporter_commit": exporter_hash, "lean_version": lean_version, "export_cap_bytes": EXPORT_CAP,
               "artifact": str(artifact), "full_gate": False}
+    if nanoda is not None:
+        ledger["verified_bundled_executables"] = dict(PINNED_435_MAC_TOOLS)
     ledger["export_run"] = run_logged([str(exporter), "Init.Prelude"], env, out, artifact, 60, cap=True)
     if ledger["export_run"]["exit_code"] == 0:
         metadata = census(artifact)
@@ -161,10 +180,9 @@ def main():
             config.write_text(json.dumps(strict_nanoda_config(artifact), indent=2) + "\n")
             ledger["nanoda_strict"] = run_logged([str(nanoda), str(config)], env, out,
                                                   out / "nanoda-strict.log", 120, cap=True)
-        # Explicit full mode still has hard bounds. The extra record/byte
-        # allows the probe to distinguish actual EOF from a truncated prefix.
-        records = metadata["records"] + 1 if args.full else args.records
-        max_bytes = metadata["bytes"] + 1 if args.full else args.max_bytes
+        # The probe tests EOF via one-byte lookahead, not checked payload.
+        records = metadata["records"] if args.full else args.records
+        max_bytes = metadata["bytes"] if args.full else args.max_bytes
         if records > 100000 or max_bytes > 8 * 1024 * 1024:
             ledger["lanoda_probe"] = {"status": "full_export_exceeds_probe_bound"}
         else:
