@@ -1,9 +1,9 @@
 # typed: strong
 import { spend } from "./budget.lsh"
-import { node } from "./expr.lsh"
+import { node, instantiate, substitute } from "./expr.lsh"
 import { equal_levels } from "./levels.lsh"
 
-declare -ga names signatures parameters kind first second genericRecConstructors genericRecParams genericCtorFields genericCtorRecursive
+declare -ga names signatures parameters kind first second genericRecConstructors genericRecParams genericRecIndices genericRecMotiveOffset genericCtorFields genericCtorRecursive
 declare -gi resultId
 
 # A recursor is trusted only after its exact signature was registered from
@@ -33,7 +33,7 @@ function recursor_head(application: number): boolean {
         read -r -a constructors <<< "${genericRecConstructors[identifier]}"
         read -r -a required <<< "${parameters[identifier]}"
         read -r -a supplied <<< "${second[spine]}"
-        [[ "$slot" == "$((${genericRecParams[identifier]}+${#constructors[@]}+2))" &&
+        [[ "$slot" == "$((${genericRecParams[identifier]}+${genericRecIndices[identifier]}+${#constructors[@]}+2))" &&
            "${#required[@]}" == "${#supplied[@]}" ]] || return 1
         ;;
     esac
@@ -61,9 +61,11 @@ function reduce_generic_rec(application: number, major: number, head: number): b
   local -a constructors recArguments majorArguments recursivePositions recLevels constructorLevels
   read -r -a constructors <<< "${genericRecConstructors[recIdentifier]}"
   local paramCount: number = "${genericRecParams[recIdentifier]}"
+  local indexCount: number = "${genericRecIndices[recIdentifier]}"
+  local motiveOffset: number = "${genericRecMotiveOffset[recIdentifier]}"
   local spine: number = "$application"
   local genericPosition: number = 0
-  for ((genericPosition=0; genericPosition<paramCount+${#constructors[@]}+2; genericPosition++)); do
+  for ((genericPosition=0; genericPosition<paramCount+indexCount+${#constructors[@]}+2; genericPosition++)); do
     spend
     recArguments+=("${second[spine]}")
     spine="${first[spine]}"
@@ -93,20 +95,59 @@ function reduce_generic_rec(application: number, major: number, head: number): b
   read -r -a recursivePositions <<< "${genericCtorRecursive[constructor]}"
   read -r -a recLevels <<< "${second[head]}"
   read -r -a constructorLevels <<< "${second[spine]}"
-  (( ${#recLevels[@]} == ${#constructorLevels[@]}+1 )) || return 1
+  (( ${#recLevels[@]} == ${#constructorLevels[@]}+motiveOffset )) || return 1
   for genericPosition in "${!constructorLevels[@]}"; do
     spend
-    equal_levels "${recLevels[genericPosition+1]}" "${constructorLevels[genericPosition]}" || return 1
+    equal_levels "${recLevels[genericPosition+motiveOffset]}" "${constructorLevels[genericPosition]}" || return 1
   done
-  local selected: number = "${recArguments[${#constructors[@]}-minorPosition]}"
+  local selected: number = "${recArguments[indexCount+${#constructors[@]}-minorPosition]}"
   for ((genericPosition=0; genericPosition<fieldCount; genericPosition++)); do
     spend
     node app "$selected" "${majorArguments[fieldCount-1-genericPosition]}"
     selected="$resultId"
   done
+  local recPrefix: number = "${first[application]}"
+  for ((genericPosition=0; genericPosition<indexCount; genericPosition++)); do
+    spend
+    recPrefix="${first[recPrefix]}"
+  done
+  local -a fieldTypes
+  if (( indexCount > 0 && ${#recursivePositions[@]} > 0 )); then
+    # Recover actual recursive index terms from the independently checked
+    # constructor telescope, instantiating universes/params/earlier fields.
+    instantiate "${signatures[constructor]}" "${parameters[constructor]}" "${constructorLevels[*]}"
+    local telescope: number = "$resultId"
+    for ((genericPosition=paramCount+fieldCount-1; genericPosition>=0; genericPosition--)); do
+      spend
+      [[ "${kind[telescope]}" == forallE ]] || return 1
+      if (( genericPosition < fieldCount )); then
+        fieldTypes+=("${first[telescope]}")
+      fi
+      substitute "${second[telescope]}" "${majorArguments[genericPosition]}"
+      telescope="$resultId"
+    done
+  fi
   for genericPosition in "${recursivePositions[@]}"; do
     spend
-    node app "${first[application]}" "${majorArguments[fieldCount-1-genericPosition]}"
+    local recursiveCall: number = "$recPrefix"
+    if (( indexCount > 0 )); then
+      local fieldSpine: number = "${fieldTypes[genericPosition]}"
+      local -a indices
+      indices=()
+      local recIndexPosition: number = 0
+      for ((recIndexPosition=0; recIndexPosition<indexCount; recIndexPosition++)); do
+        spend
+        [[ "${kind[fieldSpine]}" == app ]] || return 1
+        indices+=("${second[fieldSpine]}")
+        fieldSpine="${first[fieldSpine]}"
+      done
+      for ((recIndexPosition=indexCount-1; recIndexPosition>=0; recIndexPosition--)); do
+        spend
+        node app "$recursiveCall" "${indices[recIndexPosition]}"
+        recursiveCall="$resultId"
+      done
+    fi
+    node app "$recursiveCall" "${majorArguments[fieldCount-1-genericPosition]}"
     node app "$selected" "$resultId"
     selected="$resultId"
   done

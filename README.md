@@ -105,17 +105,24 @@ including malformed JSON.
   fully applied registered constructor; neutral projections remain stuck and
   distinct field indices remain distinct. Examples include `OfNat`, `PProd`,
   `Fin.val`, and dependent record fields. Projections from recursive, indexed
-  or potentially Prop-valued families remain unsupported.
-* For independently checked nonindexed, always-Type-valued single-family
-  inductives, Lanoda synthesizes the canonical dependent recursor type from
-  the validated constructors, parameter telescope and direct recursive fields,
-  and requires definitional equality to the supplied type. Its own constructor
-  reduction applies the selected minor to all fields, then the induction
-  hypotheses, in field order. Empty families have no constructor computation.
-  Exported rewrite rules are never used. Generic indexed and Prop-valued
-  recursors, string literals, metadata expressions, η reduction and proof
-  irrelevance remain unsupported.
-  Valid Lean exports can fail.
+  or conditionally Prop-valued families remain unsupported. Exactly Prop-valued
+  single-constructor nonrecursive nonindexed families may expose a checked
+  proof-only prefix of fields, never data.
+* For independently checked single-family, first-order inductives, Lanoda
+  synthesizes the dependent recursor type from validated constructor fields,
+  indices, and direct recursive fields. Large elimination is admitted only if
+  the checked result is always Type, or empty/singleton elimination satisfies
+  the checked field/index restrictions. The supplied signature must match the
+  synthesized signature; exported rewrite rules are never used. Checked
+  reductions apply the selected minor to fields then induction hypotheses.
+* Typed conversion includes proof irrelevance: candidate terms must independently
+  check at the same strictly definitionally equal proposition. Context-free
+  normalization and inductive/recursor signature matching remain strict.
+  Canonical `Eq.rec` also reduces a neutral proof major only when checked
+  endpoints agree and the synthesized reflexivity proof has the required type.
+  General K reduction, mutual and nested inductive recursors, string literals,
+  metadata expressions, and eta reduction remain unsupported. Valid Lean
+  exports can fail.
 * The four canonical quotient declarations (`Quot`, `Quot.mk`, `Quot.lift`,
   `Quot.ind`) must have exact signatures and universe parameters, be in order,
   and form a complete package. The two eliminators reduce only on an actual
@@ -267,9 +274,8 @@ for file in "$fixtures"/proj-*.ndjson; do
 done
 ```
 
-The constructor equality for `Fin.isLt` remains an explicit negative
-fixture: this proof field is exported via an opaque theorem and Lanoda
-does not implement proof irrelevance.
+The constructor equality for `Fin.isLt` now checks using typed proof
+irrelevance; the regression test verifies the real exported proof.
 
 The independently synthesized recursor fixtures and exact empty-proposition
 elimination fixtures are reproducible from the same toolchain:
@@ -290,6 +296,32 @@ for file in "$fixtures"/generic-*.ndjson "$fixtures"/primitive-false*.ndjson; do
 done
 ```
 
+The indexed elimination and checked conversion fixtures use the same
+toolchain:
+
+```sh
+for module in IndexedRecursors ProofIrrelevance EqualityConversion ProofProjections; do
+  cp "$fixtures/$module.lean" .
+  lean -o "$module.olean" "$module.lean"
+  case "$module" in
+    IndexedRecursors) prefix=indexed-rec ;;
+    ProofIrrelevance) prefix=proof ;;
+    EqualityConversion) prefix=eqconv ;;
+    ProofProjections) prefix=proof-proj ;;
+  esac
+  for file in "$fixtures"/"$prefix"-*.ndjson; do
+    leaf="${file##*/}"
+    if [ "$module" = ProofIrrelevance ]; then
+      case "$leaf" in proof-proj-*) continue ;; esac
+    fi
+    declaration="${leaf#"$prefix"-}"
+    declaration="${declaration%.ndjson}"
+    LEAN_PATH=. lake env .lake/build/bin/lean4export "$module" -- "$declaration" > "$leaf"
+    cmp "$leaf" "$file"
+  done
+done
+```
+
 The string export is much larger and is not checked in. Lanoda rejects it;
 the tests also exercise a small explicit `strVal` record and a forged
 `propext` axiom intended to prove an arbitrary proposition.
@@ -306,10 +338,10 @@ lucash scripts/measure-export.lsh fixtures/rec-natRecTwenty.ndjson 999999
 The measurement entry point reports parsed and retained DAG sizes, actual
 proof-checking verdict and kernel fuel spent. A rejected proof remains a
 failure. See the [staged large-proof verification plan](docs/verification-roadmap.md)
-for measured baselines and remaining acceptance gates. Lanoda has checked the
-first five dependency theorems in a bounded 3757-record prefix of the pinned
-Lean 4.35 compact proof export, including `Decidable.reflects_decide` and
-`Nat.zero_le`. This
+for measured baselines and remaining acceptance gates. Lanoda has checked 23
+dependency theorems through record 7010 of the pinned Lean 4.35 compact proof
+export, including `Decidable.reflects_decide`, `Nat.zero_le`,
+`Nat.lt_of_lt_of_le` and `Nat.lt_irrefl`, with zero axiom assumptions. This
 separate prefix is not generated by the Lean 4.34 fixture reproduction steps.
 Lanoda has not checked the Riemann Hypothesis or Generalized Riemann Hypothesis.
 
@@ -327,9 +359,12 @@ python3 scripts/test-probe-export.py
 The compact JSON contains the selected input digest and format metadata, last
 completed and first unfinished declarations, theorem and axiom counts, retained
 DAG sizes, fuel, elapsed seconds, peak RSS, and rejection reason. Bounds are
-explicit (at most 10,000 input records, 2 MiB, 999,999 fuel and 300 seconds).
+explicit (default 10,000 input records and 2 MiB; opt-in max 100,000 records
+and 8 MiB, plus hard caps of 999,999 fuel and 300 seconds).
 A nonzero exit status remains a failure. The report is diagnostic evidence
 only: no saved checkpoint or JSON record bypasses independent checking.
+The optional [bounded Prelude gate](docs/prelude-gate.md) separately measures
+full-export acceptance, pinned toolchain, and axiom accounting.
 
 ## License
 

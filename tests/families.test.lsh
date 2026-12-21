@@ -108,9 +108,10 @@ it "rejects use of a recursive proof as an index" do
   rm -f "$scratch"
 done
 
-it "does not register exported indexed proposition eliminators" do
-  run -1 { lucash bin/lanoda.lsh fixtures/family-natLeElimination.ndjson }
-  expect "$stderr" to-contain "unknown constant Nat.le.rec"
+# This independently checked real export exceeds the default 5s on CI runners.
+it "checks independently synthesized indexed proposition eliminators" --timeout 15s do
+  run -0 { lucash bin/lanoda.lsh fixtures/family-natLeElimination.ndjson }
+  expect "$output" to-contain "2 theorem(s), 0 axiom assumption(s)"
 done
 
 it "rejects false index arity" do

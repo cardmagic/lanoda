@@ -70,7 +70,8 @@ def select_prefix(path, max_records, max_bytes):
                 annotations[boundary] = {"kind": tag, "name": label}
                 break
         else:
-            limit = "record_cap"
+            # One-byte EOF lookahead does not enter the checked payload.
+            limit = "record_cap" if source.read(1) else "eof"
     # A prefix that stops at a cap ends at the last declaration, unless full
     # input was read. No malformed rows from a full input are discarded.
     if limit != "eof":
@@ -110,8 +111,8 @@ def trace_report(stdout, stderr, annotations, fuel):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", type=Path)
-    parser.add_argument("--records", type=bounded_int(1, 10000), default=10000)
-    parser.add_argument("--max-bytes", type=bounded_int(1, 2 * 1024 * 1024), default=2 * 1024 * 1024)
+    parser.add_argument("--records", type=bounded_int(1, 100000), default=10000)
+    parser.add_argument("--max-bytes", type=bounded_int(1, 8 * 1024 * 1024), default=2 * 1024 * 1024)
     parser.add_argument("--fuel", type=bounded_int(1, 999999), default=999999)
     parser.add_argument("--timeout", type=bounded_int(1, 300), default=120)
     args = parser.parse_args()

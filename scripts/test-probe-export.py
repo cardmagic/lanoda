@@ -86,6 +86,15 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(report["first_unfinished"]["record"], 74)
         self.assertEqual(report["last_completed"]["theorems"], 0)
 
+    def test_exact_payload_cap_detects_eof(self):
+        payload = (ROOT / "fixtures/eq_refl.ndjson").read_bytes()
+        code, report = self.probe("eq_refl.ndjson", "--records", str(len(payload.splitlines())),
+                                  "--max-bytes", str(len(payload)))
+        self.assertEqual(code, 0)
+        self.assertEqual(report["input"]["selection"], "eof")
+        self.assertEqual(report["input"]["sha256"], hashlib.sha256(payload).hexdigest())
+        self.assertEqual(report["input"]["bytes"], len(payload))
+
     def test_prefix_cap(self):
         lines = (ROOT / "fixtures/eq_refl.ndjson").read_bytes().splitlines(keepends=True)
         first = next(i for i, line in enumerate(lines, 1)

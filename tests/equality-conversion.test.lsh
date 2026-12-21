@@ -1,0 +1,41 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+import { parse_export } from "../src/parser.lsh"
+import { verify } from "../src/tc.lsh"
+import { defeq } from "../src/defeq.lsh"
+
+it "checks typed canonical Eq transport with a neutral same-endpoint proof" do
+  for fixture in castSelf recSelf; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/eqconv-$fixture.ndjson" }
+    expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+it "checks the real dependent HEq-to-Eq theorem with cast" do
+  run -0 { lucash bin/lanoda.lsh fixtures/eqconv-realEqOfHEq.ndjson }
+  expect "$output" to-contain "Checked 2 theorem(s), 0 axiom assumption(s)"
+done
+
+it "rejects forged reduction with distinct endpoints and an ill-typed major" do
+  run -0 { lucash bin/lanoda.lsh fixtures/eqconv-recDistinctControl.ndjson }
+  expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  local scratch: string = "$(mktemp)"
+  # The control proves transport n m h equals itself. The mutated right endpoint
+  # is n, of the correct Nat type but not definitionally equal to that transport.
+  sed 's/"arg":108,"fn":109/"arg":8,"fn":109/' fixtures/eqconv-recDistinctControl.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "type mismatch"
+  # Now the purported equality major has type Nat instead of Eq n m.
+  sed 's/"body":110,"name":25,"type":76/"body":110,"name":25,"type":1/;s/"body":116,"name":25,"type":76/"body":116,"name":25,"type":1/' fixtures/eqconv-recDistinctControl.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "type mismatch"
+  rm -f "$scratch"
+done
+
+it "does not expose context-dependent Eq conversion in the untyped normalizer" do
+  parse_export fixtures/eqconv-recSelf.ndjson
+  verify 100000 quiet
+  # The exported checked theorem uses constantTransport n n h (expr 110).
+  # Without a typed binder context the ordinary converter stays stuck.
+  run -1 { defeq 110 12 }
+done

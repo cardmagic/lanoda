@@ -1,0 +1,48 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+
+it "checks genuine And.casesOn, And/Iff proof projections and dependent proof records" do
+  run -0 { lucash bin/lanoda.lsh fixtures/proof-proj-andCases.ndjson }
+  expect "$output" to-contain "1 theorem(s), 0 axiom assumption(s)"
+  for theorem in andRight iffForward; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/proof-proj-$theorem.ndjson" }
+    expect "$output" to-contain "2 theorem(s), 0 axiom assumption(s)"
+  done
+  run -0 { lucash bin/lanoda.lsh fixtures/proof-proj-proofRecordSecond.ndjson }
+  expect "$output" to-contain "3 theorem(s), 0 axiom assumption(s)"
+done
+
+it "rejects forged And.rec signatures independently of exporter metadata" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"rhs":40}],"type":32/"rhs":40}],"type":2/' fixtures/proof-proj-andCases.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "wrong generic recursor signature And.rec"
+  rm -f "$scratch"
+done
+
+it "never extracts data from an existential proof" do
+  local scratch: string = "$(mktemp)"
+  cat fixtures/proof-proj-existsIdentity.ndjson > "$scratch"
+  cat >> "$scratch" <<'ROWS'
+{"in":42,"str":{"pre":0,"str":"forgedWitness"}}
+{"ie":140,"proj":{"idx":0,"struct":1,"typeName":1}}
+{"ie":141,"forallE":{"name":4,"type":130,"body":45,"binderInfo":"default"}}
+{"ie":142,"lam":{"name":4,"type":130,"body":140,"binderInfo":"default"}}
+{"def":{"name":42,"type":141,"value":142,"all":[42],"levelParams":[],"safety":"safe","hints":"abbrev"}}
+ROWS
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "unsupported data projection from Prop"
+  # The later field cannot be accessed through a nonproof earlier field,
+  # even if a forged export claims that the final field is a proposition.
+  cat fixtures/proof-proj-existsIdentity.ndjson > "$scratch"
+  cat >> "$scratch" <<'ROWS'
+{"in":42,"str":{"pre":0,"str":"forgedProof"}}
+{"ie":140,"proj":{"idx":1,"struct":1,"typeName":1}}
+{"ie":141,"forallE":{"name":4,"type":130,"body":72,"binderInfo":"default"}}
+{"ie":142,"lam":{"name":4,"type":130,"body":140,"binderInfo":"default"}}
+{"thm":{"name":42,"type":141,"value":142,"all":[42],"levelParams":[]}}
+ROWS
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "unsupported data projection from Prop"
+  rm -f "$scratch"
+done

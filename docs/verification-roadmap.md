@@ -117,8 +117,9 @@ The next blocker was `List.below` (1638), which needs `List.rec`.
 Independently synthesizing nonindexed, always-Type single-family recursor
 signatures and constructor rules (including direct recursion, nonrecursive
 families and empty families) admits this dependency and subsequent
-definitions. No exported rule is trusted. A real export using indexed
-proposition recursor `Nat.le.rec` still fails explicitly.
+definitions. No exported rule is trusted. At that earlier stage, a real
+export using indexed proposition recursor `Nat.le.rec` failed explicitly;
+that gap was resolved by the later indexed-elimination milestone below.
 
 The first actual theorem in the pinned compact export now independently
 checks: `Decidable.reflects_decide` at record 2732. The byte-identical
@@ -184,11 +185,11 @@ through record 3392 (SHA-256 `d8a2136a2f8de30515dd0c0c8d4275801310caef86fdd93127
 | Elapsed seconds | 54.330 | 25.827 |
 | Peak RSS bytes | 26,984,448 | 29,540,352 |
 
-The previously unfinished definition now checks in a standalone prefix
-through record 3575 in 38.895 seconds. The same 3982-record prefix that timed
-out at 120 seconds now reaches a deterministic rejection in 39.241 seconds:
-`Nat.le.brecOn` (record 3798) references the unsupported indexed proposition
-recursor `Nat.le.rec`.
+At the earlier rewrite-cache milestone, the previously unfinished definition
+checked in a standalone prefix through record 3575 in 38.895 seconds. The same 3982-record prefix that timed
+out at 120 seconds reached a deterministic rejection in 39.241 seconds:
+`Nat.le.brecOn` (record 3798) referenced the then-unsupported indexed
+proposition recursor `Nat.le.rec`. The later milestone resolves that gap.
 
 A separate successful fresh prefix through record 3757 verifies 135 declaration
 records, **five dependency theorems** (the additional theorem is `Nat.zero_le`
@@ -197,7 +198,8 @@ at 3631), zero axiom assumptions, 12,853 expressions, 1,394 levels and
 The 221,423-byte prefix has SHA-256
 `567758ea6691c19ed9a3be9c989c3427452ba3f87cb92e308e3d17adab29c3f6`.
 This is still a bounded prefix, not a proof of the five RH/GRH challenge
-statements. Indexed proposition elimination remains the immediate kernel gap.
+statements. Indexed proposition elimination was the next gap at that time;
+the current state is recorded below.
 
 The checked-in genuine Lean 4.34.0 fixtures exercise Eq transport, dependent
 Nat induction, Boolean and natural recursor computation, and quotient
@@ -229,6 +231,39 @@ recursion limit and limited supported constructs prevent a full check today.
 
 ## Acceptance ladder
 
+### Indexed elimination and typed conversion
+
+General checked non-mutual, first-order indexed recursors now independently
+synthesize the dependent motive, indexed constructor minors and direct recursive
+induction hypotheses, including Prop families. Type-valued elimination from
+Prop is constrained by the checked empty/singleton criterion. Typed conversion
+now supports carefully checked proof irrelevance and canonical Eq.rec reduction
+on a neutral proof only after checking its proposition, endpoints and
+reflexivity constructor. The ordinary strict signature comparison remains
+unchanged. This verifies the actual Lean 4.35 compact proof dependency prefix
+through record 6282 (`Nat.lt_of_lt_of_le`): 183 declarations and **17
+dependency theorems**, with
+zero axiom assumptions, 27,567 expressions, 2,178 levels and 389,465 fuel.
+The selected 7,010-record sample (392,633 bytes) has SHA-256
+`4ea0d1ade87f14589e9f42c1f1bdc6b16e44d9edb618988940510e8c597a44d1`.
+The initial run rejected the next declaration, `And.casesOn` (6307),
+at an unsupported projection (178.070 seconds, 44,285,952 bytes peak RSS).
+Checked proof-only projections from exact Prop-valued nonrecursive nonindexed
+singleton families, plus independently synthesized And/Iff recursors, resolve
+that gap. The entire available 7,010-record declaration-complete sample
+now passes: **197 declaration records, 23 dependency theorems, zero axiom
+assumptions**, last theorem `Nat.lt_irrefl`, 30,455 expressions, 2,356
+levels, 448,850 fuel, 216.975 seconds, 45,924,352 bytes peak RSS.
+The next declaration beyond this bounded sample remains unmeasured.
+Strict Nanoda also accepts exactly these bytes; no verification of the
+five target statements is claimed.
+
+The independent [bounded Prelude gate](prelude-gate.md) records the exact
+export digest, native replay result, full accounting and checker verdict.
+The pinned 4.34.0 export is not the 4.35 challenge, and the default safe-root
+export includes the unapproved `sorryAx` declaration. Strict whole-export
+acceptance remains blocked, even beyond unsupported kernel constructs.
+
 Every milestone needs actual exporter-produced positives, independently
 constructed or mutated negatives, deterministic exit status, full strong checks
 and Lest suite. A proof with an unsupported construct should fail, not be skipped.
@@ -247,18 +282,32 @@ and Lest suite. A proof with an unsupported construct should fail, not be skippe
    `Nat.brecOn.go` (1009); independently checked multi-field
    projections advance through `Char` (1613). With independently synthesized
    recursor types and rules such as `List.rec`, the target export prefix probe
-   checks five actual dependency theorems through record 3757; the next gap is
-   indexed proposition recursor `Nat.le.rec`. Recursor minors take constructor
+   checked five actual dependency theorems through record 3757; that earlier gap
+   in indexed proposition recursor `Nat.le.rec` is now resolved. Recursor minors take constructor
    fields then induction hypotheses, in field order;
    do not trust metadata or exported RHS as rules. Exercise real exports and
    adversarial counterfeit rules. Extend prefix
    verification only at declaration boundaries; separately verify a small genuine
-   Mathlib theorem and its complete dependency closure with no unsupported terms.
-3. **Core conversions:** proof irrelevance, function/structure eta, universe
+   Mathlib theorem and its complete dependency closure with no unsupported terms. The current measured
+   progress is 23 dependency theorems through record 7010; larger exports,
+   mutual/nested families and higher-order recursion remain unmeasured or
+   unsupported.
+3. **Core conversions:** extend the conservative checked proof irrelevance and
+   canonical Eq conversion; implement general K, function/structure eta, universe
    equivalence and Lean's literal computations. Cross-check genuine and crafted
    cases against the independent reference kernel. Refuse unknown declarations,
    unsafe constants, malformed DAG references and unapproved axioms.
-4. **Scalable checking:** profile many increasing declaration-closed exports
+4. **Scalable checking:** independently checking the exact 7,010-record
+   MIT prefix takes Nanoda about 0.014 seconds, while Lanoda takes 216.975
+   seconds. These are different implementations and
+   counts (Nanoda expands inductive groups); the wall-clock gap is real.
+   Instrument per-declaration inference, conversion and substitution hits,
+   misses and repeated DAG traversals. Avoid rebuilding application spines,
+   universe maps and constructor telescopes on each comparison by indexing
+   immutable canonical data once upon validated registration. Profile
+   before introducing context-keyed caches; ensure environments and
+   binder depths are represented, budgets bounded, and each acceptance
+   rechecked without oracle shortcuts. Profile increasing declaration-closed exports
    under explicit time/RSS/disk budgets; introduce DAG sharing, safe memoization
    and per-declaration budgets or persistent checked state without skipping any
    checks. Measure peak RSS, elapsed time and checked declaration count. Establish
