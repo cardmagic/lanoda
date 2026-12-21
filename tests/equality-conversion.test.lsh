@@ -11,7 +11,7 @@ it "checks typed canonical Eq transport with a neutral same-endpoint proof" do
   done
 done
 
-it "checks the real dependent HEq-to-Eq theorem with cast" do
+it "checks the real dependent HEq-to-Eq theorem with cast" --timeout 15s do
   run -0 { lucash bin/lanoda.lsh fixtures/eqconv-realEqOfHEq.ndjson }
   expect "$output" to-contain "Checked 2 theorem(s), 0 axiom assumption(s)"
 done
