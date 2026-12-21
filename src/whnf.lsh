@@ -1,6 +1,8 @@
 # typed: strong
 import { spend } from "./budget.lsh"
 import { instantiate, node, substitute } from "./expr.lsh"
+import { recursor_major, reduce_recursor } from "./recursors.lsh"
+import { quotient_major, reduce_quotient } from "./quotient.lsh"
 
 declare -ga definitions parameters signatures names
 declare -gi resultId
@@ -51,6 +53,24 @@ export function whnf(index: number): boolean {
           else
             node app "$resultId" "$right"
           fi
+          local candidate: number = "$resultId"
+          if recursor_major "$candidate"; then
+            whnf "$resultId"
+            if reduce_recursor "$candidate" "$resultId"; then
+              current="$resultId"
+              continue
+            fi
+          fi
+          if quotient_major "$candidate"; then
+            whnf "$resultId"
+            if reduce_quotient "$candidate" "$resultId"; then
+              current="$resultId"
+              continue
+            fi
+          fi
+          # A neutral major is stuck, not an opportunity to trust a supplied
+          # rewrite rule. Retain the checked application unchanged.
+          resultId="$candidate"
           return 0
         fi
         substitute "${second[resultId]}" "$right"

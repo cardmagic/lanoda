@@ -85,7 +85,7 @@ function check_signature(name: string, type_id: number, universe_ids: string): b
 
 # These synthetic trees independently encode the exact three Lean signatures,
 # without registering their dependencies in the proof environment. Real export
-# tests also check admitted axioms, and reject unsupported quotient records.
+# tests also check admitted axioms and canonical quotient primitives.
 it "recognizes every exact whitelist signature with an alpha-renamed universe" do
   run -0 { check_signature propext 13 "" }
   run -0 { check_signature Classical.choice 18 "1" }

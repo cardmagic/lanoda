@@ -1,0 +1,29 @@
+#!/usr/bin/env lucash
+# typed: strong
+needs lucash ">=0.5"
+import { parse_export } from "../src/parser.lsh"
+import { verify } from "../src/tc.lsh"
+
+declare -ga kind levelKind names declarations
+declare -gi remaining
+
+if (( $# < 1 || $# > 2 )); then
+  echo 'Usage: lucash scripts/measure-export.lsh FILE [FUEL]' >&2
+  exit 2
+fi
+
+function measure(path: string, fuel: string): boolean {
+  if [[ ! "$fuel" =~ ^[1-9][0-9]{0,5}$ ]]; then
+    echo 'Expected a positive fuel limit up to 999999' >&2
+    exit 2
+  fi
+
+  parse_export "$path"
+  local inputExpressions: number = "${#kind[@]}"
+  local inputLevels: number = "${#levelKind[@]}"
+  printf 'Parsed: %s names, %s expressions, %s levels, %s declaration records\n' "${#names[@]}" "$inputExpressions" "$inputLevels" "${#declarations[@]}"
+  verify "$fuel" quiet
+  printf 'Verified: %s expressions (+%s), %s levels (+%s), %s fuel used\n' "${#kind[@]}" "$(( ${#kind[@]} - inputExpressions ))" "${#levelKind[@]}" "$(( ${#levelKind[@]} - inputLevels ))" "$(( fuel - remaining ))"
+}
+
+measure "$1" "${2:-50000}"

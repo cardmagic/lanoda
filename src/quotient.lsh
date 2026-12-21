@@ -1,0 +1,155 @@
+# typed: strong
+import { reject } from "./errors.lsh"
+import { spend } from "./budget.lsh"
+import { node } from "./expr.lsh"
+import { equal_levels } from "./levels.lsh"
+
+declare -ga quotientTokens signatures parameters
+declare -gi quotientStage resultId
+
+# The four primitive signatures from Lean 4.34.0 Init/Prelude.lean's
+# init_quot. Compare structure (de Bruijn indices), not supplied proof text.
+# The two declared level names are independently alpha-renamed to u and v.
+# Computation rules are fixed below; export data never supplies rewrites.
+function quotient_level(index: number, u: string, v: string): boolean {
+  spend
+  case "${levelKind[index]}" in
+    zero) quotientTokens+=(0) ;;
+    param)
+      if [[ "${levelLeft[index]}" == "$u" ]]; then
+        quotientTokens+=(u)
+      elif [[ -n "$v" && "${levelLeft[index]}" == "$v" ]]; then
+        quotientTokens+=(v)
+      else
+        reject "wrong quotient universe"
+      fi
+      ;;
+    *) reject "wrong quotient universe" ;;
+  esac
+}
+
+function quotient_shape(index: number, u: string, v: string): boolean {
+  spend
+  (( ${#quotientTokens[@]} < 160 )) || reject "oversized quotient signature"
+  local left: number = "${first[index]}"
+  quotientTokens+=("${kind[index]}")
+  case "${kind[index]}" in
+    sort) quotient_level "$left" "$u" "$v" ;;
+    bvar) quotientTokens+=("$left") ;;
+    const)
+      quotientTokens+=("${names[left]}")
+      local levels: string = "${second[index]}"
+      [[ "$levels" =~ ^[0-9]+$ ]] || reject "wrong quotient universe arity"
+      quotient_level "$levels" "$u" "$v"
+      ;;
+    forallE|app)
+      quotient_shape "$left" "$u" "$v"
+      quotient_shape "${second[index]}" "$u" "$v"
+      ;;
+    *) reject "invalid quotient signature expression" ;;
+  esac
+}
+
+export function register_quotient(entry: Record<string, unknown>): boolean {
+  local identifier: number = "${entry[name]}"
+  local name: string = "${names[identifier]}"
+  local params: number[] = "${entry[levelParams]}"
+  local u: string = "${params[0]}"
+  local v: string = ""
+  local expected: string = ""
+  local parameterCount: number = 1
+  local requiredKind: string = ""
+  case "$quotientStage:$name" in
+    0:Quot)
+      requiredKind=type
+      expected="forallE sort u forallE forallE bvar 0 forallE bvar 1 sort 0 sort u"
+      ;;
+    1:Quot.mk)
+      requiredKind=ctor
+      expected="forallE sort u forallE forallE bvar 0 forallE bvar 1 sort 0 forallE bvar 1 app app const Quot u bvar 2 bvar 1"
+      ;;
+    2:Quot.lift)
+      requiredKind=lift
+      parameterCount=2
+      v="${params[1]}"
+      expected="forallE sort u forallE forallE bvar 0 forallE bvar 1 sort 0 forallE sort v forallE forallE bvar 2 bvar 1 forallE forallE bvar 3 forallE bvar 4 forallE app app bvar 4 bvar 1 bvar 0 app app app const Eq v bvar 4 app bvar 3 bvar 2 app bvar 3 bvar 1 forallE app app const Quot u bvar 4 bvar 3 bvar 3"
+      ;;
+    3:Quot.ind)
+      requiredKind=ind
+      expected="forallE sort u forallE forallE bvar 0 forallE bvar 1 sort 0 forallE forallE app app const Quot u bvar 1 bvar 0 sort 0 forallE forallE bvar 2 app bvar 1 app app app const Quot.mk u bvar 3 bvar 2 bvar 0 forallE app app const Quot u bvar 3 bvar 2 app bvar 2 bvar 0"
+      ;;
+    *) reject "unexpected quotient declaration $name" ;;
+  esac
+  [[ "${entry[kind]}" == "$requiredKind" && -z "${signatures[identifier]}" ]] || reject "invalid quotient declaration $name"
+  [[ "${#params[@]}" == "$parameterCount" && "$u" =~ ^[1-9][0-9]*$ ]] || reject "wrong universe parameters for quotient $name"
+  if (( parameterCount == 2 )); then
+    [[ "$v" =~ ^[1-9][0-9]*$ && "$u" != "$v" ]] || reject "wrong universe parameters for quotient $name"
+  fi
+  local eq: string = "${nameIds[Eq]}"
+  [[ -n "$eq" && -n "${signatures[eq]}" ]] || reject "quotient requires validated Eq"
+  quotientTokens=()
+  quotient_shape "${entry[type]}" "$u" "$v"
+  [[ "${quotientTokens[*]}" == "$expected" ]] || reject "wrong signature for quotient $name"
+  signatures[identifier]="${entry[type]}"
+  parameters[identifier]="${params[*]}"
+  quotientStage=$((quotientStage+1))
+}
+
+# Recognize precisely saturated, kernel-registered eliminators. An extra
+# argument is handled by ordinary application normalization outside this rule.
+function quotient_head(application: number): boolean {
+  (( quotientStage == 4 )) || return 1
+  local spine: number = "$application"
+  for slot in 1 2 3 4 5; do
+    spend
+    [[ "${kind[spine]}" == app ]] || return 1
+    spine="${first[spine]}"
+  done
+  local elim: string = Quot.ind
+  if [[ "${kind[spine]}" == app ]]; then
+    elim=Quot.lift
+    spine="${first[spine]}"
+  fi
+  [[ "${kind[spine]}" == const ]] || return 1
+  local identifier: number = "${first[spine]}"
+  [[ "${names[identifier]}" == "$elim" && -n "${signatures[identifier]}" ]] || return 1
+  if [[ "$elim" == Quot.lift ]]; then
+    [[ "${second[spine]}" =~ ^[0-9]+[[:space:]][0-9]+$ && "${parameters[identifier]}" =~ ^[0-9]+[[:space:]][0-9]+$ ]] || return 1
+  else
+    [[ "${second[spine]}" =~ ^[0-9]+$ && "${parameters[identifier]}" =~ ^[0-9]+$ ]] || return 1
+  fi
+  resultId="$spine"
+}
+
+export function quotient_major(application: number): boolean {
+  quotient_head "$application" || return 1
+  resultId="${second[application]}"
+}
+
+# These standard iota reductions apply to independently type-checked
+# applications only. The kernel checks that the constructor's α and relation
+# agree with the eliminator's through the type of the major premise. Check
+# exact constructor and eliminator arities and their element universe here;
+# a neutral major remains stuck even when the export names a quotient.
+export function reduce_quotient(application: number, major: number): boolean {
+  quotient_head "$application" || return 1
+  local eliminator: number = "$resultId"
+  local identifier: number = "${first[eliminator]}"
+  local universe: string = "${second[eliminator]}"
+  universe="${universe%% *}"
+  local spine: number = "$major"
+  for slot in 1 2 3; do
+    spend
+    [[ "${kind[spine]}" == app ]] || return 1
+    spine="${first[spine]}"
+  done
+  [[ "${kind[spine]}" == const ]] || return 1
+  local constructor: number = "${first[spine]}"
+  [[ "${names[constructor]}" == Quot.mk && -n "${signatures[constructor]}" && "${parameters[constructor]}" =~ ^[0-9]+$ && "${second[spine]}" =~ ^[0-9]+$ ]] || return 1
+  equal_levels "$universe" "${second[spine]}" || return 1
+  local prefix: number = "${first[application]}"
+  if [[ "${names[identifier]}" == Quot.lift ]]; then
+    prefix="${first[prefix]}"
+  fi
+  node app "${second[prefix]}" "${second[major]}"
+}

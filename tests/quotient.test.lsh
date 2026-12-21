@@ -1,0 +1,94 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+import { parse_export } from "../src/parser.lsh"
+import { verify } from "../src/tc.lsh"
+import { quotient_major, reduce_quotient } from "../src/quotient.lsh"
+import { node } from "../src/expr.lsh"
+
+function reject_quot_edit(change: string, reason: string): boolean {
+  local scratch: string = "$(mktemp)"
+  sed "$change" fixtures/audit-quotientSound.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  rm -f "$scratch"
+  expect "$stderr" to-contain "$reason"
+}
+
+it "rejects all four wrong kernel quotient signatures" do
+  reject_quot_edit '/"quot":{"kind":"type"/s/"type":43/"type":17/' "wrong signature for quotient Quot"
+  reject_quot_edit '/"quot":{"kind":"ctor"/s/"type":49/"type":43/' "wrong signature for quotient Quot.mk"
+  reject_quot_edit '/"quot":{"kind":"lift"/s/"type":69/"type":49/' "wrong signature for quotient Quot.lift"
+  reject_quot_edit '/"quot":{"kind":"ind"/s/"type":86/"type":43/' "wrong signature for quotient Quot.ind"
+  reject_quot_edit '/"axiom"/s/"type":101/"type":43/' "wrong signature for axiom Quot.sound"
+done
+
+it "rejects wrong quotient declaration kind, order or identity" do
+  reject_quot_edit '/"quot":{"kind":"type"/s/"kind":"type"/"kind":"ctor"/' "invalid quotient declaration Quot"
+  reject_quot_edit '/"quot":{"kind":"type"/d' "unexpected quotient declaration Quot.mk"
+  reject_quot_edit '/"quot":{"kind":"ctor"/s/"name":17/"name":15/' "unexpected quotient declaration Quot"
+  reject_quot_edit '/"quot":{"kind":"ind"/p' "unexpected quotient declaration Quot.ind"
+  reject_quot_edit '/"quot":{"kind":"ind"/d' "incomplete quotient package"
+  reject_quot_edit '/"quot"/d' "Quot.sound requires the complete quotient package"
+done
+
+it "rejects missing and swapped or duplicate quotient universes" do
+  reject_quot_edit '/"quot":{"kind":"type"/s/"levelParams":\[11\]/"levelParams":[]/' "wrong universe parameters"
+  reject_quot_edit '/"quot":{"kind":"lift"/s/"levelParams":\[11,19\]/"levelParams":[11,11]/' "wrong universe parameters"
+  reject_quot_edit '/"quot":{"kind":"lift"/s/"levelParams":\[11,19\]/"levelParams":[19,11]/' "wrong signature for quotient Quot.lift"
+  reject_quot_edit '/"quot":{"kind":"lift"/s/"levelParams":\[11,19\]/"levelParams":[11,19,2]/' "wrong universe parameters"
+done
+
+it "rejects an incomplete quotient package even at end of input" do
+  local scratch: string = "$(mktemp)"
+  awk '{print} /^\{"quot":\{"kind":"type"/{exit}' fixtures/audit-quotientSound.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  rm -f "$scratch"
+  expect "$stderr" to-contain "incomplete quotient package"
+done
+
+it "requires the canonical Eq declaration for quotient primitives" do
+  reject_quot_edit '/"inductive"/d' "quotient requires validated Eq"
+done
+
+it "checks actual Lean quotient eliminator beta rules" do
+  for theorem in quotientLiftBeta quotientIndBeta; do
+    run -0 { lucash bin/lanoda.lsh --verbose "fixtures/quot-$theorem.ndjson" }
+    expect "$output" to-contain "Checked thm $theorem"
+    expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+function try_quotient_reduction(which: string): boolean {
+  parse_export fixtures/quot-quotientLiftBeta.ndjson
+  verify 50000 ""
+  case "$which" in
+    partial) quotient_major 105 ;;
+    constructor) quotient_major 108 ;;
+    neutral) reduce_quotient 109 1 ;;
+    partial-major) reduce_quotient 109 107 ;;
+    wrong-universe)
+      # Create a deliberately ill-typed constructor at v rather than u. The
+      # reducer must still refuse it even if called directly on such a node.
+      declare -i resultId
+      node const 17 "3"
+      node app "$resultId" 100
+      node app "$resultId" 26
+      node app "$resultId" 1
+      reduce_quotient 109 "$resultId"
+      ;;
+    *) return 2 ;;
+  esac
+}
+
+it "does not reduce partial applications or noncanonical major premises" do
+  for invalid in partial constructor neutral partial-major wrong-universe; do
+    run -1 { try_quotient_reduction "$invalid" }
+  done
+done
+
+it "rejects a lift on a constructor for an ill-typed relation before reduction" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"arg":26,"fn":106/"arg":1,"fn":106/' fixtures/quot-quotientLiftBeta.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  rm -f "$scratch"
+  expect "$stderr" to-contain "type mismatch"
+done

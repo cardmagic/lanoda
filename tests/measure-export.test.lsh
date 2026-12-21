@@ -1,0 +1,19 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+
+it "measures actual accepted export without obscuring its theorem count" do
+  run -0 { lucash scripts/measure-export.lsh fixtures/eq_refl.ndjson }
+  expect "$output" to-contain "Parsed: 17 names, 53 expressions, 3 levels, 2 declaration records"
+  expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  expect "$output" to-contain "Verified:"
+  expect "$output" to-contain "fuel used"
+done
+
+it "fails on a rejected proof and a too-small fuel limit" do
+  run -1 { lucash scripts/measure-export.lsh fixtures/broken.ndjson }
+  expect "$stderr" to-contain "unbound variable"
+  run -1 { lucash scripts/measure-export.lsh fixtures/eq_refl.ndjson 1 }
+  expect "$stderr" to-contain "fuel exhausted"
+  run -2 { lucash scripts/measure-export.lsh fixtures/eq_refl.ndjson 1000000 }
+  expect "$stderr" to-contain "positive fuel limit"
+done

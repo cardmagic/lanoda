@@ -59,3 +59,21 @@ it "lifts and substitutes the receiver of a projection, not its name" do
   expect "${kind[${first[resultId]}]}" to-be sort
   expect "${second[resultId]}" to-be 23
 done
+
+it "reuses unchanged DAG nodes under lift and substitution" do
+  node sort 0
+  local domain: number = "$resultId"
+  node bvar 0
+  local variable: number = "$resultId"
+  node lam "$domain" "$variable"
+  local lambda: number = "$resultId"
+  node app "$lambda" "$lambda"
+  local shared: number = "$resultId"
+  local before: number = "${#kind[@]}"
+  lift "$shared" 7
+  expect "$resultId" to-be "$shared"
+  expect "${#kind[@]}" to-be "$before"
+  substitute "$shared" "$domain"
+  expect "$resultId" to-be "$shared"
+  expect "${#kind[@]}" to-be "$before"
+done

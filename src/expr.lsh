@@ -37,6 +37,10 @@ function rewrite_variable(index: number, operation: string, cutoff: number, valu
 function specialize(index: number, parameters: string, arguments: string): boolean {
   if [[ "${kind[index]}" == sort ]]; then
     instantiate_level "${first[index]}" "$parameters" "$arguments"
+    if [[ "$resultId" == "${first[index]}" ]]; then
+      resultId="$index"
+      return 0
+    fi
     node sort "$resultId"
     return
   fi
@@ -46,6 +50,10 @@ function specialize(index: number, parameters: string, arguments: string): boole
     instantiate_level "$universe" "$parameters" "$arguments"
     after+=("$resultId")
   done
+  if [[ "${after[*]}" == "${second[index]}" ]]; then
+    resultId="$index"
+    return 0
+  fi
   node const "${first[index]}" "${after[*]}"
 }
 
@@ -71,6 +79,10 @@ function rewrite(index: number, operation: string, cutoff: number, value: string
   rewrite "${first[index]}" "$operation" "$cutoff" "$value" "$arguments"
   local left: number = "$resultId"
   if [[ "$tag" == proj ]]; then
+    if [[ "$left" == "${first[index]}" ]]; then
+      resultId="$index"
+      return 0
+    fi
     node proj "$left" "${second[index]}"
     return
   fi
@@ -82,6 +94,12 @@ function rewrite(index: number, operation: string, cutoff: number, value: string
   local depth: number = "$cutoff"
   [[ "$tag" == app ]] || depth=$((cutoff+1))
   rewrite "${second[index]}" "$operation" "$depth" "$value" "$arguments"
+  # The export is a DAG, not a tree. Retain an existing node when none of
+  # its children changed; allocating copies would amplify shared subterms.
+  if [[ "$left" == "${first[index]}" && "$resultId" == "${second[index]}" && "$extra" == "${third[index]}" ]]; then
+    resultId="$index"
+    return 0
+  fi
   node "$tag" "$left" "$resultId" "$extra"
 }
 
