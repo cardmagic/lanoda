@@ -9,6 +9,26 @@ natural numerals and a small set of Prelude inductives. The checked-in real
 exports range from 1.3 to 11.3 KB. This experimental subset cannot check full
 Mathlib or multi-GB exports.
 
+## Run without a checkout
+
+With Lucash 0.5 or newer installed, use `lvx` to run the released checker
+without cloning the repository. Download a small real Lean export and check it:
+
+```sh
+curl -fsSLo example.ndjson https://raw.githubusercontent.com/lucash-org/lanoda/v0.1.0/fixtures/eq_refl.ndjson
+lvx gh:lucash-org/lanoda@0.1.0 --file example.ndjson
+```
+
+Expected output:
+
+```text
+Checked 1 theorem(s), 0 axiom assumption(s)
+```
+
+The version is pinned. The first run fetches and checks the package against
+Lucash's checksum log; subsequent runs can use the cached package. Pass your
+own export path in place of `example.ndjson`.
+
 ## Run from a checkout
 
 Use Lucash 0.5.0. Check that `lucash`, `lsc`, `lv` and `lvx` on your PATH come
@@ -21,7 +41,7 @@ lv run bin/lanoda.lsh --file fixtures/nat.ndjson --verbose
 ```
 
 `lv sync` installs the locked test dependency, [lest](https://github.com/lucash-org/lest).
-The CLI also runs directly from the checkout. The package has no published tag.
+The CLI also runs directly from the checkout, including unreleased changes.
 Lucash 0.5 reads `lucash.toml`. The accompanying `lucash.json` mirrors the entry points.
 
 ```console
