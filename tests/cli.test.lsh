@@ -42,9 +42,15 @@ it "charges fuel for unused universe parameters" do
 {"ie":1,"sort":1}
 {"def":{"name":1,"levelParams":[2,3,4,5],"type":1,"value":0,"safety":"safe","all":[1],"hints":"abbrev"}}
 ROWS
-  run -0 { lucash bin/lanoda.lsh "$scratch" }
-  run { lucash bin/lanoda.lsh --fuel 3 "$scratch" }
-  rm -f "$scratch"
+  local control: string = "$(mktemp)"
+  sed 's/"levelParams":\[2,3,4,5\]/"levelParams":[]/' "$scratch" > "$control"
+  # The same body needs 15 units without parameters and 19 with all four.
+  # At 18 the control passes; missing even one parameter charge would let
+  # the second run pass too, so this catches the fuel-accounting regression.
+  run -0 { lucash bin/lanoda.lsh --fuel 18 "$control" }
+  run -0 { lucash bin/lanoda.lsh --fuel 19 "$scratch" }
+  run { lucash bin/lanoda.lsh --fuel 18 "$scratch" }
+  rm -f "$scratch" "$control"
   expect "$status" to-be 1
   expect "$stderr" to-contain "fuel exhausted"
 done
