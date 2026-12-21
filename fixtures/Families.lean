@@ -36,3 +36,6 @@ structure DependentFields where
   value : α
 
 theorem dependentFieldsIdentity (t : DependentFields) : t = t := rfl
+
+inductive EmptyType : Type
+theorem emptyTypeIdentity (t : EmptyType) : t = t := rfl

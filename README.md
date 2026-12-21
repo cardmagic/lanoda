@@ -88,8 +88,8 @@ including malformed JSON.
   built-in checked constructor reductions; exporter-provided rewrite rules
   are ignored. `Eq.ndrec` works as an ordinary checked definition.
 * Nonindexed, non-mutual Type-valued inductive families are checked independently
-  of their names, including multiple constructors and direct, uniform recursive
-  fields such as a list tail or tree child. The checker independently verifies
+  of their names, including empty families, multiple constructors and direct,
+  uniform recursive fields such as a list tail or tree child. The checker independently verifies
   each constructor's parameter telescope, field domains and universe bounds,
   exact constructor result and group identities before registering the family.
   Fields may depend on original parameters, but not previous fields; a recursive

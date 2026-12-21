@@ -33,7 +33,7 @@ it "rejects a forged negative occurrence independently of export metadata" do
 {"inductive":{"types":[{"all":[1],"ctors":[2],"isUnsafe":false,"levelParams":[],"name":1,"type":0,"isRec":false,"isReflexive":false,"numIndices":0,"numNested":0,"numParams":0}],"ctors":[{"cidx":0,"induct":1,"isUnsafe":false,"levelParams":[],"name":2,"type":3,"numFields":1,"numParams":0}],"recs":[]}}
 ROWS
   run -1 { lucash bin/lanoda.lsh "$scratch" }
-  expect "$stderr" to-contain "unknown constant Bad"
+  expect "$stderr" to-contain "unsupported recursive occurrence Bad"
   rm -f "$scratch"
 done
 
@@ -45,5 +45,16 @@ it "rejects constructor result indices and duplicate constructor identities" do
   sed 's/"levelParams":\[11\],"name":17,"numFields":2/"levelParams":[11],"name":16,"numFields":2/; s/"ctors":\[16,17\]/"ctors":[16,16]/' fixtures/family-treeConstructor.ndjson > "$scratch"
   run -1 { lucash bin/lanoda.lsh "$scratch" }
   expect "$stderr" to-contain "repeated structure identifier AuditTree"
+  rm -f "$scratch"
+done
+
+
+it "checks an empty Type-valued family and rejects a forged recursive flag" do
+  run -0 { lucash bin/lanoda.lsh fixtures/family-emptyTypeIdentity.ndjson }
+  expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  local scratch: string = "$(mktemp)"
+  sed 's/"ctors":\[\],"isRec":false/"ctors":[],"isRec":true/' fixtures/family-emptyTypeIdentity.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "structure recursion metadata mismatch EmptyType"
   rm -f "$scratch"
 done

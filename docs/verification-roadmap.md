@@ -121,7 +121,7 @@ and Lest suite. A proof with an unsupported construct should fail, not be skippe
    generated eliminator signatures/rules. Implement general checked projections,
    termination/recursors and dependent transport. Checked one-field structures
    (`Zero`, `Add`, `HAdd`, `NSMul`) advance the actual prefix through 454. Next is
-   general strictly-positive nonindexed `List`, now checked through record 572
+   direct-recursive, nonindexed Type-valued `List`, now checked through record 572
    together with `Array` and `LT`. Next: indexed `Nat.le`, multi-field dependent
    `Fin`, and independently synthesized recursor types and rules. Recursor
    minors take constructor fields then induction hypotheses, in field order;

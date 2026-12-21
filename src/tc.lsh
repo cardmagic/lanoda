@@ -194,28 +194,36 @@ function family_application(expression: number, identifier: number, count: numbe
 
 # Conservative first-order fields may depend on original parameters but
 # not on previous fields. Account for binders introduced inside the field.
-function independent_field(expression: number, fields: number, cutoff: number): boolean {
+function independent_field(expression: number, fields: number, cutoff: number, familyIdentifier: number): boolean {
   spend
   case "${kind[expression]}" in
     bvar)
       local variable: number = "${first[expression]}"
       (( variable < cutoff || variable >= cutoff+fields ))
       ;;
-    const|sort|natVal) return 0 ;;
+    const)
+      [[ "${first[expression]}" != "$familyIdentifier" ]] ||
+        reject "unsupported recursive occurrence ${names[familyIdentifier]} (only direct self fields are supported)"
+      ;;
+    sort|natVal) return 0 ;;
     app)
-      independent_field "${first[expression]}" "$fields" "$cutoff" &&
-      independent_field "${second[expression]}" "$fields" "$cutoff"
+      independent_field "${first[expression]}" "$fields" "$cutoff" "$familyIdentifier" &&
+      independent_field "${second[expression]}" "$fields" "$cutoff" "$familyIdentifier"
       ;;
     forallE|lam)
-      independent_field "${first[expression]}" "$fields" "$cutoff" &&
-      independent_field "${second[expression]}" "$fields" "$((cutoff+1))"
+      independent_field "${first[expression]}" "$fields" "$cutoff" "$familyIdentifier" &&
+      independent_field "${second[expression]}" "$fields" "$((cutoff+1))" "$familyIdentifier"
       ;;
     letE)
-      independent_field "${first[expression]}" "$fields" "$cutoff" &&
-      independent_field "${third[expression]}" "$fields" "$cutoff" &&
-      independent_field "${second[expression]}" "$fields" "$((cutoff+1))"
+      independent_field "${first[expression]}" "$fields" "$cutoff" "$familyIdentifier" &&
+      independent_field "${third[expression]}" "$fields" "$cutoff" "$familyIdentifier" &&
+      independent_field "${second[expression]}" "$fields" "$((cutoff+1))" "$familyIdentifier"
       ;;
-    proj) independent_field "${first[expression]}" "$fields" "$cutoff" ;;
+    proj)
+      [[ "${second[expression]}" != "$familyIdentifier" ]] ||
+        reject "unsupported recursive occurrence ${names[familyIdentifier]} (only direct self fields are supported)"
+      independent_field "${first[expression]}" "$fields" "$cutoff" "$familyIdentifier"
+      ;;
     *) return 1 ;;
   esac
 }
@@ -237,8 +245,7 @@ function register_family(payload: string): boolean {
     reject "unsupported inductive $name (expected a nonindexed first-order family)"
   local all: number[] = "${base[all]}"
   local declaredConstructors: number[] = "${base[ctors]}"
-  [[ "${all[*]}" == "$identifier" && "${#declaredConstructors[@]}" == "${#constructors[@]}" &&
-     "${#constructors[@]}" != 0 ]] || reject "invalid structure group identities $name"
+  [[ "${all[*]}" == "$identifier" && "${#declaredConstructors[@]}" == "${#constructors[@]}" ]] || reject "invalid structure group identities $name"
   (( ${#constructors[@]} <= 99 )) || reject "too many constructors $name"
 
   local universes: number[] = "${base[levelParams]}"
@@ -302,7 +309,7 @@ function register_family(payload: string): boolean {
         # validated and the exact family has the checked sort.
         recursiveFamily=true
       else
-        independent_field "$fieldDomain" "$fields" 0 || reject "unsupported dependent field $name"
+        independent_field "$fieldDomain" "$fields" 0 "$identifier" || reject "unsupported dependent field $name"
         infer_sort "$fieldDomain" "$((count+fields))"
         level_bound "$resultId" "$structureSort" || reject "structure field universe too large $name"
       fi
