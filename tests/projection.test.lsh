@@ -98,8 +98,11 @@ function test_ofnat_projection(mode: string): boolean {
 
 it "reduces only saturated canonical OfNat applications with the required universe" do
   run -0 { test_ofnat_projection reduce }
-  run -0 { test_ofnat_projection scoped-universe }
   for mode in partial extra wrong-universe; do
     run -1 { test_ofnat_projection "$mode" }
   done
+done
+
+it "preserves the caller's universe variable during projection reduction" do
+  run -0 { test_ofnat_projection scoped-universe }
 done
