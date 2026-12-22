@@ -59,6 +59,13 @@ $ echo $?
 
 Pass one path, optionally with `--file`. Use `--verbose` for declaration names
 and `--fuel N` to limit kernel work (default 50,000, maximum 999,999).
+For explicitly budgeted larger experiments, `--total-fuel N` (maximum
+999,999,999,999) and `--per-declaration-fuel N` (maximum 999,999) must be
+provided together instead of `--fuel`. Each declaration receives the lesser
+of its local cap and the remaining total; neither cap resets accumulated
+work. This does not bypass any proof rules, recursion guard or unsupported
+construct. The parser still retains the export in memory, so enforce separate
+wall-time and memory limits when experimenting on large files.
 The parser reads the export into memory before this budget starts.
 Exit 0 means the supported declarations passed. Check the theorem and
 assumption counts. An export containing only definitions can pass with zero
@@ -437,7 +444,10 @@ The compact JSON contains the selected input digest and format metadata, last
 completed and first unfinished declarations, theorem and axiom counts, retained
 DAG sizes, fuel, elapsed seconds, peak RSS, and rejection reason. Bounds are
 explicit (default 10,000 input records and 2 MiB; opt-in max 100,000 records
-and 8 MiB, plus hard caps of 999,999 fuel and 300 seconds).
+and 8 MiB, plus a default hard cap of 999,999 fuel and 300 seconds).
+The optional diagnostic `--per-declaration-fuel N` enables an explicit
+larger `--fuel` total up to 999,999,999,999, preserving the same cumulative
+trace accounting and the 300-second timeout cap.
 A nonzero exit status remains a failure. The report is diagnostic evidence
 only: no saved checkpoint or JSON record bypasses independent checking.
 The optional [bounded Prelude gate](docs/prelude-gate.md) separately measures

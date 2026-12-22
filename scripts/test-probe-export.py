@@ -133,6 +133,20 @@ class ProbeTest(unittest.TestCase):
         self.assertIn("fuel exhausted", report["reason"])
         self.assertIsNone(report["last_completed"])
 
+    def test_explicit_per_declaration_budget_preserves_cumulative_trace(self):
+        code, control = self.probe("eq_refl.ndjson")
+        self.assertEqual(code, 0, control)
+        code, report = self.probe("eq_refl.ndjson", "--fuel", "1000000",
+                                  "--per-declaration-fuel", "999999")
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["input"]["per_declaration_fuel_limit"], 999999)
+        self.assertEqual(report["last_completed"], control["last_completed"])
+        code, report = self.probe("eq_refl.ndjson", "--fuel", "1000000",
+                                  "--per-declaration-fuel", "1")
+        self.assertEqual(code, 1)
+        self.assertIn("fuel exhausted", report["reason"])
+        self.assertIsNone(report["last_completed"])
+
     def test_timeout_retains_partial_trace(self):
         with tempfile.TemporaryDirectory() as directory:
             fake = Path(directory) / "lucash"

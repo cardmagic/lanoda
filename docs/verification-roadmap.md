@@ -72,6 +72,40 @@ validated `propext`. The next rejection is unsupported `Acc` at record
 19,271. The selected candidate retains 179,874 fuel, versus 135,660
 for universe-only optimization.
 
+In a separate same-input benchmark of the SHA-256-pinned 7,010-record
+prefix, cache entries containing only successful closed-expression inference
+judgments (fixed universe scope and declaration epoch, strict conversion
+tracked separately) preserve 197 checked declarations, 23 theorems and zero
+axioms. Merged #17 spent 231,735 fuel (112.44 seconds), versus 220,141
+(108.38 seconds) with the closed-inference cache, a 5.0% reduction in
+kernel fuel. Timing was collected in separate processes while other jobs
+shared the Mac, so it is not a controlled speedup measurement. Peak RSS was
+56,164,352 and 56,082,432 bytes, respectively. This is a modest optimization,
+not the orders-of-magnitude acceleration required for the full export.
+The selected exact-context variant additionally keys completed open-term
+inference by an exact, depth-bounded prefix of all binder type IDs, within
+the same fixed declaration/strict-mode epoch. On the 19,841-record sample,
+it preserves the exact same 522-declaration/109-theorem frontier and `Acc`
+rejection, with 96,654 expression and 987 level nodes. It spends 706,644
+fuel instead of #17's 820,125 (13.84% less); wall elapsed 341.65 vs 394.82s
+again reflects overlapping workloads, not a controlled timing result.
+
+The optional [packed arena experiment](../benchmarks/packed-arena/README.md)
+independently reproduces every structural metadata row and 1,500 real DAG
+lift queries (including all generated node records) on the same 19,841-row
+sample, with native metadata throughput measured up to 100 MiB. It does
+not replace or run the kernel and its timing is not a full-proof speedup.
+The experiment identifies the need for a stateful, batch-capable Lucash
+extension ABI before using Wasm to accelerate these operations.
+
+An explicitly enabled combined total and per-declaration fuel mode now
+sets each local budget to the lesser of its cap and the remaining total,
+without changing the defaults or the recursion guard. The diagnostic driver
+continues to report total fuel consumption instead of a renewed local
+allowance. This makes future larger experiments possible under auditable
+caps, but it does not make the 5 GB artifact memory-safe to load or change
+whether the kernel accepts any given proof.
+
 The larger file is NOT accepted, and none of the five named challenge
 statements have been verified. This is measured kernel work on the same
 bytes, not a controlled timing comparison or an estimate of percentage

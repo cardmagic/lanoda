@@ -1,0 +1,30 @@
+# typed: strong
+import { parse_export } from "../../src/parser.lsh"
+import { lift_at } from "../../src/expr.lsh"
+import { reset_fuel } from "../../src/budget.lsh"
+declare -ga kind first second third freeDepth exprHasParams
+declare -gi nextExprId resultId
+var mode: string = "$1"
+var path: string = "$2"
+parse_export "$path"
+var inputCount: number = "$nextExprId"
+if [[ "$mode" == metadata ]]; then
+  var position: number = 0
+  for ((position=0; position<inputCount; position++)); do
+    printf '%s\t%s\n' "${freeDepth[position]}" "${exprHasParams[position]}"
+  done
+else
+  reset_fuel 10000000
+  var query: string = "$3"
+  var index: string = ""
+  var cutoff: string = ""
+  var amount: string = ""
+  while read -r index cutoff amount; do
+    lift_at "$index" "$cutoff" "$amount"
+    printf 'result\t%s\n' "$resultId"
+  done < "$query"
+  var position: number = "$inputCount"
+  for ((position=inputCount; position<nextExprId; position++)); do
+    printf 'node\t%s\t%s\t%s\t%s\t%s\t%s\n' "${kind[position]}" "${first[position]}" "${second[position]}" "${third[position]}" "${freeDepth[position]}" "${exprHasParams[position]}"
+  done
+fi

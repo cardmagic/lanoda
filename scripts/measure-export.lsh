@@ -7,34 +7,55 @@ import { verify } from "../src/tc.lsh"
 declare -ga kind levelKind names declarations
 declare -gi remaining
 
-if (( $# < 1 || $# > 3 )) || { (( $# == 3 )) && [[ "$3" != --trace || "$2" == --trace ]]; }; then
-  echo 'Usage: lucash scripts/measure-export.lsh FILE [FUEL] [--trace]' >&2
+function usage(): boolean {
+  echo 'Usage: lucash scripts/measure-export.lsh FILE [FUEL] [--trace] [--per-declaration-fuel N]' >&2
   exit 2
-fi
+}
 
-function measure(path: string, fuel: string, verbosity: string): boolean {
-  if [[ ! "$fuel" =~ ^[1-9][0-9]{0,5}$ ]]; then
-    echo 'Expected a positive fuel limit up to 999999' >&2
-    exit 2
+(( $# >= 1 )) || usage
+var input: string = "$1"
+shift
+
+function measure(path: string, fuel: string, verbosity: string, declarationFuel: string): boolean {
+  [[ "$fuel" =~ ^[1-9][0-9]{0,11}$ ]] || usage
+  if [[ "$declarationFuel" == 0 ]]; then
+    if [[ ! "$fuel" =~ ^[1-9][0-9]{0,5}$ ]]; then
+      echo 'Expected a positive fuel limit up to 999999 (or specify --per-declaration-fuel)' >&2
+      exit 2
+    fi
+  else
+    [[ "$declarationFuel" =~ ^[1-9][0-9]{0,5}$ ]] || usage
+    (( declarationFuel <= fuel )) || usage
   fi
 
   parse_export "$path"
   local inputExpressions: number = "${#kind[@]}"
   local inputLevels: number = "${#levelKind[@]}"
   printf 'Parsed: %s names, %s expressions, %s levels, %s declaration records\n' "${#names[@]}" "$inputExpressions" "$inputLevels" "${#declarations[@]}"
-  verify "$fuel" "$verbosity"
+  verify "$fuel" "$verbosity" "$declarationFuel"
   printf 'Verified: %s expressions (+%s), %s levels (+%s), %s fuel used\n' "${#kind[@]}" "$(( ${#kind[@]} - inputExpressions ))" "${#levelKind[@]}" "$(( ${#levelKind[@]} - inputLevels ))" "$(( fuel - remaining ))"
 }
 
 var verbosity: string = "quiet"
 var fuel: string = "50000"
-if (( $# >= 2 )); then
-  fuel="$2"
+var declarationFuel: string = "0"
+if (( $# )) && [[ "$1" != --* ]]; then
+  fuel="$1"
+  shift
 fi
-if [[ "$fuel" == --trace ]]; then
-  fuel="50000"
-  verbosity="trace"
-elif [[ "${3:-}" == --trace ]]; then
-  verbosity="trace"
-fi
-measure "$1" "$fuel" "$verbosity"
+while (( $# )); do
+  case "$1" in
+    --trace)
+      [[ "$verbosity" == quiet ]] || usage
+      verbosity="trace"
+      ;;
+    --per-declaration-fuel)
+      [[ "$declarationFuel" == 0 && "${2:-}" =~ ^[1-9][0-9]{0,5}$ ]] || usage
+      declarationFuel="$2"
+      shift
+      ;;
+    *) usage ;;
+  esac
+  shift
+done
+measure "$input" "$fuel" "$verbosity" "$declarationFuel"
