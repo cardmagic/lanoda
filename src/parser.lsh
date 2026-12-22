@@ -4,7 +4,7 @@ import { check_dag_order, valid_header, valid_projection, has_declarations } fro
 
 declare -ga names levelKind levelLeft levelRight kind first second third declarations declarationLines
 declare -gA nameIds generatedNodes rewriteResults
-declare -gi lineNumber
+declare -gi lineNumber nextExprId nodeCacheCount rewriteCacheCount
 
 function invalid(reason: string): boolean {
   reject "line $lineNumber: $reason"
@@ -64,8 +64,9 @@ function read_level(index: string, tag: string, payload: string): boolean {
 }
 
 function read_expression(index: string, tag: string, payload: string): boolean {
-  [[ "$index" == "${#kind[@]}" ]] || invalid "nonsequential expression index"
+  [[ "$index" == "$nextExprId" ]] || invalid "nonsequential expression index"
   kind[index]="$tag"
+  nextExprId=$((index+1))
   case "$tag" in
     natVal)
       [[ "$payload" =~ ^(0|[1-9][0-9]*)$ ]] || invalid "expected a decimal natural literal"
@@ -202,6 +203,9 @@ export function parse_export(path: string): boolean {
   [[ -f "$path" && -r "$path" ]] || reject "cannot read $path"
   names=("")
   nameIds=()
+  nextExprId=0
+  nodeCacheCount=0
+  rewriteCacheCount=0
   generatedNodes=()
   rewriteResults=()
   levelKind=(zero)

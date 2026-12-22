@@ -6,8 +6,8 @@ import { level } from "../src/levels.lsh"
 import { reset_fuel } from "../src/budget.lsh"
 import { parse_export } from "../src/parser.lsh"
 
-declare -gA rewriteResults
-declare -gi remaining
+declare -gA generatedNodes rewriteResults
+declare -gi remaining nextExprId nodeCacheCount rewriteCacheCount
 
 it "respects the cutoff and checks lower bounds" do
   run -0 { check_shift 1 2 3 1 }
@@ -166,4 +166,60 @@ it "discards pure rewrite cache on each independent parse" do
   (( ${#rewriteResults[@]} > 0 ))
   parse_export fixtures/broken.ndjson
   expect "${#rewriteResults[@]}" to-be 0
+done
+
+it "counts only new expression nodes and distinct cache entries" do
+  reset_fuel 100
+  parse_export fixtures/parser.ndjson
+  node bvar 0
+  local variable: number = "$resultId"
+  expect "$variable" to-be 2
+  node bvar 0
+  expect "$resultId" to-be "$variable"
+  expect "$nextExprId" to-be 3
+  expect "$nodeCacheCount" to-be 1
+
+  # A mismatched intern entry must be replaced without adding a second key.
+  generatedNodes['bvar|0||']=0
+  node bvar 0
+  expect "$resultId" to-be 3
+  expect "$nodeCacheCount" to-be 1
+  expect "$nodeCacheCount" to-be "${#generatedNodes[@]}"
+
+  variable="$resultId"
+  node app "$variable" "$variable"
+  local body: number = "$resultId"
+  lift "$body" 2
+  local shifted: number = "$resultId"
+  lift "$body" 2
+  expect "$resultId" to-be "$shifted"
+  expect "$rewriteCacheCount" to-be 1
+  # An absent result ID can be recomputed without growing the cache.
+  rewriteResults["$body|lift|0|2|"]=99999
+  lift "$body" 2
+  expect "$resultId" to-be "$shifted"
+  expect "$rewriteCacheCount" to-be 1
+  expect "$rewriteCacheCount" to-be "${#rewriteResults[@]}"
+  expect "$nextExprId" to-be "${#kind[@]}"
+done
+
+it "resets the expression arena and both cache counts on a second parse" do
+  reset_fuel 100
+  parse_export fixtures/eq_refl.ndjson
+  node bvar 0
+  local variable: number = "$resultId"
+  node app "$variable" "$variable"
+  lift "$resultId" 2
+  expect "$nodeCacheCount" to-be "${#generatedNodes[@]}"
+  expect "$rewriteCacheCount" to-be 1
+
+  parse_export fixtures/parser.ndjson
+  expect "$nextExprId" to-be 2
+  expect "$nodeCacheCount" to-be 0
+  expect "$rewriteCacheCount" to-be 0
+  expect "${#generatedNodes[@]}" to-be 0
+  expect "${#rewriteResults[@]}" to-be 0
+  node bvar 0
+  expect "$resultId" to-be 2
+  expect "$nodeCacheCount" to-be 1
 done
