@@ -25,6 +25,38 @@ have not yet been measured.
 | [Compact solution](https://math.mit.edu/~drew/shortgrh/compact-solution.ndjson.zst) | 5,172,274,528 | 204,583 | `ab7b4223b9bd748a1aa68bdb63afb6d6264121fc834aadba7ba3d3796c32115b` |
 | [Challenge](https://math.mit.edu/~drew/shortgrh/challenge.ndjson.zst) | 354,827,875 | 52,173 | `20eb99a04b40f6afe1b44931e7ee82b15208542517dc588ace9634acffc41694` |
 
+### Target-specific constructor inventory
+
+A streaming census of the complete compact solution with the SHA-256 digest
+above found 2,419 inductive groups: 2,407 ordinary non-mutual groups, 11
+reflexive groups and one nested group (`Lean.Syntax`). No mutual groups
+occur. The nested group's emitted recursor name IDs 1754, 1765 and 1766
+have no new constant-expression nodes after the declaration at record
+10,297. To check reuse of earlier expressions, the three existing
+recursor-constant nodes (8073, 8086 and 8134) and all their transitive
+dependent expression nodes before that declaration were collected (87
+DAG nodes total including the seeds). An independent streaming pass
+found zero later direct expression-edge or declaration references to
+any of these 87 nodes. General mutual and nested eliminators are still
+unsupported by Lanoda, but neither is referenced outside the nested
+group's own exported rule bodies in these particular proof bytes.
+The 11 reflexive groups are `Acc`, `TopologicalSpace.GenerateOpen`,
+`ChainClosure`, `MeasurableSpace.GenerateMeasurable`,
+`MeasurableSpace.DynkinSystem.GenerateHas`,
+`HasSmallInductiveDimensionLT`, `Filter.CountableGenerateSets`,
+`WType`, `Envelope.SolutionName`, `CategoryTheory.Precoverage.Saturate`,
+and `CategoryTheory.Coverage.Saturate`. Only `Acc` has been
+reached and independently checked in the real prefix so far.
+
+The compact solution contains 93,313,601 expression records, all in existing
+parser-syntax categories: 85,466,249 application, 4,260,565 lambda, 2,337,464
+forall, 614,897 constant, 601,404 let, 20,736 projection, 10,476 natural
+literal, 480 string literal, 713 bound variable, and 617 sort records. No
+metadata, free-variable or metavariable expression records occur. Counting
+a syntax category does not establish that its typing and conversion
+judgments will pass. These observations prioritize work against the exact
+pinned target; they are not a verification result.
+
 Both are NDJSON 3.1.0 (Lean `eb6cafb7290e8bd5f2937522d8d804f58f02bafc`).
 [Exporter format](https://github.com/leanprover/lean4export/blob/v4.35.0/format_ndjson.md).
 The published compact solution and challenge compressed files are roughly 664 MB
@@ -72,9 +104,61 @@ validated `propext`. The next rejection is unsupported `Acc` at record
 19,271. The selected candidate retains 179,874 fuel, versus 135,660
 for universe-only optimization.
 
-The larger file is NOT accepted, and none of the five named challenge
-statements have been verified. This is measured kernel work on the same
-bytes, not a controlled timing comparison or an estimate of percentage
+After independently synthesizing higher-order recursive constructor
+and eliminator rules, the same entire fixed sample passes through
+`Nat.gcd.induction` (record 19,841), including `Acc` (record 19,271),
+`WellFounded.fixF`, `WellFounded.fix` and `Nat.strongRecOn`.
+The diagnostic reports 538 declaration records, **114 dependency
+theorems**, one validated standard axiom (`propext`), 98,419 expression
+nodes, 1,048 levels, and 839,222 fuel used (160,777 remaining).
+The wall time of 386.54 seconds is not a controlled benchmark because
+other tests ran concurrently.
+
+Extending the original sample to the complete declaration boundary at
+record 20,822 (SHA-256
+`3cc0ebd8e0934a06e897eeceb52bfb0d0ad57dc2e59554f00190b434c3efd8da`),
+the higher-order-only checker reaches record 20,042 (541 declarations,
+115 theorems, `propext` and `Quot.sound`, 150,859 fuel remaining) and
+rejects `funext` (record 20,122) with a type mismatch. The exact genuine
+Lean 4.35.0 dependency closure obtained with
+`leanexport Init -- WellFounded.Nat.fix_eq` consists of 5,067 records
+(SHA-256 `9bd76e762dbd0d4078b0c497901af355d3a9d025101be489f9ae412531b5e76e`).
+It rejected the same `funext` dependency at record 4,191. With typed
+function eta, the complete separate dependency closure now passes:
+116 declaration records, 27 theorems, exact `Quot.sound`, 29,700
+retained expression nodes, 408 levels and 221,437 fuel used. This
+checks the theorem `WellFounded.Nat.fix_eq` itself, rather than using
+a trusted oracle.
+
+The exact **20,822-record** compact solution prefix then independently
+passes with typed eta: 545 declaration records, **118 dependency
+theorems**, two validated standard axioms (`propext`, `Quot.sound`),
+110,250 retained expression nodes, 1,087 levels, and **953,877 fuel
+used** (46,122 remaining under the unchanged 999,999 cap). The last
+checked theorem is `WellFounded.Nat.fix_eq`. Elapsed time 455.65 seconds
+is not a controlled timing comparison because other tests ran
+concurrently. The separate dependency closure and fixed prefix both
+now validate the actual theorem.
+
+A separate diagnostic of the authenticated compact solution at later
+Mathlib declarations accepted `TopologicalSpace.GenerateOpen` and
+`MeasurableSpace.GenerateMeasurable`, including their `recOn` wrappers.
+The independently reference-checked exact dependency slice for
+`TopologicalSpace.le_generateFrom_iff_subset_isOpen` (source record
+634,004) exercises the actual higher-order eliminator: 17,756 reindexed
+records, 439 declarations and 114 theorems, using only exact `propext`
+and `Quot.sound`. It passed in a local integration of this kernel and
+the separate budget/scaling changes. That integrated checker adds a
+per-declaration fuel budget: this run used 2,000,000 total fuel and a
+999,999 per-declaration cap. The kernel-only checker in this branch
+retains its original total fuel cap of 999,999. The slice SHA-256 is
+`3dc5f09323e7a64d8fb15d198835d6e0a020bfd2803a8b70fc598f8bf7422497`.
+This is targeted dependency verification, not contiguous prefix progress.
+`ChainClosure` and the first `GenerateMeasurable`-using theorem exceeded
+the diagnostic extraction bound and have not been checked here.
+
+None of the five named challenge statements have been verified. This is
+measured kernel work on the same bytes, not an estimate of percentage
 completion.
 
 
@@ -339,12 +423,14 @@ and Lest suite. A proof with an unsupported construct should fail, not be skippe
    adversarial counterfeit rules. Extend prefix
    verification only at declaration boundaries; separately verify a small genuine
    Mathlib theorem and its complete dependency closure with no unsupported terms. The current measured
-   progress is 109 dependency theorems through record 19,197 of the fixed
-   larger sample, with one validated standard axiom and a subsequent
-   unsupported accessibility inductive; mutual families, nested
-   eliminators and higher-order recursion remain unsupported.
+   progress is 118 dependency theorems through all 20,822 records of the fixed
+   larger sample (two validated standard axioms); mutual families and nested
+   eliminators remain unsupported. The higher-order single-family fragment now
+   verifies genuine exported `Acc` constructors and recursors, including
+   dependent functional induction hypotheses.
 3. **Core conversions:** extend the conservative checked proof irrelevance and
-   canonical Eq conversion; implement general K, function/structure eta, universe
+   canonical Eq conversion; typed function eta now checks the genuine
+   `funext` dependency. Implement remaining general K, structure eta, universe
    equivalence and Lean's literal computations. Cross-check genuine and crafted
    cases against the independent reference kernel. Refuse unknown declarations,
    unsafe constants, malformed DAG references and unapproved axioms.
