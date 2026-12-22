@@ -1,0 +1,77 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+import { parse_export } from "../src/parser.lsh"
+import { verify } from "../src/tc.lsh"
+import { defeq } from "../src/defeq.lsh"
+
+it "checks the actual Lean accessibility family and its singleton recursor" --timeout 15s do
+  for theorem in accessibilityIntro accessibilityRec accessibilityLargeRec; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/higher-order-$theorem.ndjson" }
+    expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+it "recurses through a concrete accessibility child during iota reduction" --timeout 15s do
+  run -0 { lucash bin/lanoda.lsh fixtures/higher-order-accessibilityChildRec.ndjson }
+  expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  parse_export fixtures/higher-order-accessibilityChildRec.ndjson
+  verify 50000 quiet
+  # The only edge is false < true. The minor calls its IH at false,
+  # then applies successor. The recursive child returns zero.
+  run -0 { defeq 288 290 }
+  run -1 { defeq 288 46 }
+done
+
+it "checks higher-order data recursors including dependent binders and varying indices" --timeout 15s do
+  for theorem in higherOrderRec indexedHigherOrderRec dependentHigherOrderRec; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/higher-order-$theorem.ndjson" }
+    expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+it "checks both direct and functional induction hypotheses in one constructor" --timeout 15s do
+  parse_export fixtures/higher-order-mixedHigherOrderRec.ndjson
+  verify 50000 quiet
+  # Both recursive branches contribute one successor each, plus the root.
+  run -0 { defeq 372 376 }
+  run -1 { defeq 372 374 }
+done
+
+it "reduces dependent induction hypotheses in strict conversion" do
+  parse_export fixtures/higher-order-dependentHigherOrderRec.ndjson
+  verify 50000 quiet
+  # Expression 168 is the saturated recursor; 152 is Nat.succ Nat.zero.
+  # The recursive index is a bound k, and its second binder depends on k.
+  run -0 { defeq 168 152 }
+  run -1 { defeq 168 46 }
+done
+
+it "rejects a recursive occurrence in a higher-order binder domain" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"body":89,"name":8,"type":73},"ie":90/"body":89,"name":8,"type":89},"ie":90/' fixtures/higher-order-higherOrderRec.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "unsupported recursive occurrence WTree"
+  rm -f "$scratch"
+done
+
+it "rejects forged reflexivity metadata and higher-order recursor signatures" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"isReflexive":true/"isReflexive":false/' fixtures/higher-order-higherOrderRec.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "structure reflexivity metadata mismatch WTree"
+  sed 's/"rhs":119}],"type":105/"rhs":119}],"type":92/' fixtures/higher-order-higherOrderRec.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "wrong generic recursor signature WTree.rec"
+  rm -f "$scratch"
+done
+
+it "derives higher-order iota independently of forged exported RHS metadata" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"rhs":119/"rhs":108/' fixtures/higher-order-higherOrderRec.ndjson > "$scratch"
+  run -0 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  sed 's/"rhs":119/"rhs":108/; s/"arg":147,"fn":146/"arg":46,"fn":146/' fixtures/higher-order-higherOrderRec.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "type mismatch"
+  rm -f "$scratch"
+done

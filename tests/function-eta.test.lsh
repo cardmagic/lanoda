@@ -1,0 +1,54 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+import { parse_export } from "../src/parser.lsh"
+import { verify } from "../src/tc.lsh"
+import { defeq } from "../src/defeq.lsh"
+
+it "checks the genuine Lean funext proof with checked quotient computation and eta" --timeout 15s do
+  run -0 { lucash bin/lanoda.lsh fixtures/function-eta-funext.ndjson }
+  expect "$output" to-contain "Checked 2 theorem(s), 1 axiom assumption(s)"
+  expect "$stderr" to-contain "Quot.sound"
+done
+
+it "checks dependent function eta in both directions and across nested binders" --timeout 15s do
+  for theorem in etaDependent etaReverse etaNested; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/function-eta-$theorem.ndjson" }
+    expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  done
+done
+
+it "does not add untyped eta to strict context-free conversion" do
+  parse_export fixtures/function-eta-etaDependent.ndjson
+  verify 50000 quiet
+  # Lambda f applied to fresh bound variable; neutral f is bvar 1.
+  run -1 { defeq 63 2 }
+done
+
+it "rejects a false function equality and an ill-typed eta binder" do
+  local scratch: string = "$(mktemp)"
+  sed 's/"arg":2,"fn":64},"ie":65/"arg":1,"fn":64},"ie":65/' fixtures/function-eta-etaDependent.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "type mismatch"
+  sed 's/"body":57,"name":4,"type":25}/"body":57,"name":4,"type":53}/' fixtures/function-eta-etaDependent.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "type mismatch"
+  rm -f "$scratch"
+done
+
+it "rejects a differently typed function and a lambda capturing the outer argument" --timeout 15s do
+  for theorem in etaDifferentDomain etaCapture; do
+    run -0 { lucash bin/lanoda.lsh "fixtures/function-eta-$theorem.ndjson" }
+    expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  done
+  local scratch: string = "$(mktemp)"
+  # Replace the Nat -> Nat endpoint by a Bool -> Nat variable.
+  sed 's/"arg":12,"fn":104},"ie":105/"arg":5,"fn":104},"ie":105/' fixtures/function-eta-etaDifferentDomain.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "type mismatch"
+  # Replace refl (fun x => f x) by refl (fun _ => f a); no forward DAG
+  # edges, ill-typed terms or other declarations are involved.
+  sed 's/"arg":119,"fn":133},"ie":134/"arg":124,"fn":133},"ie":134/' fixtures/function-eta-etaCapture.ndjson > "$scratch"
+  run -1 { lucash bin/lanoda.lsh "$scratch" }
+  expect "$stderr" to-contain "type mismatch"
+  rm -f "$scratch"
+done
