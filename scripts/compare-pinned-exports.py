@@ -288,19 +288,25 @@ def scan(source, expected):
         digest.update(raw)
         if row == 1:
             header = json.loads(raw, object_pairs_hook=unique_object)
-            require(header.get("meta", {}).get("format", {}).get("version") == "3.1.0"
-                    and header["meta"].get("lean", {}).get("githash") == LEAN_COMMIT,
+            require(isinstance(header, dict)
+                    and isinstance(header.get("meta"), dict)
+                    and isinstance(header["meta"].get("format"), dict)
+                    and isinstance(header["meta"].get("lean"), dict)
+                    and header["meta"]["format"].get("version") == "3.1.0"
+                    and header["meta"]["lean"].get("githash") == LEAN_COMMIT,
                     "unexpected pinned export header")
         else:
             reader.record(raw, row)
     require(digest.hexdigest() == expected_hash and row == rows and reader.expr_count == exprs
             and len(reader.declarations) == decls and byte_count == expected_bytes, "pinned digest or counts do not match")
-    return {"declarations": reader.declarations, "targets": reader.targets, "axioms": reader.axioms}
+    return {"declarations": reader.declarations, "member_names": reader.member_names,
+            "targets": reader.targets, "axioms": reader.axioms}
 
 
 def compare(challenge, solution):
     require(set(challenge["axioms"]) == AXIOM_KEYS | {PLACEHOLDER_KEY}, "unexpected challenge axiom inventory")
     require(set(solution["axioms"]) == AXIOM_KEYS, "unexpected solution axiom inventory")
+    require(PLACEHOLDER_KEY not in solution["member_names"], "unexpected solution placeholder declaration")
     require(set(challenge["targets"]) == set(solution["targets"]) == TARGETS, "missing theorem target")
     matches = {key: challenge["targets"][key] == solution["targets"][key] for key in sorted(TARGETS)}
     missing, different, excluded = [], [], []

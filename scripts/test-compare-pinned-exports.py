@@ -104,6 +104,25 @@ class ComparatorTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected solution axiom"):
             self.compare(flat_axiom=True)
 
+    def test_solution_non_axiom_placeholder_name_fails_closed(self):
+        rows = fixture()
+        next_name = 1 + max(row["in"] for row in rows if "in" in row)
+        rows.append({"in": next_name, "str": {"pre": 0, "str": "sorryAx"}})
+        rows.append({"def": {"name": next_name, "type": 1, "value": 0,
+                             "all": [next_name], "levelParams": [], "safety": "safe", "hints": {"regular": 1}}})
+        with self.assertRaisesRegex(ValueError, "unexpected solution placeholder declaration"):
+            G["compare"](self.challenge, parse(rows))
+
+    def test_malformed_header_rejected_without_attribute_error(self):
+        for header in (None, [], {"meta": []}, {"meta": {"format": [], "lean": {}}},
+                       {"meta": {"format": {"version": "3.1.0"}, "lean": None}}):
+            with self.subTest(header=header):
+                rows = fixture()
+                rows[0] = header
+                payload = json.dumps(header).encode() + b"\n"
+                with self.assertRaisesRegex(ValueError, "unexpected pinned export header"):
+                    G["scan"](io.BytesIO(payload), (hashlib.sha256(payload).hexdigest(), 1, 0, 0, len(payload)))
+
     def test_mismatched_pinned_digest_fails(self):
         with self.assertRaisesRegex(ValueError, "digest or counts"):
             parse(fixture(), "0" * 64)
