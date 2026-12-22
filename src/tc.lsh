@@ -15,7 +15,7 @@ import { reduce_recursor } from "./recursors.lsh"
 declare -gA nameIds
 
 declare -ga context signatures definitions parameters active structureConstructors structureParameters structureFields structureProofFields declarationLines
-declare -ga genericRecConstructors genericRecParams genericRecIndices genericRecMotiveOffset genericCtorFields genericCtorRecursive
+declare -ga genericRecConstructors genericRecParams genericRecIndices genericRecMotiveOffset genericCtorFields genericCtorRecursive genericCtorHigher
 declare -ga positiveContainers unsupportedNestedRecursors
 declare -gi resultId naturalName stringName theoremCount axiomCount quotientStage certifiedNatBle certifiedNatAdd certifiedNatMul certifiedNatPow
 
@@ -433,6 +433,49 @@ function family_application(expression: number, identifier: number, count: numbe
   return 0
 }
 
+# A reflexive recursive field is a telescope whose domains are independent
+# of the family and whose result is its literal, fully indexed application.
+# Check positivity before typing any binder; a family occurrence in a binder
+# domain is negative and must never be admitted. Return the field sort.
+function higher_family_field(expression: number, identifier: number, count: number, indexCount: number, fields: number, universeNames: string, familyType: number, familySort: number): boolean {
+  [[ "${kind[expression]}" == forallE ]] || return 1
+  local terminal: number = "$expression"
+  while [[ "${kind[terminal]}" == forallE ]]; do
+    spend
+    terminal="${second[terminal]}"
+  done
+  local head: number = "$terminal"
+  local slot: number = 0
+  for ((slot=0; slot<count+indexCount; slot++)); do
+    spend
+    [[ "${kind[head]}" == app ]] || return 1
+    head="${first[head]}"
+  done
+  [[ "${kind[head]}" == const && "${first[head]}" == "$identifier" ]] || return 1
+  local body: number = "$expression"
+  local depth: number = 0
+  local -a binderSorts
+  while [[ "${kind[body]}" == forallE ]]; do
+    spend
+    bounded_family_size "$((depth+1))" || reject "too many recursive field binders"
+    local domain: number = "${first[body]}"
+    independent_field "$domain" "$fields" "$depth" "$identifier" ||
+      reject "unsupported dependent recursive field binder ${names[identifier]}"
+    infer_sort "$domain" "$((count+fields+depth))"
+    binderSorts+=("$resultId")
+    context[count+fields+depth]="$domain"
+    depth=$((depth+1))
+    body="${second[body]}"
+  done
+  family_application "$body" "$identifier" "$count" "$indexCount" "$((fields+depth))" "$universeNames" "$familyType" ||
+    reject "invalid higher-order recursive field ${names[identifier]}"
+  resultId="$familySort"
+  for ((slot=depth-1; slot>=0; slot--)); do
+    spend
+    level imax "${binderSorts[slot]}" "$resultId"
+  done
+}
+
 # Fields and index terms may refer to original parameters and previously
 # checked nonrecursive fields, never to a recursive field. Account for
 # binders introduced inside the expression.
@@ -491,7 +534,7 @@ function generic_applied(identifier: number, universeArguments: string, count: n
 # Apply a motive to the index terms from a checked family application.
 # First insert the motive/earlier minors above its original field binders,
 # then shift all variables under later fields and preceding IH binders.
-function generic_index_motive(motiveTerm: number, familyExpression: number, indexCount: number, priorFields: number, minorPosition: number, extraFields: number): boolean {
+function generic_index_motive(motiveTerm: number, familyExpression: number, indexCount: number, priorFields: number, minorPosition: number, extraFields: number, innerDepth: number): boolean {
   local spine: number = "$familyExpression"
   local -a indexTerms
   local indexPosition: number = 0
@@ -504,7 +547,7 @@ function generic_index_motive(motiveTerm: number, familyExpression: number, inde
   for ((indexPosition=indexCount-1; indexPosition>=0; indexPosition--)); do
     spend
     lift_at "${indexTerms[indexPosition]}" "$priorFields" "$((minorPosition+1))"
-    lift "$resultId" "$extraFields"
+    lift_at "$resultId" "$innerDepth" "$extraFields"
     node app "$motiveResult" "$resultId"
     motiveResult="$resultId"
   done
@@ -530,11 +573,38 @@ function generic_minor(constructor: number, count: number, indexCount: number, m
   local minorIHCount: number = 0
   for minorField in "${recursivePositions[@]}"; do
     spend
-    node bvar "$((minorPosition+minorFieldCount+minorIHCount))"
-    generic_index_motive "$resultId" "${fieldDomains[minorField]}" "$indexCount" "$minorField" "$minorPosition" "$((minorFieldCount-minorField+minorIHCount))"
+    # For a higher-order field f : (y : A) -> F (i y), the induction
+    # hypothesis is (y : A) -> motive (i y) (f y), under the same domains.
+    local fieldBody: number = "${fieldDomains[minorField]}"
+    local innerDepth: number = 0
+    local added: number = "$((minorFieldCount-minorField+minorIHCount))"
+    local -a ihDomains
+    ihDomains=()
+    while [[ "${kind[fieldBody]}" == forallE ]]; do
+      spend
+      lift_at "${first[fieldBody]}" "$((minorField+innerDepth))" "$((minorPosition+1))"
+      lift_at "$resultId" "$innerDepth" "$added"
+      ihDomains+=("$resultId")
+      innerDepth=$((innerDepth+1))
+      fieldBody="${second[fieldBody]}"
+    done
+    node bvar "$((minorPosition+minorFieldCount+minorIHCount+innerDepth))"
+    generic_index_motive "$resultId" "$fieldBody" "$indexCount" "$((minorField+innerDepth))" "$minorPosition" "$added" "$innerDepth"
     local motive: number = "$resultId"
-    node bvar "$((minorFieldCount-1-minorField+minorIHCount))"
-    node app "$motive" "$resultId"
+    node bvar "$((minorFieldCount-1-minorField+minorIHCount+innerDepth))"
+    local fieldTerm: number = "$resultId"
+    local argumentPosition: number = 0
+    for ((argumentPosition=innerDepth-1; argumentPosition>=0; argumentPosition--)); do
+      spend
+      node bvar "$argumentPosition"
+      node app "$fieldTerm" "$resultId"
+      fieldTerm="$resultId"
+    done
+    node app "$motive" "$fieldTerm"
+    for ((argumentPosition=innerDepth-1; argumentPosition>=0; argumentPosition--)); do
+      spend
+      node forallE "${ihDomains[argumentPosition]}" "$resultId"
+    done
     binderDomains+=("$resultId")
     minorIHCount=$((minorIHCount+1))
   done
@@ -547,7 +617,7 @@ function generic_minor(constructor: number, count: number, indexCount: number, m
     term="$resultId"
   done
   node bvar "$((minorPosition+minorFieldCount+minorIHCount))"
-  generic_index_motive "$resultId" "$telescope" "$indexCount" "$minorFieldCount" "$minorPosition" "$minorIHCount"
+  generic_index_motive "$resultId" "$telescope" "$indexCount" "$minorFieldCount" "$minorPosition" "$minorIHCount" 0
   node app "$resultId" "$term"
   for ((minorField=${#binderDomains[@]}-1; minorField>=0; minorField--)); do
     spend
@@ -714,7 +784,7 @@ function register_family(payload: string): boolean {
   fresh_structure_name "$identifier"
   [[ -n "${base[all]}" && -n "${base[ctors]}" &&
      ( "${base[isRec]}" == true || "${base[isRec]}" == false ) &&
-     "${base[isReflexive]}" == false && "${base[isUnsafe]}" == false &&
+     ( "${base[isReflexive]}" == true || "${base[isReflexive]}" == false ) && "${base[isUnsafe]}" == false &&
      "${base[numNested]}" =~ ^(0|[1-9][0-9]?)$ ]] ||
     reject "unsupported inductive $name (invalid family metadata)"
   local all: number[] = "${base[all]}"
@@ -776,7 +846,9 @@ function register_family(payload: string): boolean {
   local fields: number = 0
   local proofProjectionCount: number = 0
   local recursiveFamily: string = false
+  local higherSeen: string = false
   local -a recursiveFieldPositions recursionOrder nonProofFields
+  local higherConstructor: string = false
   local largeElimination: string = false
   if [[ "$alwaysType" == false && "${#constructors[@]}" -le 1 ]]; then
     largeElimination=true
@@ -810,6 +882,7 @@ function register_family(payload: string): boolean {
     proofProjectionCount=0
     recursiveFieldPositions=()
     recursionOrder=()
+    higherConstructor=false
     nonProofFields=()
     while [[ "${kind[telescope]}" == forallE ]]; do
       spend
@@ -822,6 +895,18 @@ function register_family(payload: string): boolean {
         recursionOrder+=("$fields")
         if [[ "$proposition" == false && "$alwaysType" == false ]]; then
           largeElimination=false
+        fi
+      elif higher_family_field "$fieldDomain" "$identifier" "$count" "$indexCount" "$fields" "${universes[*]}" "$family" "$structureSort"; then
+        recursiveFamily=true
+        higherSeen=true
+        higherConstructor=true
+        recursiveFieldPositions[fields]=1
+        recursionOrder+=("$fields")
+        if [[ "$proposition" == false ]]; then
+          level_bound "$resultId" "$structureSort" || reject "higher-order field universe too large $name"
+          if [[ "$alwaysType" == false ]]; then
+            largeElimination=false
+          fi
         fi
       elif (( nestedCount > 0 )) && nested_family_field "$fieldDomain" "$identifier" "$count" "$fields" "${universes[*]}" "$family"; then
         nestedSeen=true
@@ -882,8 +967,10 @@ function register_family(payload: string): boolean {
     checkedTypes+=("$constructorType")
     genericCtorFields[constructor]="$fields"
     genericCtorRecursive[constructor]="${recursionOrder[*]}"
+    genericCtorHigher[constructor]="$higherConstructor"
   done
   [[ "${base[isRec]}" == "$recursiveFamily" ]] || reject "structure recursion metadata mismatch $name"
+  [[ "${base[isReflexive]}" == "$higherSeen" ]] || reject "structure reflexivity metadata mismatch $name"
   if (( nestedCount > 0 )); then
     [[ "$nestedSeen" == true ]] || reject "nested recursion metadata mismatch $name"
   fi
@@ -1179,6 +1266,7 @@ export function verify(limit: number, verbosity: string): boolean {
   genericRecMotiveOffset=()
   genericCtorFields=()
   genericCtorRecursive=()
+  genericCtorHigher=()
   positiveContainers=()
   unsupportedNestedRecursors=()
   naturalName=0

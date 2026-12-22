@@ -25,6 +25,32 @@ have not yet been measured.
 | [Compact solution](https://math.mit.edu/~drew/shortgrh/compact-solution.ndjson.zst) | 5,172,274,528 | 204,583 | `ab7b4223b9bd748a1aa68bdb63afb6d6264121fc834aadba7ba3d3796c32115b` |
 | [Challenge](https://math.mit.edu/~drew/shortgrh/challenge.ndjson.zst) | 354,827,875 | 52,173 | `20eb99a04b40f6afe1b44931e7ee82b15208542517dc588ace9634acffc41694` |
 
+### Target-specific constructor inventory
+
+A streaming census of the complete compact solution with the SHA-256 digest
+above found 2,419 inductive groups: 2,407 ordinary non-mutual groups, 11
+reflexive groups and one nested group (`Lean.Syntax`). No mutual groups
+occur. The nested group's emitted recursor name IDs 1754, 1765 and 1766
+have no constant-expression references after the declaration at record
+10,297. General mutual and nested eliminators are still unsupported by
+Lanoda, but neither is required by these particular proof bytes.
+The 11 reflexive groups are `Acc`, `TopologicalSpace.GenerateOpen`,
+`ChainClosure`, `MeasurableSpace.GenerateMeasurable`,
+`MeasurableSpace.DynkinSystem.GenerateHas`,
+`HasSmallInductiveDimensionLT`, `Filter.CountableGenerateSets`,
+`WType`, `Envelope.SolutionName`, `CategoryTheory.Precoverage.Saturate`,
+and `CategoryTheory.Coverage.Saturate`. Only `Acc` has been
+reached and independently checked in the real prefix so far.
+
+The compact solution contains 93,313,601 expression records, all in existing
+parser-syntax categories: 85,466,249 application, 4,260,565 lambda, 2,337,464
+forall, 614,897 constant, 601,404 let, 20,736 projection, 10,476 natural
+literal, 480 string literal, 713 bound variable, and 617 sort records. No
+metadata, free-variable or metavariable expression records occur. Counting
+a syntax category does not establish that its typing and conversion
+judgments will pass. These observations prioritize work against the exact
+pinned target; they are not a verification result.
+
 Both are NDJSON 3.1.0 (Lean `eb6cafb7290e8bd5f2937522d8d804f58f02bafc`).
 [Exporter format](https://github.com/leanprover/lean4export/blob/v4.35.0/format_ndjson.md).
 The published compact solution and challenge compressed files are roughly 664 MB
@@ -72,9 +98,18 @@ validated `propext`. The next rejection is unsupported `Acc` at record
 19,271. The selected candidate retains 179,874 fuel, versus 135,660
 for universe-only optimization.
 
-The larger file is NOT accepted, and none of the five named challenge
-statements have been verified. This is measured kernel work on the same
-bytes, not a controlled timing comparison or an estimate of percentage
+After independently synthesizing higher-order recursive constructor
+and eliminator rules, the same entire fixed sample passes through
+`Nat.gcd.induction` (record 19,841), including `Acc` (record 19,271),
+`WellFounded.fixF`, `WellFounded.fix` and `Nat.strongRecOn`.
+The diagnostic reports 538 declaration records, **114 dependency
+theorems**, one validated standard axiom (`propext`), 98,419 expression
+nodes, 1,048 levels, and 839,222 fuel used (160,777 remaining).
+The wall time of 386.54 seconds is not a controlled benchmark because
+other tests ran concurrently.
+
+None of the five named challenge statements have been verified. This is
+measured kernel work on the same bytes, not an estimate of percentage
 completion.
 
 
@@ -339,10 +374,11 @@ and Lest suite. A proof with an unsupported construct should fail, not be skippe
    adversarial counterfeit rules. Extend prefix
    verification only at declaration boundaries; separately verify a small genuine
    Mathlib theorem and its complete dependency closure with no unsupported terms. The current measured
-   progress is 109 dependency theorems through record 19,197 of the fixed
-   larger sample, with one validated standard axiom and a subsequent
-   unsupported accessibility inductive; mutual families, nested
-   eliminators and higher-order recursion remain unsupported.
+   progress is 114 dependency theorems through all 19,841 records of the fixed
+   larger sample (one validated standard axiom); mutual families and nested
+   eliminators remain unsupported. The higher-order single-family fragment now
+   verifies genuine exported `Acc` constructors and recursors, including
+   dependent functional induction hypotheses.
 3. **Core conversions:** extend the conservative checked proof irrelevance and
    canonical Eq conversion; implement general K, function/structure eta, universe
    equivalence and Lean's literal computations. Cross-check genuine and crafted
