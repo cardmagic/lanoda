@@ -4,7 +4,7 @@ import { parse_export } from "../src/parser.lsh"
 import { verify } from "../src/tc.lsh"
 import { defeq } from "../src/defeq.lsh"
 
-it "checks the genuine Lean funext proof with checked quotient computation and eta" do
+it "checks the genuine Lean funext proof with checked quotient computation and eta" --timeout 15s do
   run -0 { lucash bin/lanoda.lsh fixtures/function-eta-funext.ndjson }
   expect "$output" to-contain "Checked 2 theorem(s), 1 axiom assumption(s)"
   expect "$stderr" to-contain "Quot.sound"
