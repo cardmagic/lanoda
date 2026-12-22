@@ -17,7 +17,7 @@ declare -gA nameIds
 declare -ga context signatures definitions parameters active structureConstructors structureParameters structureFields structureProofFields declarationLines
 declare -ga genericRecConstructors genericRecParams genericRecIndices genericRecMotiveOffset genericCtorFields genericCtorRecursive
 declare -ga positiveContainers unsupportedNestedRecursors
-declare -gi resultId naturalName stringName theoremCount axiomCount quotientStage certifiedNatBle
+declare -gi resultId naturalName stringName theoremCount axiomCount quotientStage certifiedNatBle certifiedNatAdd certifiedNatMul certifiedNatPow
 
 function scope_level(index: number): boolean {
   spend
@@ -1039,6 +1039,74 @@ function certify_nat_comparison(identifier: number): boolean {
   certifiedNatBle="$identifier"
 }
 
+# Prove the base and successor equations of checked Nat arithmetic.
+# Multiplication and power must refer to an independently certified earlier
+# operation, so no shortcut is authorized by a declaration's name alone.
+function certify_nat_arithmetic(identifier: number, operation: string): boolean {
+  local nat: number = "${nameIds[Nat]:-0}"
+  local zeroName: number = "${nameIds[Nat.zero]:-0}"
+  local succName: number = "${nameIds[Nat.succ]:-0}"
+  for required in "$nat" "$zeroName" "$succName"; do
+    (( required > 0 )) && [[ -n "${signatures[required]}" ]] || return 1
+  done
+  [[ -z "${parameters[identifier]}" ]] || return 1
+  node const "$nat"
+  local natType: number = "$resultId"
+  node forallE "$natType" "$natType"
+  node forallE "$natType" "$resultId"
+  defeq "${signatures[identifier]}" "$resultId" || return 1
+  node const "$identifier"
+  local fn: number = "$resultId"
+  node const "$zeroName"
+  local zero: number = "$resultId"
+  node const "$succName"
+  local succ: number = "$resultId"
+  node bvar 0
+  local n: number = "$resultId"
+  node bvar 1
+  local m: number = "$resultId"
+  node app "$succ" "$n"
+  local sn: number = "$resultId"
+  local base: number = "$zero"
+  if [[ "$operation" == add ]]; then
+    base="$m"
+  elif [[ "$operation" == pow ]]; then
+    node app "$succ" "$zero"
+    base="$resultId"
+  fi
+  node app "$fn" "$m"
+  node app "$resultId" "$zero"
+  defeq "$resultId" "$base" || return 1
+  node app "$fn" "$m"
+  node app "$resultId" "$n"
+  local recursive: number = "$resultId"
+  case "$operation" in
+    add) node app "$succ" "$recursive" ;;
+    mul)
+      (( certifiedNatAdd > 0 )) || return 1
+      node const "$certifiedNatAdd"
+      node app "$resultId" "$recursive"
+      node app "$resultId" "$m"
+      ;;
+    pow)
+      (( certifiedNatMul > 0 )) || return 1
+      node const "$certifiedNatMul"
+      node app "$resultId" "$recursive"
+      node app "$resultId" "$m"
+      ;;
+    *) return 1 ;;
+  esac
+  local expected: number = "$resultId"
+  node app "$fn" "$m"
+  node app "$resultId" "$sn"
+  defeq "$resultId" "$expected" || return 1
+  case "$operation" in
+    add) certifiedNatAdd="$identifier" ;;
+    mul) certifiedNatMul="$identifier" ;;
+    pow) certifiedNatPow="$identifier" ;;
+  esac
+}
+
 function verify_declaration(tag: string, entry: Record<string, unknown>): boolean {
   local identifier: number = "${entry[name]}"
   local name: string = "${names[identifier]}"
@@ -1079,12 +1147,18 @@ function verify_declaration(tag: string, entry: Record<string, unknown>): boolea
   parameters[identifier]="${universes[*]}"
   if [[ "$tag" == def ]]; then
     definitions[identifier]="${entry[value]}"
-    if [[ "$name" == Nat.ble ]]; then
-      begin_normal_cache
-      certify_nat_comparison "$identifier" || true
-      # Discard ordinary normal forms computed before acceleration is active.
-      end_normal_cache
-    fi
+    case "$name" in
+      Nat.ble|Nat.add|Nat.mul|Nat.pow)
+        begin_normal_cache
+        if [[ "$name" == Nat.ble ]]; then
+          certify_nat_comparison "$identifier" || true
+        else
+          certify_nat_arithmetic "$identifier" "${name#Nat.}" || true
+        fi
+        # Discard ordinary normal forms computed before acceleration is active.
+        end_normal_cache
+        ;;
+    esac
   fi
 }
 
@@ -1108,6 +1182,9 @@ export function verify(limit: number, verbosity: string): boolean {
   unsupportedNestedRecursors=()
   naturalName=0
   certifiedNatBle=0
+  certifiedNatAdd=0
+  certifiedNatMul=0
+  certifiedNatPow=0
   stringName=0
   theoremCount=0
   axiomCount=0

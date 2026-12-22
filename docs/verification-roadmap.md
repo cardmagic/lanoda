@@ -37,9 +37,9 @@ an end-to-end check; a downloaded prefix cannot authenticate the full file.
 
 The fixed, declaration-complete 19,841-record sample is 1,113,199 bytes,
 SHA-256 `0dfef12ee968951a27e4e416147101b0ef64d73308debea7c7da96a1718d751e`.
-On Lucash 0.7 with the same 999,999 fuel cap, verified positive nested
-constructors reach record 11,353 (57 dependency theorems, no axioms), then
-exhaust fuel in the theorem `_private.Init.Prelude.#0.isValidChar_UInt32`.
+Before the following optimizations, on Lucash 0.7 with the 999,999 fuel
+cap, verified positive nested constructors reached record 11,353 (57 dependency theorems, no axioms), then
+exhausted fuel in the theorem `_private.Init.Prelude.#0.isValidChar_UInt32`.
 
 Computing the required enclosing binder depth from DAG children, sharing
 identical generated universes, and certifying `Nat.ble`'s three symbolic
@@ -51,12 +51,24 @@ recurrences before bounded numeral reduction advances that frontier:
 | Retained expression nodes | 62,622 | 57,183 |
 | Retained level nodes | 4,054 | 715 |
 
-The new build checks `isValidChar_UInt32` and `Char.ofNatAux._private_1`,
-then rejects at record 11,428 (`Char.ofNatAux`) with the recursion-depth limit.
-It checks 315 declaration records, 58 theorems, zero axiom assumptions before
-rejection. The larger file is NOT accepted, and none of the five named
-challenge statements have been verified. This is measured kernel work on the
-same bytes, not a controlled timing comparison or an estimate of percentage
+The comparison-only build checked `isValidChar_UInt32` and
+`Char.ofNatAux._private_1`, then rejected at record 11,428
+(`Char.ofNatAux`) with the recursion-depth limit: 315 declaration records,
+58 theorems, zero axiom assumptions.
+
+Extending that certificate approach to the independently checked base and
+successor equations of natural addition, multiplication and exponentiation
+now passes `Char.ofNatAux` (computing the power-of-two bound) and advances to
+`Nat.succ_add` at record 17,662: 497 declaration records, 92 theorems, and
+one admitted standard axiom (`propext`, after its exact signature check).
+At record 17,364, 88 theorems had been checked without axiom assumptions;
+`propext` was verified at record 17,372. The next rejection is
+`Nat.add_comm._f` at record 17,746 with kernel fuel exhaustion under the
+same 999,999 cap. At the last completed record, 6,388 fuel remained.
+
+The larger file is NOT accepted, and none of the five named challenge
+statements have been verified. This is measured kernel work on the same
+bytes, not a controlled timing comparison or an estimate of percentage
 completion.
 
 
@@ -321,8 +333,9 @@ and Lest suite. A proof with an unsupported construct should fail, not be skippe
    adversarial counterfeit rules. Extend prefix
    verification only at declaration boundaries; separately verify a small genuine
    Mathlib theorem and its complete dependency closure with no unsupported terms. The current measured
-   progress is 58 dependency theorems through record 11,413 of the fixed
-   larger sample, with a subsequent rejection; mutual families, nested
+   progress is 92 dependency theorems through record 17,662 of the fixed
+   larger sample, with one validated standard axiom and a subsequent fuel
+   rejection; mutual families, nested
    eliminators and higher-order recursion remain unsupported.
 3. **Core conversions:** extend the conservative checked proof irrelevance and
    canonical Eq conversion; implement general K, function/structure eta, universe

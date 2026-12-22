@@ -7,7 +7,7 @@ import { reduce_projection } from "./projection.lsh"
 
 declare -ga definitions parameters signatures names freeDepth
 declare -gA nameIds
-declare -gi resultId normalCacheEnabled normalCacheCount certifiedNatBle decodedNat
+declare -gi resultId normalCacheEnabled normalCacheCount certifiedNatBle certifiedNatAdd certifiedNatMul certifiedNatPow decodedNat
 declare -gA normalResults
 
 # Only ordinary declaration checking enters a cache epoch. The checked
@@ -67,23 +67,66 @@ function bounded_natural(expression: number): boolean {
   return 1
 }
 
-function reduce_certified_comparison(application: number): boolean {
-  (( certifiedNatBle > 0 )) || return 1
+# All operands and emitted results are bounded to exact integers; the
+# division guard is checked before multiplication. The power loop stops
+# on overflow, so even a huge exponent cannot cause unbounded work.
+function reduce_certified_natural(application: number): boolean {
   local prefix: number = "${first[application]}"
   [[ "${kind[prefix]}" == app ]] || return 1
   local head: number = "${first[prefix]}"
-  [[ "${kind[head]}" == const && "${first[head]}" == "$certifiedNatBle" && -z "${second[head]}" ]] || return 1
+  [[ "${kind[head]}" == const && -z "${second[head]}" ]] || return 1
+  local identifier: number = "${first[head]}"
+  (( identifier > 0 )) || return 1
+  local operation: string = ""
+  if (( identifier == certifiedNatBle )); then operation=ble
+  elif (( identifier == certifiedNatAdd )); then operation=add
+  elif (( identifier == certifiedNatMul )); then operation=mul
+  elif (( identifier == certifiedNatPow )); then operation=pow
+  else return 1
+  fi
   local a: number = "${second[prefix]}"
   local b: number = "${second[application]}"
   [[ "${freeDepth[a]:--1}" == 0 && "${freeDepth[b]:--1}" == 0 ]] || return 1
   bounded_natural "$a" || return 1
   local leftValue: number = "$decodedNat"
   bounded_natural "$b" || return 1
-  if (( leftValue <= decodedNat )); then
-    node const "${nameIds[Bool.true]}"
-  else
-    node const "${nameIds[Bool.false]}"
-  fi
+  local rightValue: number = "$decodedNat"
+  local limit: number = 999999999999999
+  local output: number = 0
+  case "$operation" in
+    ble)
+      if (( leftValue <= rightValue )); then
+        node const "${nameIds[Bool.true]}"
+      else
+        node const "${nameIds[Bool.false]}"
+      fi
+      return 0
+      ;;
+    add)
+      output=$((leftValue+rightValue))
+      ;;
+    mul)
+      if (( rightValue != 0 )); then
+        (( leftValue <= limit / rightValue )) || return 1
+        output=$((leftValue*rightValue))
+      fi
+      ;;
+    pow)
+      output=1
+      if (( rightValue > 0 && leftValue == 0 )); then
+        output=0
+      elif (( leftValue > 1 )); then
+        local position: number = 0
+        for ((position=0; position<rightValue; position++)); do
+          spend
+          (( output <= limit / leftValue )) || return 1
+          output=$((output*leftValue))
+        done
+      fi
+      ;;
+  esac
+  (( output <= limit )) || return 1
+  node natVal "$output"
 }
 
 export function whnf(index: number): boolean {
@@ -124,7 +167,7 @@ export function whnf(index: number): boolean {
         fi
         ;;
       app)
-        if reduce_certified_comparison "$current"; then
+        if reduce_certified_natural "$current"; then
           remember_normal "$index"
           return 0
         fi

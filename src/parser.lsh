@@ -5,7 +5,7 @@ import { check_dag_order, valid_header, valid_projection, has_declarations } fro
 
 declare -ga names levelKind levelLeft levelRight kind first second third freeDepth declarations declarationLines
 declare -gA nameIds generatedNodes rewriteResults normalResults generatedLevels
-declare -gi lineNumber nextExprId nodeCacheCount rewriteCacheCount normalCacheEnabled normalCacheCount nextLevelId levelCacheCount certifiedNatBle
+declare -gi lineNumber nextExprId nodeCacheCount rewriteCacheCount normalCacheEnabled normalCacheCount nextLevelId levelCacheCount certifiedNatBle certifiedNatAdd certifiedNatMul certifiedNatPow
 
 function invalid(reason: string): boolean {
   reject "line $lineNumber: $reason"
@@ -221,6 +221,9 @@ export function parse_export(path: string): boolean {
   normalCacheEnabled=0
   normalCacheCount=0
   certifiedNatBle=0
+  certifiedNatAdd=0
+  certifiedNatMul=0
+  certifiedNatPow=0
   levelKind=(zero)
   nextLevelId=1
   generatedLevels=()
