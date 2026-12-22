@@ -27,11 +27,10 @@ it "rejects malformed JSON and string indices" do
 done
 
 it "rejects unsupported expression records with clear errors" do
-  for tag in proj strVal mdata; do
+  for tag in proj mdata; do
     local record: string = ""
     case "$tag" in
       proj) record='{"ie":2,"proj":{"typeName":1,"idx":99,"struct":0}}' ;;
-      strVal) record='{"ie":2,"strVal":"hello"}' ;;
       mdata) record='{"ie":2,"mdata":{"expr":0,"data":{}}}' ;;
     esac
     local scratch: string = "$(mktemp)"

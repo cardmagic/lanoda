@@ -87,7 +87,7 @@ function rewrite(index: number, operation: string, cutoff: number, value: string
   resultId="$index"
   local tag: string = "${kind[index]}"
   case "$tag" in
-    natVal) return 0 ;;
+    natVal|strVal) return 0 ;;
     sort|const)
       [[ "$operation" == instantiate ]] || return 0
       specialize "$index" "$value" "$arguments"

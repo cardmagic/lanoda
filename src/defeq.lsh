@@ -55,6 +55,9 @@ export function defeq(left: number, right: number): boolean {
   fi
   [[ "${kind[lhs]}" == "${kind[rhs]}" ]] || return 1
   case "${kind[lhs]}" in
+    # The RHS is a literal string, never a pattern. Use the test builtin
+    # rather than [[ == ]] so nocasematch cannot conflate distinct literals.
+    strVal) test "${first[lhs]}" = "${first[rhs]}" ;;
     bvar) [[ "${first[lhs]}" == "${first[rhs]}" ]] ;;
     sort) equal_levels "${first[lhs]}" "${first[rhs]}" ;;
     const)

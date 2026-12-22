@@ -73,6 +73,12 @@ function read_expression(index: string, tag: string, payload: string): boolean {
       first[index]="$payload"
       return 0
       ;;
+    strVal)
+      # Keep the decoded JSON string, including trailing newlines and NUL.
+      # Do not send it through a subprocess or shell command substitution.
+      first[index]="$payload"
+      return 0
+      ;;
     bvar) natural "$payload"; first[index]="$payload"; return 0 ;;
     sort) reference "$payload" "${#levelKind[@]}"; first[index]="$payload"; return 0 ;;
     const|app|lam|forallE|letE|proj) ;;
@@ -160,9 +166,9 @@ type Opaque = { name: number; type: number; value: number; levelParams: number[]
 type Entry = { name: number; type: number; levelParams: number[]; isUnsafe: boolean }
 type IndexedName = { in: number; str: { pre: number; str: string } } | { in: number; num: { pre: number; i: number } }
 type Level = { il: number; succ: number } | { il: number; param: number } | { il: number; max: number[] } | { il: number; imax: number[] }
-type Atom = { ie: number; sort: number } | { ie: number; bvar: number } | { ie: number; natVal: string } | { ie: number; const: { name: number; us: number[] } }
+type Atom = { ie: number; sort: number } | { ie: number; bvar: number } | { ie: number; natVal: string } | { ie: number; strVal: string } | { ie: number; const: { name: number; us: number[] } }
 type Compound = { ie: number; app: { fn: number; arg: number } } | { ie: number; lam: Binder } | { ie: number; forallE: Binder } | { ie: number; letE: { name: number; type: number; value: number; body: number; nondep: boolean } }
-type UnsupportedExpr = { ie: number; proj: { typeName: number; idx: number; struct: number } } | { ie: number; strVal: string } | { ie: number; mdata: { expr: number; data: Record<string, unknown> } }
+type UnsupportedExpr = { ie: number; proj: { typeName: number; idx: number; struct: number } } | { ie: number; mdata: { expr: number; data: Record<string, unknown> } }
 type Quotient = { quot: { name: number; levelParams: number[]; type: number; kind: "type" | "ctor" | "lift" | "ind" } }
 type Declaration = { thm: Proof } | { def: Definition } | { opaque: Opaque } | { axiom: Entry } | { inductive: { types: Entry[]; ctors: Entry[]; recs: Entry[] } }
 
