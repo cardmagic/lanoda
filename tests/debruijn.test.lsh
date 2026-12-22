@@ -308,3 +308,46 @@ it "refreshes saturated caches without dropping arena expressions" do
   lift "$retained" 1
   expect "${first[resultId]}" to-be 1
 done
+
+it "admits exact new nodes and rewrites after saturation during a declaration" do
+  parse_export fixtures/parser.ndjson
+  reset_fuel 100
+  node bvar 0
+  local original: number = "$resultId"
+  nodeCacheCount=65536
+  node bvar 4
+  local newer: number = "$resultId"
+  expect "$nodeCacheCount" to-be 1
+  node bvar 4
+  expect "$resultId" to-be "$newer"
+  expect "${first[original]}" to-be 0
+  node app "$original" "$newer"
+  local body: number = "$resultId"
+  rewriteResults[stale]="$original"
+  rewriteCacheCount=32768
+  lift "$body" 2
+  local shifted: number = "$resultId"
+  expect "$rewriteCacheCount" to-be 1
+  expect "${first[${first[shifted]}]}" to-be 2
+  expect "${first[${second[shifted]}]}" to-be 6
+  lift "$body" 2
+  expect "$resultId" to-be "$shifted"
+  expect "$rewriteCacheCount" to-be 1
+  expect "${#rewriteResults[@]}" to-be 1
+  expect "${first[original]}" to-be 0
+done
+
+it "leaves space for a new declaration before cache saturation" do
+  parse_export fixtures/parser.ndjson
+  node bvar 0
+  local original: number = "$resultId"
+  nodeCacheCount=32768
+  rewriteResults[stale]="$original"
+  rewriteCacheCount=16384
+  refresh_expression_caches
+  expect "$nodeCacheCount" to-be 0
+  expect "$rewriteCacheCount" to-be 0
+  expect "${first[original]}" to-be 0
+  expect "${#generatedNodes[@]}" to-be 0
+  expect "${#rewriteResults[@]}" to-be 0
+done

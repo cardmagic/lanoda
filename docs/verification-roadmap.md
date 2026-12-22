@@ -90,6 +90,35 @@ rejection, with 96,654 expression and 987 level nodes. It spends 706,644
 fuel instead of #17's 820,125 (13.84% less); wall elapsed 341.65 vs 394.82s
 again reflects overlapping workloads, not a controlled timing result.
 
+A separate combined kernel/performance experiment on the same exact
+25,982-record, 1,424,975-byte prefix (SHA-256
+`b09865f8208551b8bd161bd1de507b25c358d12f9a8ca04823d0d9ce66332b0e`;
+5,000,000 total / 999,999 per-declaration fuel) exposed cache saturation as
+an important scaling limit. Pure caches formerly stopped admitting new keys
+when full, until the next declaration. The revised policy leaves half of each
+bounded cache free at declaration boundaries and refreshes a full map on an
+in-declaration miss, without removing any immutable arena node or changing
+conversion rules. On `Nat.gcd_zero_right` at record 23,793, the old policy
+added 91,489 expressions and spent 247,627 fuel; the revised policy added
+8,363 expressions and spent 44,648 fuel (10.94× fewer nodes and 5.55× less
+fuel for that exact theorem). Earlier declarations retained 8,978 additional
+nodes with the new policy, because clearing a pure cache can lose sharing.
+At the common completed theorem the total retained expressions were 242,789
+and 168,641 respectively, with both runs having checked 150 theorems under
+the same two standard axiom assumptions. These are declaration-local
+measurements, not a whole-export timing claim or a verified RH proof.
+On that entire bounded prefix, however, the old policy timed out at 900 s
+(605 completed declaration records, 159 theorems, 275,711 expressions,
+1,162 levels and 1,574,592 fuel used). The revised policy completed all 626
+source declaration records and 177 theorems, with the same two validated
+standard axioms, in 777.45 s; 209,540 expressions, 1,169 levels and 1,442,235
+fuel used. Peak process RSS was 232,554,496 versus 198,950,912 bytes. Other
+jobs shared the computer during both measurements, so wall time is not a
+controlled comparative benchmark. Both runs used the same input bytes,
+checker combination and fuel caps; the only candidate change was cache policy
+and diagnostic logging of cache refreshes. No full-export acceptance is
+claimed.
+
 The optional [packed arena experiment](../benchmarks/packed-arena/README.md)
 independently reproduces every structural metadata row and 1,500 real DAG
 lift queries (including all generated node records) on the same 19,841-row
