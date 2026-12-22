@@ -44,12 +44,12 @@ it "charges fuel for unused universe parameters" do
 ROWS
   local control: string = "$(mktemp)"
   sed 's/"levelParams":\[2,3,4,5\]/"levelParams":[]/' "$scratch" > "$control"
-  # The same body needs 15 units without parameters and 19 with all four.
-  # At 18 the control passes; missing even one parameter charge would let
+  # The same body needs 14 units without parameters and 18 with all four.
+  # At 17 the control passes; missing even one parameter charge would let
   # the second run pass too, so this catches the fuel-accounting regression.
-  run -0 { lucash bin/lanoda.lsh --fuel 18 "$control" }
-  run -0 { lucash bin/lanoda.lsh --fuel 19 "$scratch" }
-  run { lucash bin/lanoda.lsh --fuel 18 "$scratch" }
+  run -0 { lucash bin/lanoda.lsh --fuel 17 "$control" }
+  run -0 { lucash bin/lanoda.lsh --fuel 18 "$scratch" }
+  run { lucash bin/lanoda.lsh --fuel 17 "$scratch" }
   rm -f "$scratch" "$control"
   expect "$status" to-be 1
   expect "$stderr" to-contain "fuel exhausted"

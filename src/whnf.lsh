@@ -1,6 +1,6 @@
 # typed: strong
 import { spend } from "./budget.lsh"
-import { instantiate, node, substitute } from "./expr.lsh"
+import { instantiate, node, substitute, refresh_expression_caches } from "./expr.lsh"
 import { recursor_major, reduce_recursor } from "./recursors.lsh"
 import { quotient_major, reduce_quotient } from "./quotient.lsh"
 import { reduce_projection } from "./projection.lsh"
@@ -8,15 +8,19 @@ import { reduce_projection } from "./projection.lsh"
 declare -ga definitions parameters signatures names freeDepth
 declare -gA nameIds
 declare -gi resultId normalCacheEnabled normalCacheCount certifiedNatBle certifiedNatAdd certifiedNatMul certifiedNatPow decodedNat
-declare -gA normalResults
+declare -gA normalResults conversionResults
+declare -gi conversionCacheCount
 
 # Only ordinary declaration checking enters a cache epoch. The checked
 # environment is read-only inside it; partially registered inductives and
 # quotient packages never enter one. Results are expression IDs, not typing or
 # proof-irrelevance judgments, and are never reused across declarations.
 export function begin_normal_cache(): boolean {
+  refresh_expression_caches
   normalResults=()
   normalCacheCount=0
+  conversionResults=()
+  conversionCacheCount=0
   normalCacheEnabled=1
 }
 
@@ -24,6 +28,8 @@ export function end_normal_cache(): boolean {
   normalCacheEnabled=0
   normalResults=()
   normalCacheCount=0
+  conversionResults=()
+  conversionCacheCount=0
 }
 
 function remember_normal(index: number): boolean {

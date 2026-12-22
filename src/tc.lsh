@@ -21,6 +21,7 @@ declare -gi resultId naturalName stringName theoremCount axiomCount quotientStag
 
 function scope_level(index: number): boolean {
   spend
+  [[ "${levelHasParams[index]:-1}" != 0 ]] || return 0
   case "${levelKind[index]}" in
     param) [[ -n "${active[${levelLeft[index]}]}" ]] || reject "unbound universe parameter" ;;
     succ) scope_level "${levelLeft[index]}" ;;

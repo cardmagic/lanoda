@@ -4,7 +4,7 @@ import { instantiate_level } from "./levels.lsh"
 import { reject } from "./errors.lsh"
 import { spend } from "./budget.lsh"
 
-declare -ga kind first second third freeDepth
+declare -ga kind first second third freeDepth exprHasParams levelHasParams
 declare -gA generatedNodes rewriteResults
 # Expressions append densely. Cache counts track distinct keys, not writes.
 # parse_export resets all three counters with their arrays.
@@ -46,6 +46,50 @@ export function note_free_depth(index: number): boolean {
   freeDepth[index]="$need"
 }
 
+# A universe-free expression is unchanged by any universe substitution.
+# Derive this flag from immutable level/term children, not exporter claims.
+export function note_expr_params(index: number): boolean {
+  local has: number = 1
+  case "${kind[index]}" in
+    bvar|natVal|strVal) has=0 ;;
+    sort) has="${levelHasParams[${first[index]}]:-1}" ;;
+    const)
+      has=0
+      local -a universes
+      read -r -a universes <<< "${second[index]}"
+      for universe in "${universes[@]}"; do
+        if [[ "${levelHasParams[universe]:-1}" != 0 ]]; then
+          has=1
+          break
+        fi
+      done
+      ;;
+    proj) has="${exprHasParams[${first[index]}]:-1}" ;;
+    app|lam|forallE|letE)
+      if [[ "${exprHasParams[${first[index]}]:-1}" == 0 &&
+            "${exprHasParams[${second[index]}]:-1}" == 0 ]]; then
+        has=0
+        if [[ "${kind[index]}" == letE && "${exprHasParams[${third[index]}]:-1}" != 0 ]]; then has=1; fi
+      fi
+      ;;
+  esac
+  exprHasParams[index]="$has"
+}
+
+# Refresh saturated pure caches between declarations. Keeping a permanently
+# full map would prevent sharing the repeated expressions in later proofs.
+# IDs themselves remain immutable and no retained expression is discarded.
+export function refresh_expression_caches(): boolean {
+  if (( nodeCacheCount >= 65536 )); then
+    generatedNodes=()
+    nodeCacheCount=0
+  fi
+  if (( rewriteCacheCount >= 32768 )); then
+    rewriteResults=()
+    rewriteCacheCount=0
+  fi
+}
+
 export function node(tag: string, left: number, right: string = "", extra: string = ""): boolean {
   if [[ "$tag" == proj ]]; then
     extra="${extra:-0}"
@@ -69,6 +113,7 @@ export function node(tag: string, left: number, right: string = "", extra: strin
   second[resultId]="$right"
   third[resultId]="$extra"
   note_free_depth "$resultId"
+  note_expr_params "$resultId"
   if (( ${#nodeKey} <= 128 && nodeCacheCount < 65536 )); then
     if [[ -z "${generatedNodes[$nodeKey]}" ]]; then
       nodeCacheCount=$((nodeCacheCount+1))
@@ -123,7 +168,9 @@ function rewrite(index: number, operation: string, cutoff: number, value: string
   spend
   resultId="$index"
   local tag: string = "${kind[index]}"
-  if [[ "$operation" != instantiate ]]; then
+  if [[ "$operation" == instantiate ]]; then
+    [[ "${exprHasParams[index]:-1}" != 0 ]] || return 0
+  else
     local neededDepth: number = "${freeDepth[index]:--1}"
     if (( neededDepth >= 0 && neededDepth <= cutoff )); then return 0; fi
   fi
