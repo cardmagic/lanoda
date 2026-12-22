@@ -144,7 +144,8 @@ it "never reuses a strict conversion verdict across declaration epochs" do
   end_normal_cache
   definitions[1]="$target"
   begin_normal_cache
-  defeq "$neutral" "$target"
+  if defeq "$neutral" "$target"; then verdict=1; fi
+  expect "$verdict" to-be 1
   parse_export fixtures/parser.ndjson
   expect "$conversionCacheCount" to-be 0
   expect "${#conversionResults[@]}" to-be 0

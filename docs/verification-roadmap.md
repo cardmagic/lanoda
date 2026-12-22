@@ -66,6 +66,12 @@ At record 17,364, 88 theorems had been checked without axiom assumptions;
 `Nat.add_comm._f` at record 17,746 with kernel fuel exhaustion under the
 same 999,999 cap. At the last completed record, 6,388 fuel remained.
 
+With bounded pure universe and conversion memoization, the same sample
+now reaches record 19,197: 522 declaration records, 109 theorems, and
+validated `propext`. The next rejection is unsupported `Acc` at record
+19,271. The selected candidate retains 179,874 fuel, versus 135,660
+for universe-only optimization.
+
 The larger file is NOT accepted, and none of the five named challenge
 statements have been verified. This is measured kernel work on the same
 bytes, not a controlled timing comparison or an estimate of percentage
@@ -333,9 +339,9 @@ and Lest suite. A proof with an unsupported construct should fail, not be skippe
    adversarial counterfeit rules. Extend prefix
    verification only at declaration boundaries; separately verify a small genuine
    Mathlib theorem and its complete dependency closure with no unsupported terms. The current measured
-   progress is 92 dependency theorems through record 17,662 of the fixed
-   larger sample, with one validated standard axiom and a subsequent fuel
-   rejection; mutual families, nested
+   progress is 109 dependency theorems through record 19,197 of the fixed
+   larger sample, with one validated standard axiom and a subsequent
+   unsupported accessibility inductive; mutual families, nested
    eliminators and higher-order recursion remain unsupported.
 3. **Core conversions:** extend the conservative checked proof irrelevance and
    canonical Eq conversion; implement general K, function/structure eta, universe
