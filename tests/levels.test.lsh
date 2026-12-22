@@ -1,6 +1,9 @@
 # typed: strong
 import { it, expect, run } from "gh:lucash-org/lest@^0"
 import { level, equal_levels, instantiate_level } from "../src/levels.lsh"
+import { parse_export } from "../src/parser.lsh"
+declare -gi nextLevelId levelCacheCount
+declare -gA generatedLevels
 
 it "compares successors, max and imax including zero assignments" do
   level zero
@@ -30,4 +33,22 @@ it "instantiates parameters simultaneously" do
   level max 2 5
   instantiate_level 4 "4 5" "2 0"
   run -0 { equal_levels "$resultId" 6 }
+done
+
+it "shares exact generated levels without renumbering input levels" do
+  parse_export fixtures/parser.ndjson
+  expect "$nextLevelId" to-be 2
+  level succ 0
+  local generated: number = "$resultId"
+  expect "$generated" to-be 2
+  level succ 0
+  expect "$resultId" to-be "$generated"
+  expect "$nextLevelId" to-be 3
+  level imax 0 0
+  expect "$resultId" to-be 3
+  expect "$levelCacheCount" to-be 2
+  parse_export fixtures/parser.ndjson
+  expect "$nextLevelId" to-be 2
+  expect "$levelCacheCount" to-be 0
+  expect "${#generatedLevels[@]}" to-be 0
 done

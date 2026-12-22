@@ -1,10 +1,11 @@
 # typed: strong
 import { reject } from "./errors.lsh"
+import { note_free_depth } from "./expr.lsh"
 import { check_dag_order, valid_header, valid_projection, has_declarations } from "./guards.lsh"
 
-declare -ga names levelKind levelLeft levelRight kind first second third declarations declarationLines
-declare -gA nameIds generatedNodes rewriteResults normalResults
-declare -gi lineNumber nextExprId nodeCacheCount rewriteCacheCount normalCacheEnabled normalCacheCount
+declare -ga names levelKind levelLeft levelRight kind first second third freeDepth declarations declarationLines
+declare -gA nameIds generatedNodes rewriteResults normalResults generatedLevels
+declare -gi lineNumber nextExprId nodeCacheCount rewriteCacheCount normalCacheEnabled normalCacheCount nextLevelId levelCacheCount certifiedNatBle
 
 function invalid(reason: string): boolean {
   reject "line $lineNumber: $reason"
@@ -39,8 +40,9 @@ function read_name(index: string, tag: string, payload: string): boolean {
 }
 
 function read_level(index: string, tag: string, payload: string): boolean {
-  [[ "$index" == "${#levelKind[@]}" ]] || invalid "nonsequential level index"
+  [[ "$index" == "$nextLevelId" ]] || invalid "nonsequential level index"
   levelKind[index]="$tag"
+  nextLevelId=$((index+1))
   case "$tag" in
     max|imax)
       local pair: number[] = "$payload"
@@ -80,7 +82,7 @@ function read_expression(index: string, tag: string, payload: string): boolean {
       return 0
       ;;
     bvar) natural "$payload"; first[index]="$payload"; return 0 ;;
-    sort) reference "$payload" "${#levelKind[@]}"; first[index]="$payload"; return 0 ;;
+    sort) reference "$payload" "$nextLevelId"; first[index]="$payload"; return 0 ;;
     const|app|lam|forallE|letE|proj) ;;
     *) invalid "unsupported expression $tag" ;;
   esac
@@ -106,7 +108,7 @@ function read_expression(index: string, tag: string, payload: string): boolean {
   if [[ "$tag" == const ]]; then
     local levels: number[] = "${fields[us]}"
     for item in "${levels[@]}"; do
-      reference "$item" "${#levelKind[@]}"
+      reference "$item" "$nextLevelId"
     done
     first[index]="${fields[name]}"
     second[index]="${levels[*]}"
@@ -194,6 +196,7 @@ function read_record(row: IndexedName | Level | Atom | Compound | Declaration | 
     read_level "${row[il]}" "$tag" "${row[$tag]}"
   elif [[ -n "${row[ie]}" ]]; then
     read_expression "${row[ie]}" "$tag" "${row[$tag]}"
+    note_free_depth "${row[ie]}"
   else
     invalid "bad indexed record"
   fi
@@ -217,13 +220,18 @@ export function parse_export(path: string): boolean {
   normalResults=()
   normalCacheEnabled=0
   normalCacheCount=0
+  certifiedNatBle=0
   levelKind=(zero)
+  nextLevelId=1
+  generatedLevels=()
+  levelCacheCount=0
   levelLeft=()
   levelRight=()
   kind=()
   first=()
   second=()
   third=()
+  freeDepth=()
   declarations=()
   declarationLines=()
   lineNumber=0

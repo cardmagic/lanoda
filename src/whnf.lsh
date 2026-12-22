@@ -5,8 +5,9 @@ import { recursor_major, reduce_recursor } from "./recursors.lsh"
 import { quotient_major, reduce_quotient } from "./quotient.lsh"
 import { reduce_projection } from "./projection.lsh"
 
-declare -ga definitions parameters signatures names
-declare -gi resultId normalCacheEnabled normalCacheCount
+declare -ga definitions parameters signatures names freeDepth
+declare -gA nameIds
+declare -gi resultId normalCacheEnabled normalCacheCount certifiedNatBle decodedNat
 declare -gA normalResults
 
 # Only ordinary declaration checking enters a cache epoch. The checked
@@ -33,6 +34,56 @@ function remember_normal(index: number): boolean {
     fi
   fi
   return 0
+}
+
+# Decode only bounded closed numeral forms. Fifteen decimal digits plus
+# at most 200 successors are below 2^53 and cannot lose integer precision.
+# Every step spends fuel. Larger or neutral arguments use ordinary reduction.
+function bounded_natural(expression: number): boolean {
+  local cursor: number = "$expression"
+  local successors: number = 0
+  local zeroName: number = "${nameIds[Nat.zero]:-0}"
+  local succName: number = "${nameIds[Nat.succ]:-0}"
+  while (( successors < 200 )); do
+    spend
+    whnf "$cursor"
+    cursor="$resultId"
+    if [[ "${kind[cursor]}" == natVal ]]; then
+      local digits: string = "${first[cursor]}"
+      [[ "$digits" =~ ^(0|[1-9][0-9]{0,14})$ ]] || return 1
+      decodedNat="$((digits+successors))"
+      return 0
+    fi
+    if [[ "${kind[cursor]}" == const && "${first[cursor]}" == "$zeroName" && -z "${second[cursor]}" ]]; then
+      decodedNat="$successors"
+      return 0
+    fi
+    [[ "${kind[cursor]}" == app ]] || return 1
+    local head: number = "${first[cursor]}"
+    [[ "${kind[head]}" == const && "${first[head]}" == "$succName" && -z "${second[head]}" ]] || return 1
+    cursor="${second[cursor]}"
+    successors=$((successors+1))
+  done
+  return 1
+}
+
+function reduce_certified_comparison(application: number): boolean {
+  (( certifiedNatBle > 0 )) || return 1
+  local prefix: number = "${first[application]}"
+  [[ "${kind[prefix]}" == app ]] || return 1
+  local head: number = "${first[prefix]}"
+  [[ "${kind[head]}" == const && "${first[head]}" == "$certifiedNatBle" && -z "${second[head]}" ]] || return 1
+  local a: number = "${second[prefix]}"
+  local b: number = "${second[application]}"
+  [[ "${freeDepth[a]:--1}" == 0 && "${freeDepth[b]:--1}" == 0 ]] || return 1
+  bounded_natural "$a" || return 1
+  local leftValue: number = "$decodedNat"
+  bounded_natural "$b" || return 1
+  if (( leftValue <= decodedNat )); then
+    node const "${nameIds[Bool.true]}"
+  else
+    node const "${nameIds[Bool.false]}"
+  fi
 }
 
 export function whnf(index: number): boolean {
@@ -73,6 +124,10 @@ export function whnf(index: number): boolean {
         fi
         ;;
       app)
+        if reduce_certified_comparison "$current"; then
+          remember_normal "$index"
+          return 0
+        fi
         whnf "$left"
         if [[ "${kind[resultId]}" != lam ]]; then
           if (( resultId == left )); then

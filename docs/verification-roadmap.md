@@ -15,6 +15,10 @@ includes Mathlib's `RiemannHypothesis` and four additional universally quantifie
 zeta/Dirichlet L-function statements. The target is the full statement, not a
 finite-height calculation. The report records only the three standard axioms.
 Lanoda has not independently checked these final proof terms or their statements.
+The pinned compact source names the RH target `riemannHypothesis`, whose proof
+is `New.zeta_zeros_on_line New.grh`. A one-target export would still include
+the central GRH proof; the size and verification frontier of that closure
+have not yet been measured.
 
 | Input | Uncompressed bytes | Declaration records | SHA-256 (uncompressed) |
 |---|---:|---:|---|
@@ -28,6 +32,34 @@ and 47 MB. Full inputs must be authenticated by their uncompressed digest before
 an end-to-end check; a downloaded prefix cannot authenticate the full file.
 
 ## Empirical milestones
+
+### Current large-prefix frontier
+
+The fixed, declaration-complete 19,841-record sample is 1,113,199 bytes,
+SHA-256 `0dfef12ee968951a27e4e416147101b0ef64d73308debea7c7da96a1718d751e`.
+On Lucash 0.7 with the same 999,999 fuel cap, verified positive nested
+constructors reach record 11,353 (57 dependency theorems, no axioms), then
+exhaust fuel in the theorem `_private.Init.Prelude.#0.isValidChar_UInt32`.
+
+Computing the required enclosing binder depth from DAG children, sharing
+identical generated universes, and certifying `Nat.ble`'s three symbolic
+recurrences before bounded numeral reduction advances that frontier:
+
+| Metric at record 11,353 | Before | After |
+|---|---:|---:|
+| Fuel used | 697,293 | 494,566 |
+| Retained expression nodes | 62,622 | 57,183 |
+| Retained level nodes | 4,054 | 715 |
+
+The new build checks `isValidChar_UInt32` and `Char.ofNatAux._private_1`,
+then rejects at record 11,428 (`Char.ofNatAux`) with the recursion-depth limit.
+It checks 315 declaration records, 58 theorems, zero axiom assumptions before
+rejection. The larger file is NOT accepted, and none of the five named
+challenge statements have been verified. This is measured kernel work on the
+same bytes, not a controlled timing comparison or an estimate of percentage
+completion.
+
+
 
 On a small 64 KiB HTTP range sample from the compact solution, the previous
 checker at `0fd385c` stopped at record 65 (`Quot.type`). The current checker
@@ -289,9 +321,9 @@ and Lest suite. A proof with an unsupported construct should fail, not be skippe
    adversarial counterfeit rules. Extend prefix
    verification only at declaration boundaries; separately verify a small genuine
    Mathlib theorem and its complete dependency closure with no unsupported terms. The current measured
-   progress is 23 dependency theorems through record 7010; larger exports,
-   mutual/nested families and higher-order recursion remain unmeasured or
-   unsupported.
+   progress is 58 dependency theorems through record 11,413 of the fixed
+   larger sample, with a subsequent rejection; mutual families, nested
+   eliminators and higher-order recursion remain unsupported.
 3. **Core conversions:** extend the conservative checked proof irrelevance and
    canonical Eq conversion; implement general K, function/structure eta, universe
    equivalence and Lean's literal computations. Cross-check genuine and crafted

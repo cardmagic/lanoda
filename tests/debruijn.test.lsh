@@ -223,3 +223,49 @@ it "resets the expression arena and both cache counts on a second parse" do
   expect "$resultId" to-be 2
   expect "$nodeCacheCount" to-be 1
 done
+
+it "skips closed DAGs with fuel while preserving free variables under binders" do
+  node sort 0
+  local domain: number = "$resultId"
+  node bvar 0
+  local bound: number = "$resultId"
+  node lam "$domain" "$bound"
+  local closed: number = "$resultId"
+  node app "$closed" "$closed"
+  closed="$resultId"
+  reset_fuel 1
+  lift "$closed" 3
+  expect "$resultId" to-be "$closed"
+  reset_fuel 1
+  substitute "$closed" "$bound"
+  expect "$resultId" to-be "$closed"
+  reset_fuel 100
+  node bvar 1
+  local free: number = "$resultId"
+  node lam "$domain" "$free"
+  local open: number = "$resultId"
+  lift "$open" 2
+  expect "${first[${second[resultId]}]}" to-be 3
+  node letE "$domain" "$bound" "$free"
+  local openLet: number = "$resultId"
+  lift "$openLet" 2
+  expect "${first[${third[resultId]}]}" to-be 3
+  expect "${second[resultId]}" to-be "$bound"
+  node proj "$free" 23
+  lift "$resultId" 2
+  expect "${first[${first[resultId]}]}" to-be 3
+done
+
+it "derives binder metadata from input DAGs and resets it after parsing" do
+  parse_export fixtures/parser.ndjson
+  node bvar 0
+  local free: number = "$resultId"
+  node app "$free" "$free"
+  reset_fuel 100
+  lift "$resultId" 2
+  expect "${first[${first[resultId]}]}" to-be 2
+  parse_export fixtures/parser.ndjson
+  reset_fuel 1
+  substitute 1 0
+  expect "$resultId" to-be 1
+done

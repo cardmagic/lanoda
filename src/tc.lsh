@@ -17,7 +17,7 @@ declare -gA nameIds
 declare -ga context signatures definitions parameters active structureConstructors structureParameters structureFields structureProofFields declarationLines
 declare -ga genericRecConstructors genericRecParams genericRecIndices genericRecMotiveOffset genericCtorFields genericCtorRecursive
 declare -ga positiveContainers unsupportedNestedRecursors
-declare -gi resultId naturalName stringName theoremCount axiomCount quotientStage
+declare -gi resultId naturalName stringName theoremCount axiomCount quotientStage certifiedNatBle
 
 function scope_level(index: number): boolean {
   spend
@@ -984,6 +984,61 @@ function verify_inductive(payload: string): boolean {
   esac
 }
 
+# Certify the computation on all naturals by structural induction:
+# f 0 n = true; f (succ m) 0 = false; f (succ m) (succ n) = f m n.
+# These are strict context-free conversions of open terms with Nat binders,
+# not tests of particular numeric values or trust in a name/exported rule.
+# Only the already checked Nat -> Nat -> Bool definition can enter the fast path.
+function certify_nat_comparison(identifier: number): boolean {
+  local nat: number = "${nameIds[Nat]:-0}"
+  local boolean: number = "${nameIds[Bool]:-0}"
+  local zeroName: number = "${nameIds[Nat.zero]:-0}"
+  local succName: number = "${nameIds[Nat.succ]:-0}"
+  local trueName: number = "${nameIds[Bool.true]:-0}"
+  local falseName: number = "${nameIds[Bool.false]:-0}"
+  for required in "$nat" "$boolean" "$zeroName" "$succName" "$trueName" "$falseName"; do
+    (( required > 0 )) && [[ -n "${signatures[required]}" ]] || return 1
+  done
+  [[ -z "${parameters[identifier]}" ]] || return 1
+  node const "$nat"
+  local natType: number = "$resultId"
+  node const "$boolean"
+  node forallE "$natType" "$resultId"
+  node forallE "$natType" "$resultId"
+  defeq "${signatures[identifier]}" "$resultId" || return 1
+  node const "$identifier"
+  local comparison: number = "$resultId"
+  node const "$zeroName"
+  local zero: number = "$resultId"
+  node const "$succName"
+  local succ: number = "$resultId"
+  node const "$trueName"
+  local yes: number = "$resultId"
+  node const "$falseName"
+  local no: number = "$resultId"
+  node bvar 0
+  local n: number = "$resultId"
+  node bvar 1
+  local m: number = "$resultId"
+  node app "$succ" "$m"
+  local sm: number = "$resultId"
+  node app "$succ" "$n"
+  local sn: number = "$resultId"
+  node app "$comparison" "$zero"
+  node app "$resultId" "$n"
+  defeq "$resultId" "$yes" || return 1
+  node app "$comparison" "$sm"
+  node app "$resultId" "$zero"
+  defeq "$resultId" "$no" || return 1
+  node app "$comparison" "$m"
+  node app "$resultId" "$n"
+  local recursive: number = "$resultId"
+  node app "$comparison" "$sm"
+  node app "$resultId" "$sn"
+  defeq "$resultId" "$recursive" || return 1
+  certifiedNatBle="$identifier"
+}
+
 function verify_declaration(tag: string, entry: Record<string, unknown>): boolean {
   local identifier: number = "${entry[name]}"
   local name: string = "${names[identifier]}"
@@ -1024,6 +1079,12 @@ function verify_declaration(tag: string, entry: Record<string, unknown>): boolea
   parameters[identifier]="${universes[*]}"
   if [[ "$tag" == def ]]; then
     definitions[identifier]="${entry[value]}"
+    if [[ "$name" == Nat.ble ]]; then
+      begin_normal_cache
+      certify_nat_comparison "$identifier" || true
+      # Discard ordinary normal forms computed before acceleration is active.
+      end_normal_cache
+    fi
   fi
 }
 
@@ -1046,6 +1107,7 @@ export function verify(limit: number, verbosity: string): boolean {
   positiveContainers=()
   unsupportedNestedRecursors=()
   naturalName=0
+  certifiedNatBle=0
   stringName=0
   theoremCount=0
   axiomCount=0

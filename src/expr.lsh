@@ -4,11 +4,47 @@ import { instantiate_level } from "./levels.lsh"
 import { reject } from "./errors.lsh"
 import { spend } from "./budget.lsh"
 
-declare -ga kind first second third
+declare -ga kind first second third freeDepth
 declare -gA generatedNodes rewriteResults
 # Expressions append densely. Cache counts track distinct keys, not writes.
 # parse_export resets all three counters with their arrays.
 declare -gi resultId nextExprId nodeCacheCount rewriteCacheCount
+
+# Required enclosing binder depth, computed only from validated DAG children.
+# A subtree with freeDepth <= cutoff cannot be changed by a lift/substitution
+# at that cutoff. Unknown metadata is conservative and never skips a rewrite.
+export function note_free_depth(index: number): boolean {
+  local tag: string = "${kind[index]}"
+  local need: number = 0
+  local a: number = 0
+  local b: number = 0
+  case "$tag" in
+    bvar) need="$((first[index]+1))" ;;
+    sort|const|natVal|strVal) ;;
+    proj)
+      need="${freeDepth[${first[index]}]:--1}"
+      ;;
+    app|lam|forallE|letE)
+      a="${freeDepth[${first[index]}]:--1}"
+      b="${freeDepth[${second[index]}]:--1}"
+      if (( a < 0 || b < 0 )); then
+        freeDepth[index]=-1
+        return 0
+      fi
+      if [[ "$tag" != app ]] && (( b > 0 )); then
+        b=$((b-1))
+      fi
+      need="$a"
+      if (( b > need )); then need="$b"; fi
+      if [[ "$tag" == letE ]]; then
+        a="${freeDepth[${third[index]}]:--1}"
+        if (( a < 0 || a > need )); then need="$a"; fi
+      fi
+      ;;
+    *) need=-1 ;;
+  esac
+  freeDepth[index]="$need"
+}
 
 export function node(tag: string, left: number, right: string = "", extra: string = ""): boolean {
   if [[ "$tag" == proj ]]; then
@@ -32,6 +68,7 @@ export function node(tag: string, left: number, right: string = "", extra: strin
   first[resultId]="$left"
   second[resultId]="$right"
   third[resultId]="$extra"
+  note_free_depth "$resultId"
   if (( ${#nodeKey} <= 128 && nodeCacheCount < 65536 )); then
     if [[ -z "${generatedNodes[$nodeKey]}" ]]; then
       nodeCacheCount=$((nodeCacheCount+1))
@@ -86,6 +123,10 @@ function rewrite(index: number, operation: string, cutoff: number, value: string
   spend
   resultId="$index"
   local tag: string = "${kind[index]}"
+  if [[ "$operation" != instantiate ]]; then
+    local neededDepth: number = "${freeDepth[index]:--1}"
+    if (( neededDepth >= 0 && neededDepth <= cutoff )); then return 0; fi
+  fi
   case "$tag" in
     natVal|strVal) return 0 ;;
     sort|const)

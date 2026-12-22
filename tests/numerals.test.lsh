@@ -55,3 +55,27 @@ ROWS
   expect "$status" to-be 0
   expect "$output" to-contain "2 theorem"
 done
+
+it "checks real billion-scale comparison proofs using certified recurrence" do
+  run -0 { lucash bin/lanoda.lsh --fuel 50000 fixtures/large-nat-comparison.ndjson }
+  expect "$output" to-contain "4 theorem(s), 0 axiom assumption(s)"
+done
+
+# The source fixture places both earlier well-typed Nat -> Nat -> Bool
+# constant definitions before Nat.ble. Neither satisfies all recurrences.
+function reject_forged_comparison(fake: number): boolean {
+  local scratch: string = "$(mktemp)"
+  sed "s/\"name\":62,\"safety\":\"safe\",\"type\":53,\"value\":319/\"name\":62,\"safety\":\"safe\",\"type\":53,\"value\":$fake/" fixtures/large-nat-comparison.ndjson > "$scratch"
+  run { lucash bin/lanoda.lsh --fuel 50000 "$scratch" }
+  rm -f "$scratch"
+  expect "$status" to-be 1
+  expect "$stderr" to-contain "type mismatch"
+}
+
+it "rejects a forged always-false Nat.ble of the correct type" do
+  reject_forged_comparison 55
+done
+
+it "rejects a forged always-true Nat.ble of the correct type" do
+  reject_forged_comparison 57
+done
