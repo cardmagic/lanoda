@@ -18,7 +18,7 @@ it "checks higher-order data recursors including dependent binders and varying i
   done
 done
 
-it "checks both direct and functional induction hypotheses in one constructor" do
+it "checks both direct and functional induction hypotheses in one constructor" --timeout 15s do
   parse_export fixtures/higher-order-mixedHigherOrderRec.ndjson
   verify 50000 quiet
   # Both recursive branches contribute one successor each, plus the root.

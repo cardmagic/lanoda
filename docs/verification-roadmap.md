@@ -31,9 +31,15 @@ A streaming census of the complete compact solution with the SHA-256 digest
 above found 2,419 inductive groups: 2,407 ordinary non-mutual groups, 11
 reflexive groups and one nested group (`Lean.Syntax`). No mutual groups
 occur. The nested group's emitted recursor name IDs 1754, 1765 and 1766
-have no constant-expression references after the declaration at record
-10,297. General mutual and nested eliminators are still unsupported by
-Lanoda, but neither is required by these particular proof bytes.
+have no new constant-expression nodes after the declaration at record
+10,297. To check reuse of earlier expressions, the three existing
+recursor-constant nodes (8073, 8086 and 8134) and all their transitive
+dependent expression nodes before that declaration were collected (87
+DAG nodes total including the seeds). An independent streaming pass
+found zero later direct expression-edge or declaration references to
+any of these 87 nodes. General mutual and nested eliminators are still
+unsupported by Lanoda, but neither is referenced outside the nested
+group's own exported rule bodies in these particular proof bytes.
 The 11 reflexive groups are `Acc`, `TopologicalSpace.GenerateOpen`,
 `ChainClosure`, `MeasurableSpace.GenerateMeasurable`,
 `MeasurableSpace.DynkinSystem.GenerateHas`,
@@ -107,6 +113,32 @@ theorems**, one validated standard axiom (`propext`), 98,419 expression
 nodes, 1,048 levels, and 839,222 fuel used (160,777 remaining).
 The wall time of 386.54 seconds is not a controlled benchmark because
 other tests ran concurrently.
+
+Extending the original sample to the complete declaration boundary at
+record 20,822 (SHA-256
+`3cc0ebd8e0934a06e897eeceb52bfb0d0ad57dc2e59554f00190b434c3efd8da`),
+the higher-order-only checker reaches record 20,042 (541 declarations,
+115 theorems, `propext` and `Quot.sound`, 150,859 fuel remaining) and
+rejects `funext` (record 20,122) with a type mismatch. The exact genuine
+Lean 4.35.0 dependency closure obtained with
+`leanexport Init -- WellFounded.Nat.fix_eq` consists of 5,067 records
+(SHA-256 `9bd76e762dbd0d4078b0c497901af355d3a9d025101be489f9ae412531b5e76e`).
+It rejected the same `funext` dependency at record 4,191. With typed
+function eta, the complete separate dependency closure now passes:
+116 declaration records, 27 theorems, exact `Quot.sound`, 29,700
+retained expression nodes, 408 levels and 221,437 fuel used. This
+checks the theorem `WellFounded.Nat.fix_eq` itself, rather than using
+a trusted oracle.
+
+The exact **20,822-record** compact solution prefix then independently
+passes with typed eta: 545 declaration records, **118 dependency
+theorems**, two validated standard axioms (`propext`, `Quot.sound`),
+110,250 retained expression nodes, 1,087 levels, and **953,877 fuel
+used** (46,122 remaining under the unchanged 999,999 cap). The last
+checked theorem is `WellFounded.Nat.fix_eq`. Elapsed time 455.65 seconds
+is not a controlled timing comparison because other tests ran
+concurrently. The separate dependency closure and fixed prefix both
+now validate the actual theorem.
 
 None of the five named challenge statements have been verified. This is
 measured kernel work on the same bytes, not an estimate of percentage
@@ -374,13 +406,14 @@ and Lest suite. A proof with an unsupported construct should fail, not be skippe
    adversarial counterfeit rules. Extend prefix
    verification only at declaration boundaries; separately verify a small genuine
    Mathlib theorem and its complete dependency closure with no unsupported terms. The current measured
-   progress is 114 dependency theorems through all 19,841 records of the fixed
-   larger sample (one validated standard axiom); mutual families and nested
+   progress is 118 dependency theorems through all 20,822 records of the fixed
+   larger sample (two validated standard axioms); mutual families and nested
    eliminators remain unsupported. The higher-order single-family fragment now
    verifies genuine exported `Acc` constructors and recursors, including
    dependent functional induction hypotheses.
 3. **Core conversions:** extend the conservative checked proof irrelevance and
-   canonical Eq conversion; implement general K, function/structure eta, universe
+   canonical Eq conversion; typed function eta now checks the genuine
+   `funext` dependency. Implement remaining general K, structure eta, universe
    equivalence and Lean's literal computations. Cross-check genuine and crafted
    cases against the independent reference kernel. Refuse unknown declarations,
    unsafe constants, malformed DAG references and unapproved axioms.

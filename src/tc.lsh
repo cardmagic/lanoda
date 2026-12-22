@@ -158,6 +158,31 @@ function checked_whnf(term: number, comparisonDepth: number): boolean {
   resultId="$normal"
 }
 
+# Function eta compares a lambda to a non-lambda at an independently
+# checked function type. Do not put eta into context-free conversion: its
+# domain and the introduced bound variable depend on the typing context.
+function checked_function_domain(term: number, comparisonDepth: number): boolean {
+  local proofComparisonDisabled: number = 1
+  infer "$term" "$comparisonDepth"
+  whnf "$resultId"
+  [[ "${kind[resultId]}" == forallE ]] || return 1
+  resultId="${first[resultId]}"
+}
+
+function checked_function_eta(lambdaTerm: number, neutralTerm: number, comparisonDepth: number): boolean {
+  [[ "${kind[lambdaTerm]}" == lam && "${kind[neutralTerm]}" != lam ]] || return 1
+  checked_function_domain "$neutralTerm" "$comparisonDepth" || return 1
+  local domain: number = "$resultId"
+  defeq "${first[lambdaTerm]}" "$domain" || return 1
+  lift "$neutralTerm" 1
+  local lifted: number = "$resultId"
+  node bvar 0
+  node app "$lifted" "$resultId"
+  local applied: number = "$resultId"
+  context[comparisonDepth]="$domain"
+  checked_defeq "${second[lambdaTerm]}" "$applied" "$((comparisonDepth+1))"
+}
+
 # Congruence on well-typed normal forms: for dependent binders compare
 # their domains first, then compare the bodies with the left domain in
 # the extended context. A convertible right domain has the same typing
@@ -194,6 +219,10 @@ function checked_defeq(leftTerm: number, rightTerm: number, comparisonDepth: num
         fi
         ;;
     esac
+  fi
+  if checked_function_eta "$checkedLeft" "$checkedRight" "$comparisonDepth" ||
+     checked_function_eta "$checkedRight" "$checkedLeft" "$comparisonDepth"; then
+    return 0
   fi
   same_checked_proposition "$checkedLeft" "$checkedRight" "$comparisonDepth"
 }

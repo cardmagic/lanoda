@@ -131,11 +131,17 @@ including malformed JSON.
   normalization and inductive/recursor signature matching remain strict.
   Canonical `Eq.rec` also reduces a neutral proof major only when checked
   endpoints agree and the synthesized reflexivity proof has the required type.
+  Typed function eta compares a lambda against a non-lambda only after
+  independently inferring its function domain and checking the domain
+  matches, then compares the lifted application under a fresh binder.
+  Context-free signature comparison and normalization do not use eta.
+  This supports the genuine `funext` theorem via checked quotient reduction
+  and the exact permitted `Quot.sound` axiom.
   Lean string literals have checked `String` typing and compare by exact
   decoded contents. The checker first checks `String.ofList (List.nil : List Char)`
   from previously verified declarations. It does not expand literals into
   constructors or implement string computation. General K reduction, mutual
-  and nested inductive recursors, metadata expressions, and eta reduction
+  and nested inductive recursors, metadata expressions, and structure eta
   remain unsupported. Valid Lean exports can fail.
 * The four canonical quotient declarations (`Quot`, `Quot.mk`, `Quot.lift`,
   `Quot.ind`) must have exact signatures and universe parameters, be in order,
@@ -308,6 +314,21 @@ for declaration in accessibilityIntro accessibilityRec accessibilityLargeRec hig
 done
 ```
 
+Typed function eta fixtures include both directions, dependent functions,
+nested binders, and capture/type-mismatch adversaries. The genuine `funext`
+export is generated from Lean's `Init` module, not assumed as an axiom.
+
+```sh
+cp "$fixtures/FunctionEta.lean" .
+"$lean435/bin/lean" -o FunctionEta.olean FunctionEta.lean
+for declaration in etaDependent etaReverse etaNested etaDifferentDomain etaCapture; do
+  PATH="$lean435/bin:$PATH" LEAN_PATH=. "$lean435/bin/leanexport" FunctionEta -- "$declaration" > "function-eta-$declaration.ndjson"
+  cmp "function-eta-$declaration.ndjson" "$fixtures/function-eta-$declaration.ndjson"
+done
+PATH="$lean435/bin:$PATH" "$lean435/bin/leanexport" Init -- funext > function-eta-funext.ndjson
+cmp function-eta-funext.ndjson "$fixtures/function-eta-funext.ndjson"
+```
+
 The multi-field projection fixtures are reproducible from the same toolchain:
 
 ```sh
@@ -438,7 +459,11 @@ The entire fixed 19,841-record sample of the same export now passes:
 538 declaration records, 114 dependency theorems, one validated standard
 axiom (`propext`), and 160,777 fuel remaining under the unchanged 999,999
 cap. It independently checks `Acc`, `WellFounded.fix`, `Nat.strongRecOn`
-and the final theorem `Nat.gcd.induction`. This is only a prefix of the
+and the final theorem `Nat.gcd.induction`. Extending the same input to
+record 20,822 now also passes: 545 declaration records, 118 dependency
+theorems, two validated standard axioms (`propext`, `Quot.sound`), and
+46,122 fuel remaining. It checks the actual `funext` and
+`WellFounded.Nat.fix_eq` theorems. These are only prefixes of the
 complete export.
 Lanoda has not checked the Riemann Hypothesis or Generalized Riemann Hypothesis.
 
