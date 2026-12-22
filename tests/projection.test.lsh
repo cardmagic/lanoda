@@ -115,11 +115,17 @@ it "checks dependent field projections and constructor reductions in real Lean e
   done
 done
 
-it "checks PProd second projection and Fin value and bound types" do
-  for theorem in pprodSecond finValue; do
-    run -0 { lucash bin/lanoda.lsh "fixtures/proj-$theorem.ndjson" }
-    expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
-  done
+it "checks the PProd second projection" do
+  run -0 { lucash bin/lanoda.lsh fixtures/proj-pprodSecond.ndjson }
+  expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+done
+
+it "checks the Fin value projection" do
+  run -0 { lucash bin/lanoda.lsh fixtures/proj-finValue.ndjson }
+  expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+done
+
+it "checks the Fin bound projection" do
   run -0 { lucash bin/lanoda.lsh fixtures/proj-finBound.ndjson }
   expect "$output" to-contain "Checked 2 theorem(s), 0 axiom assumption(s)"
 done
