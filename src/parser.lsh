@@ -5,8 +5,8 @@ import { note_level_params } from "./levels.lsh"
 import { check_dag_order, valid_header, valid_projection, has_declarations } from "./guards.lsh"
 
 declare -ga names levelKind levelLeft levelRight levelHasParams kind first second third freeDepth exprHasParams declarations declarationLines
-declare -gA nameIds generatedNodes rewriteResults normalResults generatedLevels levelEqualities conversionResults
-declare -gi lineNumber nextExprId nodeCacheCount rewriteCacheCount normalCacheEnabled normalCacheCount conversionCacheCount nextLevelId levelCacheCount levelEqualityCount certifiedNatBle certifiedNatAdd certifiedNatMul certifiedNatPow
+declare -gA nameIds generatedNodes rewriteResults normalResults generatedLevels levelEqualities conversionResults inferredTypes
+declare -gi lineNumber nextExprId nodeCacheCount rewriteCacheCount normalCacheEnabled normalCacheCount conversionCacheCount nextLevelId levelCacheCount levelEqualityCount certifiedNatBle certifiedNatAdd certifiedNatMul certifiedNatPow inferCacheCount
 
 function invalid(reason: string): boolean {
   reject "line $lineNumber: $reason"
@@ -223,6 +223,8 @@ export function parse_export(path: string): boolean {
   normalResults=()
   conversionResults=()
   conversionCacheCount=0
+  inferredTypes=()
+  inferCacheCount=0
   normalCacheEnabled=0
   normalCacheCount=0
   certifiedNatBle=0

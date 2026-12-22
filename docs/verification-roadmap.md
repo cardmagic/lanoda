@@ -150,16 +150,79 @@ records, 439 declarations and 114 theorems, using only exact `propext`
 and `Quot.sound`. It passed in a local integration of this kernel and
 the separate budget/scaling changes. That integrated checker adds a
 per-declaration fuel budget: this run used 2,000,000 total fuel and a
-999,999 per-declaration cap. The kernel-only checker in this branch
-retains its original total fuel cap of 999,999. The slice SHA-256 is
+999,999 per-declaration cap. The earlier kernel-only checker
+retained its original total fuel cap of 999,999. The slice SHA-256 is
 `3dc5f09323e7a64d8fb15d198835d6e0a020bfd2803a8b70fc598f8bf7422497`.
 This is targeted dependency verification, not contiguous prefix progress.
 `ChainClosure` and the first `GenerateMeasurable`-using theorem exceeded
 the diagnostic extraction bound and have not been checked here.
 
-None of the five named challenge statements have been verified. This is
-measured kernel work on the same bytes, not an estimate of percentage
-completion.
+In a separate same-input benchmark of the SHA-256-pinned 7,010-record
+prefix, cache entries containing only successful closed-expression inference
+judgments (fixed universe scope and declaration epoch, strict conversion
+tracked separately) preserve 197 checked declarations, 23 theorems and zero
+axioms. Merged #17 spent 231,735 fuel (112.44 seconds), versus 220,141
+(108.38 seconds) with the closed-inference cache, a 5.0% reduction in
+kernel fuel. Timing was collected in separate processes while other jobs
+shared the Mac, so it is not a controlled speedup measurement. Peak RSS was
+56,164,352 and 56,082,432 bytes, respectively. This is a modest optimization,
+not the orders-of-magnitude acceleration required for the full export.
+The selected exact-context variant additionally keys completed open-term
+inference by an exact, depth-bounded prefix of all binder type IDs, within
+the same fixed declaration/strict-mode epoch. On the 19,841-record sample,
+it preserves the exact same 522-declaration/109-theorem frontier and `Acc`
+rejection, with 96,654 expression and 987 level nodes. It spends 706,644
+fuel instead of #17's 820,125 (13.84% less); wall elapsed 341.65 vs 394.82s
+again reflects overlapping workloads, not a controlled timing result.
+
+A separate combined kernel/performance experiment on the same exact
+25,982-record, 1,424,975-byte prefix (SHA-256
+`b09865f8208551b8bd161bd1de507b25c358d12f9a8ca04823d0d9ce66332b0e`;
+5,000,000 total / 999,999 per-declaration fuel) exposed cache saturation as
+an important scaling limit. Pure caches formerly stopped admitting new keys
+when full, until the next declaration. The revised policy leaves half of each
+bounded cache free at declaration boundaries and refreshes a full map on an
+in-declaration miss, without removing any immutable arena node or changing
+conversion rules. On `Nat.gcd_zero_right` at record 23,793, the old policy
+added 91,489 expressions and spent 247,627 fuel; the revised policy added
+8,363 expressions and spent 44,648 fuel (10.94× fewer nodes and 5.55× less
+fuel for that exact theorem). Earlier declarations retained 8,978 additional
+nodes with the new policy, because clearing a pure cache can lose sharing.
+At the common completed theorem the total retained expressions were 242,789
+and 168,641 respectively, with both runs having checked 150 theorems under
+the same two standard axiom assumptions. These are declaration-local
+measurements, not a whole-export timing claim or a verified RH proof.
+On that entire bounded prefix, however, the old policy timed out at 900 s
+(605 completed declaration records, 159 theorems, 275,711 expressions,
+1,162 levels and 1,574,592 fuel used). The revised policy completed all 626
+source declaration records and 177 theorems, with the same two validated
+standard axioms, in 777.45 s; 209,540 expressions, 1,169 levels and 1,442,235
+fuel used. Peak process RSS was 232,554,496 versus 198,950,912 bytes. Other
+jobs shared the computer during both measurements, so wall time is not a
+controlled comparative benchmark. Both runs used the same input bytes,
+checker combination and fuel caps; the only candidate change was cache policy
+and diagnostic logging of cache refreshes. No full-export acceptance is
+claimed.
+
+The optional [packed arena experiment](../benchmarks/packed-arena/README.md)
+independently reproduces every structural metadata row and 1,500 real DAG
+lift queries (including all generated node records) on the same 19,841-row
+sample, with native metadata throughput measured up to 100 MiB. It does
+not replace or run the kernel and its timing is not a full-proof speedup.
+The experiment identifies the need for a stateful, batch-capable Lucash
+extension ABI before using Wasm to accelerate these operations.
+
+An explicitly enabled combined total and per-declaration fuel mode now
+sets each local budget to the lesser of its cap and the remaining total,
+without changing the defaults or the recursion guard. The diagnostic driver
+continues to report total fuel consumption instead of a renewed local
+allowance. This makes future larger experiments possible under auditable
+caps, but it does not make the 5 GB artifact memory-safe to load or change
+whether the kernel accepts any given proof.
+
+The full compact file is not yet accepted, and none of the five named challenge
+statements have been verified. These bounded measurements are not an estimate
+of percentage completion.
 
 
 

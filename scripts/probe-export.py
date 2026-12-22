@@ -113,14 +113,21 @@ def main():
     parser.add_argument("file", type=Path)
     parser.add_argument("--records", type=bounded_int(1, 100000), default=10000)
     parser.add_argument("--max-bytes", type=bounded_int(1, 8 * 1024 * 1024), default=2 * 1024 * 1024)
-    parser.add_argument("--fuel", type=bounded_int(1, 999999), default=999999)
+    parser.add_argument("--fuel", type=bounded_int(1, 999999999999), default=999999)
+    parser.add_argument("--per-declaration-fuel", type=bounded_int(1, 999999))
     parser.add_argument("--timeout", type=bounded_int(1, 300), default=120)
     args = parser.parse_args()
+    if args.per_declaration_fuel is None and args.fuel > 999999:
+        parser.error("large --fuel requires --per-declaration-fuel")
+    if args.per_declaration_fuel is not None and args.per_declaration_fuel > args.fuel:
+        parser.error("--per-declaration-fuel cannot exceed --fuel")
     lines, annotations, version, limit = select_prefix(args.file, args.records, args.max_bytes)
     blob = b"".join(lines)
     report = {"schema": 1, "input": {"records": len(lines), "bytes": len(blob),
               "sha256": hashlib.sha256(blob).hexdigest(), "version": version,
               "selection": limit, "fuel_limit": args.fuel, "timeout_seconds": args.timeout}}
+    if args.per_declaration_fuel is not None:
+        report["input"]["per_declaration_fuel_limit"] = args.per_declaration_fuel
     if not blob:
         report.update(status="no_declaration_prefix", exit_code=2)
         print(json.dumps(report, separators=(",", ":")))
@@ -130,11 +137,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix="lanoda-probe-") as directory:
         path = Path(directory) / "prefix.ndjson"
         path.write_bytes(blob)
+        command = ["lucash", str(root / "scripts/measure-export.lsh"), str(path), str(args.fuel), "--trace"]
+        if args.per_declaration_fuel is not None:
+            command.extend(["--per-declaration-fuel", str(args.per_declaration_fuel)])
         try:
-            result = subprocess.run(
-                ["lucash", str(root / "scripts/measure-export.lsh"), str(path), str(args.fuel), "--trace"],
-                cwd=root, capture_output=True, timeout=args.timeout,
-            )
+            result = subprocess.run(command, cwd=root, capture_output=True, timeout=args.timeout)
             code, stdout, stderr = result.returncode, decode(result.stdout), decode(result.stderr)
             status = "checked_prefix" if code == 0 else "rejected"
         except subprocess.TimeoutExpired as error:

@@ -76,15 +76,15 @@ export function note_expr_params(index: number): boolean {
   exprHasParams[index]="$has"
 }
 
-# Refresh saturated pure caches between declarations. Keeping a permanently
-# full map would prevent sharing the repeated expressions in later proofs.
+# Leave half of each bounded pure cache free for a new declaration. Keeping a
+# nearly full map would prevent sharing repeated expressions in long proofs.
 # IDs themselves remain immutable and no retained expression is discarded.
 export function refresh_expression_caches(): boolean {
-  if (( nodeCacheCount >= 65536 )); then
+  if (( nodeCacheCount >= 32768 )); then
     generatedNodes=()
     nodeCacheCount=0
   fi
-  if (( rewriteCacheCount >= 32768 )); then
+  if (( rewriteCacheCount >= 16384 )); then
     rewriteResults=()
     rewriteCacheCount=0
   fi
@@ -114,7 +114,11 @@ export function node(tag: string, left: number, right: string = "", extra: strin
   third[resultId]="$extra"
   note_free_depth "$resultId"
   note_expr_params "$resultId"
-  if (( ${#nodeKey} <= 128 && nodeCacheCount < 65536 )); then
+  if (( ${#nodeKey} <= 128 )); then
+    if (( nodeCacheCount >= 65536 )); then
+      generatedNodes=()
+      nodeCacheCount=0
+    fi
     if [[ -z "${generatedNodes[$nodeKey]}" ]]; then
       nodeCacheCount=$((nodeCacheCount+1))
     fi
@@ -164,6 +168,21 @@ function specialize(index: number, parameters: string, arguments: string): boole
   node const "${first[index]}" "${after[*]}"
 }
 
+# A completed rewrite remains valid after dropping the bounded cache. Allow
+# new work in a long proof instead of permanently freezing the admission set.
+function remember_rewrite(key: string): boolean {
+  if (( ${#key} <= 128 )); then
+    if (( rewriteCacheCount >= 32768 )); then
+      rewriteResults=()
+      rewriteCacheCount=0
+    fi
+    if [[ -z "${rewriteResults[$key]}" ]]; then
+      rewriteCacheCount=$((rewriteCacheCount+1))
+    fi
+    rewriteResults[$key]="$resultId"
+  fi
+}
+
 function rewrite(index: number, operation: string, cutoff: number, value: string, arguments: string): boolean {
   spend
   resultId="$index"
@@ -209,12 +228,7 @@ function rewrite(index: number, operation: string, cutoff: number, value: string
     else
       node proj "$left" "${second[index]}" "${third[index]}"
     fi
-    if (( ${#rewriteKey} <= 128 && rewriteCacheCount < 32768 )); then
-      if [[ -z "${rewriteResults[$rewriteKey]}" ]]; then
-        rewriteCacheCount=$((rewriteCacheCount+1))
-      fi
-      rewriteResults[$rewriteKey]="$resultId"
-    fi
+    remember_rewrite "$rewriteKey"
     return 0
   fi
   local extra: string = ""
@@ -232,12 +246,7 @@ function rewrite(index: number, operation: string, cutoff: number, value: string
   else
     node "$tag" "$left" "$resultId" "$extra"
   fi
-  if (( ${#rewriteKey} <= 128 && rewriteCacheCount < 32768 )); then
-    if [[ -z "${rewriteResults[$rewriteKey]}" ]]; then
-      rewriteCacheCount=$((rewriteCacheCount+1))
-    fi
-    rewriteResults[$rewriteKey]="$resultId"
-  fi
+  remember_rewrite "$rewriteKey"
 }
 
 export function lift(index: number, distance: number): boolean {

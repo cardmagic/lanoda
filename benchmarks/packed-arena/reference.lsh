@@ -1,0 +1,77 @@
+# typed: strong
+import { parse_export } from "../../src/parser.lsh"
+import { lift_at } from "../../src/expr.lsh"
+import { reset_fuel } from "../../src/budget.lsh"
+import { reject } from "../../src/errors.lsh"
+declare -ga kind first second third freeDepth exprHasParams
+declare -gi nextExprId resultId
+
+function bounded_file(file: string, limit: number): boolean {
+  [[ -f "$file" && -r "$file" ]] || reject "cannot read benchmark file"
+  local size: string = "$(wc -c < "$file")"
+  [[ "$size" =~ ^[[:space:]]*[0-9]+[[:space:]]*$ ]] || reject "cannot measure benchmark file"
+  (( size <= limit )) || reject "benchmark file exceeds byte limit"
+}
+
+var mode: string = ""
+var path: string = ""
+var query: string = ""
+mode="$1"
+path="$2"
+case "$mode" in
+  metadata) [[ "$#" == 2 ]] || reject "metadata requires one input" ;;
+  lift)
+    [[ "$#" == 3 ]] || reject "lift requires input and queries"
+    query="$3"
+    bounded_file "$query" 1048576
+    var queryCount: string = "$(awk 'END {print NR}' "$query")"
+    (( queryCount <= 10000 )) || reject "too many queries"
+    var rawBytes: string = "$(wc -c < "$query")"
+    var textBytes: string = "$(tr -d '\000' < "$query" | wc -c)"
+    (( rawBytes == textBytes )) || reject "invalid query byte"
+    ;;
+  *) reject "unknown benchmark mode" ;;
+esac
+bounded_file "$path" 134217728
+parse_export "$path"
+var inputCount: number = "$nextExprId"
+if [[ "$mode" == metadata ]]; then
+  var position: number = 0
+  for ((position=0; position<inputCount; position++)); do
+    printf '%s\t%s\n' "${freeDepth[position]}" "${exprHasParams[position]}"
+  done
+else
+  reset_fuel 10000000
+  var line: string = ""
+  var indexText: string = ""
+  var cutoffText: string = ""
+  var amountText: string = ""
+  var index: number = 0
+  var cutoff: number = 0
+  var amount: number = 0
+  var count: number = 0
+  declare -a queryIndices queryCutoffs queryAmounts
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    count=$((count+1))
+    (( count <= 10000 )) || reject "too many queries"
+    line="${line%$'\r'}"
+    [[ "$line" =~ ^[[:blank:]]*[0-9]{1,10}[[:blank:]]+[0-9]{1,10}[[:blank:]]+[0-9]{1,10}[[:blank:]]*$ ]] || reject "invalid query"
+    read -r indexText cutoffText amountText <<< "$line"
+    index=$((10#$indexText))
+    cutoff=$((10#$cutoffText))
+    amount=$((10#$amountText))
+    (( index < inputCount && cutoff <= 4294967295 && amount > 0 && amount <= 4294967295 )) || reject "invalid query"
+    queryIndices+=("$index")
+    queryCutoffs+=("$cutoff")
+    queryAmounts+=("$amount")
+  done < "$query"
+  var request: number = 0
+  for ((request=0; request<count; request++)); do
+    lift_at "${queryIndices[request]}" "${queryCutoffs[request]}" "${queryAmounts[request]}"
+    printf 'result\t%s\n' "$resultId"
+  done
+  var position: number = "$inputCount"
+  for ((position=inputCount; position<nextExprId; position++)); do
+    printf 'node\t%s\t%s\t%s\t%s\t%s\t%s\n' "${kind[position]}" "${first[position]}" "${second[position]}" "${third[position]}" "${freeDepth[position]}" "${exprHasParams[position]}"
+  done
+fi

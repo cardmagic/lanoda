@@ -12,7 +12,8 @@ import { instantiate, lift, lift_at, node, substitute } from "./expr.lsh"
 import { whnf, begin_normal_cache, end_normal_cache } from "./whnf.lsh"
 import { defeq } from "./defeq.lsh"
 import { reduce_recursor } from "./recursors.lsh"
-declare -gA nameIds
+declare -gA nameIds inferredTypes
+declare -gi inferCacheCount normalCacheEnabled remaining
 
 declare -ga context signatures definitions parameters active structureConstructors structureParameters structureFields structureProofFields declarationLines
 declare -ga genericRecConstructors genericRecParams genericRecIndices genericRecMotiveOffset genericCtorFields genericCtorRecursive genericCtorHigher
@@ -270,8 +271,37 @@ function string_literal_type(): boolean {
   node const "$stringName"
 }
 
-function infer(index: number, depth: number): boolean {
+# Successful typing judgments are stable within one read-only declaration
+# environment with fixed universe parameters. Closed terms need no context;
+# open terms use the full dense binder-context prefix (not just the binders
+# they mention: a binder's type itself may depend on outer binders). Ordinary
+# checking always writes the next context slot before entering a binder,
+# and scratch entries at or beyond depth do not participate in the key.
+# Strict rechecks are separate. Cache only completed successes, charge every
+# lookup, and bound open keys to modest depth and length.
+export function infer(index: number, depth: number): boolean {
   spend
+  local inferenceKey: string = ""
+  if (( normalCacheEnabled == 1 )); then
+    case "${kind[index]}" in
+      app|lam|forallE|letE|proj)
+        if [[ "${freeDepth[index]:--1}" == 0 ]]; then
+          inferenceKey="$index|$proofComparisonDisabled"
+        elif (( depth <= 12 )); then
+          local exactContext: string = "${context[*]:0:depth}"
+          inferenceKey="$index|$proofComparisonDisabled|$depth|$exactContext"
+          if (( ${#inferenceKey} > 128 )); then inferenceKey=""; fi
+        fi
+        if [[ -n "$inferenceKey" ]]; then
+          local cachedType: string = "${inferredTypes[$inferenceKey]}"
+          if [[ -n "$cachedType" ]]; then
+            resultId="$cachedType"
+            return 0
+          fi
+        fi
+        ;;
+    esac
+  fi
   local left: string = "${first[index]}"
   local right: string = "${second[index]}"
   case "${kind[index]}" in
@@ -309,11 +339,11 @@ function infer(index: number, depth: number): boolean {
       if [[ "${kind[index]}" == lam ]]; then
         infer "$right" "$((depth+1))"
         node forallE "$left" "$resultId"
-        return
+      else
+        infer_sort "$right" "$((depth+1))"
+        level imax "$domain" "$resultId"
+        node sort "$resultId"
       fi
-      infer_sort "$right" "$((depth+1))"
-      level imax "$domain" "$resultId"
-      node sort "$resultId"
       ;;
     letE)
       infer_sort "$left" "$depth"
@@ -323,6 +353,13 @@ function infer(index: number, depth: number): boolean {
       ;;
     *) reject "unknown expression $index" ;;
   esac
+  if [[ -n "$inferenceKey" ]] && (( inferCacheCount < 16384 )); then
+    if [[ -z "${inferredTypes[$inferenceKey]}" ]]; then
+      inferCacheCount=$((inferCacheCount+1))
+      inferredTypes[$inferenceKey]="$resultId"
+    fi
+  fi
+  return 0
 }
 
 # Projection is typed from the checked constructor's field domain, never
@@ -1279,7 +1316,16 @@ function verify_declaration(tag: string, entry: Record<string, unknown>): boolea
   fi
 }
 
-export function verify(limit: number, verbosity: string): boolean {
+# By default a single budget covers the entire export. Large explicit runs
+# may also bound each declaration; accounting at declaration boundaries keeps
+# the same spend/recursion checks on every successful or failed kernel step.
+# Take min(total remaining, per-declaration ceiling) before any checking.
+export function verify(limit: number, verbosity: string, declarationLimit: number = 0): boolean {
+  (( limit > 0 && limit <= 999999999999 && declarationLimit >= 0 && declarationLimit <= 999999 )) || reject "invalid fuel limit"
+  (( declarationLimit > 0 || limit <= 999999 )) || reject "large total fuel requires a per-declaration limit"
+  (( declarationLimit <= limit )) || reject "per-declaration limit exceeds total fuel"
+  local totalFuel: number = "$limit"
+  local availableFuel: number = "$limit"
   reset_fuel "$limit"
   end_normal_cache
   signatures=()
@@ -1310,6 +1356,11 @@ export function verify(limit: number, verbosity: string): boolean {
   local verificationPosition: number = 0
   local record: string = ""
   for record in "${declarations[@]}"; do
+    if (( declarationLimit > 0 )); then
+      availableFuel="$totalFuel"
+      if (( availableFuel > declarationLimit )); then availableFuel="$declarationLimit"; fi
+      reset_fuel "$availableFuel"
+    fi
     local tag: string = "${record%% *}"
     local payload: string = "${record#* }"
     if [[ "$verbosity" == trace ]]; then
@@ -1328,6 +1379,10 @@ export function verify(limit: number, verbosity: string): boolean {
           echo "Checked $tag ${names[${entry[name]}]}"
         fi
       fi
+    fi
+    if (( declarationLimit > 0 )); then
+      totalFuel=$((totalFuel - (availableFuel - remaining)))
+      remaining="$totalFuel"
     fi
     if [[ "$verbosity" == trace ]]; then
       printf 'lanoda-trace\tchecked\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$verificationPosition" "${declarationLines[verificationPosition]}" "$theoremCount" "$axiomCount" "${#kind[@]}" "${#levelKind[@]}" "$remaining"
