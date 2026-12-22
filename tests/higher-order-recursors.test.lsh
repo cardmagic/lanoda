@@ -11,6 +11,17 @@ it "checks the actual Lean accessibility family and its singleton recursor" --ti
   done
 done
 
+it "recurses through a concrete accessibility child during iota reduction" --timeout 15s do
+  run -0 { lucash bin/lanoda.lsh fixtures/higher-order-accessibilityChildRec.ndjson }
+  expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  parse_export fixtures/higher-order-accessibilityChildRec.ndjson
+  verify 50000 quiet
+  # The only edge is false < true. The minor calls its IH at false,
+  # then applies successor. The recursive child returns zero.
+  run -0 { defeq 288 290 }
+  run -1 { defeq 288 46 }
+done
+
 it "checks higher-order data recursors including dependent binders and varying indices" --timeout 15s do
   for theorem in higherOrderRec indexedHigherOrderRec dependentHigherOrderRec; do
     run -0 { lucash bin/lanoda.lsh "fixtures/higher-order-$theorem.ndjson" }

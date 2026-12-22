@@ -51,3 +51,24 @@ theorem mixedHigherOrderRec :
 theorem accessibilityLargeRec (α : Type) (r : α → α → Prop) (x : α)
     (h : ∀ y, r y x → Acc r y) :
     Acc.rec (motive := fun _ _ => Nat) (fun _ _ _ => Nat.zero) (Acc.intro x h) = Nat.zero := rfl
+
+-- The only relation edge is false < true. The recursive call must follow it.
+def accessibilityEdge (y x : Bool) : Prop :=
+  Bool.rec (motive := fun _ => Prop) False
+    (Bool.rec (motive := fun _ => Prop) True False y) x
+
+-- Transparent definitions are necessary to exercise iota reduction.
+set_option linter.defProp false in
+def accessibilityChild : Acc accessibilityEdge false :=
+  Acc.intro false (fun _ h => False.elim h)
+
+set_option linter.defProp false in
+def accessibilityParent : Acc accessibilityEdge true :=
+  Acc.intro true (Bool.rec (motive := fun y => accessibilityEdge y true → Acc accessibilityEdge y)
+    (fun _ => accessibilityChild) (fun h => False.elim h))
+
+theorem accessibilityChildRec :
+    Acc.rec (motive := fun _ _ => Nat)
+      (fun x _ ih => Bool.rec (motive := fun b => (∀ y, accessibilityEdge y b → Nat) → Nat)
+        (fun _ => Nat.zero) (fun child => Nat.succ (child false True.intro)) x ih)
+      accessibilityParent = Nat.succ Nat.zero := rfl

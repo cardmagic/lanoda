@@ -140,6 +140,21 @@ is not a controlled timing comparison because other tests ran
 concurrently. The separate dependency closure and fixed prefix both
 now validate the actual theorem.
 
+A separate diagnostic of the authenticated compact solution at later
+Mathlib declarations accepted `TopologicalSpace.GenerateOpen` and
+`MeasurableSpace.GenerateMeasurable`, including their `recOn` wrappers.
+The independently reference-checked exact dependency slice for
+`TopologicalSpace.le_generateFrom_iff_subset_isOpen` (source record
+634,004) exercises the actual higher-order eliminator: 17,756 reindexed
+records, 439 declarations and 114 theorems, using only exact `propext`
+and `Quot.sound`. It passed in a local integration of this kernel and
+the separate budget/scaling changes, with explicit total fuel 2,000,000
+and unchanged per-declaration cap 999,999. The slice SHA-256 is
+`3dc5f09323e7a64d8fb15d198835d6e0a020bfd2803a8b70fc598f8bf7422497`.
+This is targeted dependency verification, not contiguous prefix progress.
+`ChainClosure` and the first `GenerateMeasurable`-using theorem exceeded
+the diagnostic extraction bound and have not been checked here.
+
 None of the five named challenge statements have been verified. This is
 measured kernel work on the same bytes, not an estimate of percentage
 completion.

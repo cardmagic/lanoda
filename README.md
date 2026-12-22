@@ -300,7 +300,8 @@ done
 ```
 
 Higher-order recursive fixtures exercise the genuine accessibility family,
-its recursor, and data-valued elimination with dependent binder telescopes.
+its recursor (including a concrete recursive accessibility-child reduction),
+and data-valued elimination with dependent binder telescopes.
 The tests also reject a forged negative binder domain, a false reflexivity
 flag, and an altered recursor signature; exported reduction bodies are never
 used as rules.
@@ -308,7 +309,7 @@ used as rules.
 ```sh
 cp "$fixtures/HigherOrderRecursors.lean" .
 "$lean435/bin/lean" -o HigherOrderRecursors.olean HigherOrderRecursors.lean
-for declaration in accessibilityIntro accessibilityRec accessibilityLargeRec higherOrderRec indexedHigherOrderRec dependentHigherOrderRec mixedHigherOrderRec; do
+for declaration in accessibilityIntro accessibilityRec accessibilityLargeRec accessibilityChildRec higherOrderRec indexedHigherOrderRec dependentHigherOrderRec mixedHigherOrderRec; do
   PATH="$lean435/bin:$PATH" LEAN_PATH=. "$lean435/bin/leanexport" HigherOrderRecursors -- "$declaration" > "higher-order-$declaration.ndjson"
   cmp "higher-order-$declaration.ndjson" "$fixtures/higher-order-$declaration.ndjson"
 done
