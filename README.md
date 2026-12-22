@@ -94,10 +94,16 @@ including malformed JSON.
   families such as `Nat.le`. The checker validates parameter/index telescopes,
   constructor field domains and universe bounds, exact ordered original
   parameters, typechecked index arguments, and group identities before
-  registering any name. Fields and indices may depend on prior nonrecursive
+  registering constructors or eliminators. Fields and indices may depend on prior nonrecursive
   fields, but not prior recursive fields. For every family whose result is not
   exactly Prop, field universes must be bounded by the result for all universe
-  assignments. Nested/higher-order recursion remains unsupported.
+  assignments. Formation and constructors of nonindexed nested data families
+  are supported when recursive occurrences pass only through independently
+  certified unary positive type constructors (such as List and Array).
+  The certification derives from checked constructor fields, not names;
+  nested recursors are not registered or trusted. Higher-order and mutual
+  recursion, dependent recursive fields and nested indexed families remain
+  unsupported.
 * For a validated nonindexed, always-Type-valued, nonrecursive family having
   exactly one constructor, projections use the checked constructor signature
   and field index for inference. Earlier dependent fields are substituted using
@@ -264,6 +270,19 @@ for file in "$fixtures"/family-*.ndjson; do
   declaration="${declaration%.ndjson}"
   LEAN_PATH=. lake env .lake/build/bin/lean4export Families -- "$declaration" > "$leaf"
   cmp "$leaf" "$file"
+done
+```
+
+The nested family fixtures use Lean 4.35.0 with its bundled `leanexport`
+(NDJSON 3.1.0). They cover Array nesting, stacked List/Array constructors,
+and the explicit rejection of an unsupported nested eliminator:
+
+```sh
+cp "$fixtures/NestedFamilies.lean" .
+lean -o NestedFamilies.olean NestedFamilies.lean
+for declaration in arrayIdentity wrappedConstructor nestedElimination; do
+  LEAN_PATH=. leanexport NestedFamilies -- "$declaration" > "nested-$declaration.ndjson"
+  cmp "nested-$declaration.ndjson" "$fixtures/nested-$declaration.ndjson"
 done
 ```
 
