@@ -4,8 +4,10 @@ import { lift_at } from "../../src/expr.lsh"
 import { reset_fuel } from "../../src/budget.lsh"
 declare -ga kind first second third freeDepth exprHasParams
 declare -gi nextExprId resultId
-var mode: string = "$1"
-var path: string = "$2"
+var mode: string = ""
+var path: string = ""
+mode="$1"
+path="$2"
 parse_export "$path"
 var inputCount: number = "$nextExprId"
 if [[ "$mode" == metadata ]]; then
@@ -15,7 +17,8 @@ if [[ "$mode" == metadata ]]; then
   done
 else
   reset_fuel 10000000
-  var query: string = "$3"
+  var query: string = ""
+  query="$3"
   var index: string = ""
   var cutoff: string = ""
   var amount: string = ""

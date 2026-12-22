@@ -13,7 +13,8 @@ function usage(): boolean {
 }
 
 (( $# >= 1 )) || usage
-var input: string = "$1"
+var input: string = ""
+input="$1"
 shift
 
 function measure(path: string, fuel: string, verbosity: string, declarationFuel: string): boolean {
@@ -39,19 +40,19 @@ function measure(path: string, fuel: string, verbosity: string, declarationFuel:
 var verbosity: string = "quiet"
 var fuel: string = "50000"
 var declarationFuel: string = "0"
-if (( $# )) && [[ "$1" != --* ]]; then
-  fuel="$1"
+if (( $# )) && [[ "${1}" != --* ]]; then
+  fuel="${1}"
   shift
 fi
 while (( $# )); do
-  case "$1" in
+  case "${1}" in
     --trace)
       [[ "$verbosity" == quiet ]] || usage
       verbosity="trace"
       ;;
     --per-declaration-fuel)
       [[ "$declarationFuel" == 0 && "${2:-}" =~ ^[1-9][0-9]{0,5}$ ]] || usage
-      declarationFuel="$2"
+      declarationFuel="${2}"
       shift
       ;;
     *) usage ;;
