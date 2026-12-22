@@ -59,6 +59,13 @@ $ echo $?
 
 Pass one path, optionally with `--file`. Use `--verbose` for declaration names
 and `--fuel N` to limit kernel work (default 50,000, maximum 999,999).
+For explicitly budgeted larger experiments, `--total-fuel N` (maximum
+999,999,999,999) and `--per-declaration-fuel N` (maximum 999,999) must be
+provided together instead of `--fuel`. Each declaration receives the lesser
+of its local cap and the remaining total; neither cap resets accumulated
+work. This does not bypass any proof rules, recursion guard or unsupported
+construct. The parser still retains the export in memory, so enforce separate
+wall-time and memory limits when experimenting on large files.
 The parser reads the export into memory before this budget starts.
 Exit 0 means the supported declarations passed. Check the theorem and
 assumption counts. An export containing only definitions can pass with zero
@@ -88,9 +95,10 @@ including malformed JSON.
   are registered. The first three have built-in checked constructor reductions;
   empty `False` has no computation rule. Exporter-provided rewrite rules are
   ignored. `Eq.ndrec` works as an ordinary checked definition.
-* Non-mutual, first-order inductive families are checked independently of their
+* Non-mutual inductive families are checked independently of their
   names, including universe-conditional results such as `PUnit`. This includes
-  empty families, multiple constructors, direct uniform recursion, and indexed
+  empty families, multiple constructors, direct uniform recursion, higher-order
+  positive recursive fields, and indexed
   families such as `Nat.le`. The checker validates parameter/index telescopes,
   constructor field domains and universe bounds, exact ordered original
   parameters, typechecked index arguments, and group identities before
@@ -101,9 +109,11 @@ including malformed JSON.
   are supported when recursive occurrences pass only through independently
   certified unary positive type constructors (such as List and Array).
   The certification derives from checked constructor fields, not names;
-  nested recursors are not registered or trusted. Higher-order and mutual
-  recursion, dependent recursive fields and nested indexed families remain
-  unsupported.
+  nested recursors are not registered or trusted. Higher-order recursive
+  fields (including the accessibility family `Acc`) must end in the same
+  uniform family and have only independently checked, nonrecursive binder
+  domains. Mutual recursion, dependencies on earlier recursive fields and
+  nested indexed families remain unsupported.
 * For a validated nonindexed, always-Type-valued, nonrecursive family having
   exactly one constructor, projections use the checked constructor signature
   and field index for inference. Earlier dependent fields are substituted using
@@ -114,23 +124,31 @@ including malformed JSON.
   or conditionally Prop-valued families remain unsupported. Exactly Prop-valued
   single-constructor nonrecursive nonindexed families may expose a checked
   proof-only prefix of fields, never data.
-* For independently checked single-family, first-order inductives, Lanoda
+* For independently checked single-family inductives, Lanoda
   synthesizes the dependent recursor type from validated constructor fields,
-  indices, and direct recursive fields. Large elimination is admitted only if
+  indices, and direct or higher-order recursive fields. Large elimination is admitted only if
   the checked result is always Type, or empty/singleton elimination satisfies
   the checked field/index restrictions. The supplied signature must match the
   synthesized signature; exported rewrite rules are never used. Checked
-  reductions apply the selected minor to fields then induction hypotheses.
+  reductions apply the selected minor to fields then induction hypotheses;
+  for higher-order fields, the hypotheses and reductions preserve the
+  dependent binder telescope.
 * Typed conversion includes proof irrelevance: candidate terms must independently
   check at the same strictly definitionally equal proposition. Context-free
   normalization and inductive/recursor signature matching remain strict.
   Canonical `Eq.rec` also reduces a neutral proof major only when checked
   endpoints agree and the synthesized reflexivity proof has the required type.
+  Typed function eta compares a lambda against a non-lambda only after
+  independently inferring its function domain and checking the domain
+  matches, then compares the lifted application under a fresh binder.
+  Context-free signature comparison and normalization do not use eta.
+  This supports the genuine `funext` theorem via checked quotient reduction
+  and the exact permitted `Quot.sound` axiom.
   Lean string literals have checked `String` typing and compare by exact
   decoded contents. The checker first checks `String.ofList (List.nil : List Char)`
   from previously verified declarations. It does not expand literals into
   constructors or implement string computation. General K reduction, mutual
-  and nested inductive recursors, metadata expressions, and eta reduction
+  and nested inductive recursors, metadata expressions, and structure eta
   remain unsupported. Valid Lean exports can fail.
 * The four canonical quotient declarations (`Quot`, `Quot.mk`, `Quot.lift`,
   `Quot.ind`) must have exact signatures and universe parameters, be in order,
@@ -288,6 +306,37 @@ for declaration in arrayIdentity wrappedConstructor nestedElimination; do
 done
 ```
 
+Higher-order recursive fixtures exercise the genuine accessibility family,
+its recursor (including a concrete recursive accessibility-child reduction),
+and data-valued elimination with dependent binder telescopes.
+The tests also reject a forged negative binder domain, a false reflexivity
+flag, and an altered recursor signature; exported reduction bodies are never
+used as rules.
+
+```sh
+cp "$fixtures/HigherOrderRecursors.lean" .
+"$lean435/bin/lean" -o HigherOrderRecursors.olean HigherOrderRecursors.lean
+for declaration in accessibilityIntro accessibilityRec accessibilityLargeRec accessibilityChildRec higherOrderRec indexedHigherOrderRec dependentHigherOrderRec mixedHigherOrderRec; do
+  PATH="$lean435/bin:$PATH" LEAN_PATH=. "$lean435/bin/leanexport" HigherOrderRecursors -- "$declaration" > "higher-order-$declaration.ndjson"
+  cmp "higher-order-$declaration.ndjson" "$fixtures/higher-order-$declaration.ndjson"
+done
+```
+
+Typed function eta fixtures include both directions, dependent functions,
+nested binders, and capture/type-mismatch adversaries. The genuine `funext`
+export is generated from Lean's `Init` module, not assumed as an axiom.
+
+```sh
+cp "$fixtures/FunctionEta.lean" .
+"$lean435/bin/lean" -o FunctionEta.olean FunctionEta.lean
+for declaration in etaDependent etaReverse etaNested etaDifferentDomain etaCapture; do
+  PATH="$lean435/bin:$PATH" LEAN_PATH=. "$lean435/bin/leanexport" FunctionEta -- "$declaration" > "function-eta-$declaration.ndjson"
+  cmp "function-eta-$declaration.ndjson" "$fixtures/function-eta-$declaration.ndjson"
+done
+PATH="$lean435/bin:$PATH" "$lean435/bin/leanexport" Init -- funext > function-eta-funext.ndjson
+cmp function-eta-funext.ndjson "$fixtures/function-eta-funext.ndjson"
+```
+
 The multi-field projection fixtures are reproducible from the same toolchain:
 
 ```sh
@@ -414,12 +463,16 @@ dependency theorems through record 7010 of the pinned Lean 4.35 compact proof
 export, including `Decidable.reflects_decide`, `Nat.zero_le`,
 `Nat.lt_of_lt_of_le` and `Nat.lt_irrefl`, with zero axiom assumptions. This
 separate prefix is not generated by the Lean 4.34 fixture reproduction steps.
-A larger, 19,841-record sample of the same export parses completely and
-independently checks through record 19,197 (522 declaration records, 109
-dependency theorems, one validated standard axiom, `propext`). It rejects
-at `Acc` (record 19,271), an unsupported accessibility inductive, while
-179,874 fuel remains under the unchanged 999,999 cap. This is partial dependency
-coverage, not successful verification of the larger sample.
+The entire fixed 19,841-record sample of the same export now passes:
+538 declaration records, 114 dependency theorems, one validated standard
+axiom (`propext`), and 160,777 fuel remaining under the unchanged 999,999
+cap. It independently checks `Acc`, `WellFounded.fix`, `Nat.strongRecOn`
+and the final theorem `Nat.gcd.induction`. Extending the same input to
+record 20,822 now also passes: 545 declaration records, 118 dependency
+theorems, two validated standard axioms (`propext`, `Quot.sound`), and
+46,122 fuel remaining. It checks the actual `funext` and
+`WellFounded.Nat.fix_eq` theorems. These are only prefixes of the
+complete export.
 Lanoda has not checked the Riemann Hypothesis or Generalized Riemann Hypothesis.
 
 ### Bounded diagnostics for incremental development
@@ -437,7 +490,10 @@ The compact JSON contains the selected input digest and format metadata, last
 completed and first unfinished declarations, theorem and axiom counts, retained
 DAG sizes, fuel, elapsed seconds, peak RSS, and rejection reason. Bounds are
 explicit (default 10,000 input records and 2 MiB; opt-in max 100,000 records
-and 8 MiB, plus hard caps of 999,999 fuel and 300 seconds).
+and 8 MiB, plus a default hard cap of 999,999 fuel and 300 seconds).
+The optional diagnostic `--per-declaration-fuel N` enables an explicit
+larger `--fuel` total up to 999,999,999,999, preserving the same cumulative
+trace accounting and the 300-second timeout cap.
 A nonzero exit status remains a failure. The report is diagnostic evidence
 only: no saved checkpoint or JSON record bypasses independent checking.
 The optional [bounded Prelude gate](docs/prelude-gate.md) separately measures

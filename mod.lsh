@@ -2,7 +2,7 @@
 import { parse_export } from "./src/parser.lsh"
 import { verify } from "./src/tc.lsh"
 
-export function lanoda(path: string, limit: number = 50000, verbosity: string = quiet): boolean {
+export function lanoda(path: string, limit: number = 50000, verbosity: string = quiet, declarationLimit: number = 0): boolean {
   parse_export "$path"
-  verify "$limit" "$verbosity"
+  verify "$limit" "$verbosity" "$declarationLimit"
 }

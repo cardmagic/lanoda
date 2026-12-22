@@ -1,10 +1,10 @@
 # typed: strong
 import { matches_arity, recursor_saturated, valid_minor_slot } from "./arity.lsh"
 import { spend } from "./budget.lsh"
-import { node, instantiate, substitute } from "./expr.lsh"
+import { node, instantiate, substitute, lift } from "./expr.lsh"
 import { equal_levels } from "./levels.lsh"
 
-declare -ga names signatures parameters kind first second genericRecConstructors genericRecParams genericRecIndices genericRecMotiveOffset genericCtorFields genericCtorRecursive
+declare -ga names signatures parameters kind first second genericRecConstructors genericRecParams genericRecIndices genericRecMotiveOffset genericCtorFields genericCtorRecursive genericCtorHigher
 declare -gi resultId
 
 # A recursor is trusted only after its exact signature was registered from
@@ -115,7 +115,7 @@ function reduce_generic_rec(application: number, major: number, head: number): b
     recPrefix="${first[recPrefix]}"
   done
   local -a fieldTypes
-  if (( indexCount > 0 && ${#recursivePositions[@]} > 0 )); then
+  if (( ${#recursivePositions[@]} > 0 )) && [[ "$indexCount" != 0 || "${genericCtorHigher[constructor]}" == true ]]; then
     # Recover actual recursive index terms from the independently checked
     # constructor telescope, instantiating universes/params/earlier fields.
     instantiate "${signatures[constructor]}" "${parameters[constructor]}" "${constructorLevels[*]}"
@@ -133,8 +133,30 @@ function reduce_generic_rec(application: number, major: number, head: number): b
   for genericPosition in "${recursivePositions[@]}"; do
     spend
     local recursiveCall: number = "$recPrefix"
+    local recursiveMajor: number = "${majorArguments[fieldCount-1-genericPosition]}"
+    local fieldSpine: number = "${fieldTypes[genericPosition]:-0}"
+    local -a innerDomains
+    innerDomains=()
+    while [[ "${kind[fieldSpine]}" == forallE && "${genericCtorHigher[constructor]}" == true ]]; do
+      spend
+      innerDomains+=("${first[fieldSpine]}")
+      fieldSpine="${second[fieldSpine]}"
+    done
+    local innerDepth: number = "${#innerDomains[@]}"
+    local innerPosition: number = 0
+    if (( innerDepth > 0 )); then
+      lift "$recursiveCall" "$innerDepth"
+      recursiveCall="$resultId"
+      lift "$recursiveMajor" "$innerDepth"
+      recursiveMajor="$resultId"
+      for ((innerPosition=innerDepth-1; innerPosition>=0; innerPosition--)); do
+        spend
+        node bvar "$innerPosition"
+        node app "$recursiveMajor" "$resultId"
+        recursiveMajor="$resultId"
+      done
+    fi
     if (( indexCount > 0 )); then
-      local fieldSpine: number = "${fieldTypes[genericPosition]}"
       local -a indices
       indices=()
       local recIndexPosition: number = 0
@@ -150,7 +172,11 @@ function reduce_generic_rec(application: number, major: number, head: number): b
         recursiveCall="$resultId"
       done
     fi
-    node app "$recursiveCall" "${majorArguments[fieldCount-1-genericPosition]}"
+    node app "$recursiveCall" "$recursiveMajor"
+    for ((innerPosition=innerDepth-1; innerPosition>=0; innerPosition--)); do
+      spend
+      node lam "${innerDomains[innerPosition]}" "$resultId"
+    done
     node app "$selected" "$resultId"
     selected="$resultId"
   done

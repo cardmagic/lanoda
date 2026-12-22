@@ -1,0 +1,123 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+import { parse_export } from "../src/parser.lsh"
+import { infer } from "../src/tc.lsh"
+import { node } from "../src/expr.lsh"
+import { level } from "../src/levels.lsh"
+import { begin_normal_cache, end_normal_cache } from "../src/whnf.lsh"
+import { reset_fuel } from "../src/budget.lsh"
+
+declare -gi resultId remaining inferCacheCount proofComparisonDisabled
+declare -gA inferredTypes
+declare -ga context kind first second
+
+it "reuses a checked closed application and charges fuel for a hit" do
+  parse_export fixtures/parser.ndjson
+  level succ 0
+  node sort "$resultId"
+  local type: number = "$resultId"
+  node sort 0
+  local prop: number = "$resultId"
+  node bvar 0
+  node lam "$type" "$resultId"
+  node app "$resultId" "$prop"
+  local application: number = "$resultId"
+  begin_normal_cache
+  reset_fuel 100
+  infer "$application" 0
+  local expected: number = "$resultId"
+  expect "${kind[expected]}" to-be sort
+  expect "${first[expected]}" to-be "${first[type]}"
+  expect "${inferredTypes[$application|0]}" to-be "$expected"
+  reset_fuel 1
+  infer "$application" 0
+  expect "$resultId" to-be "$expected"
+  expect "$remaining" to-be 0
+  run -1 { infer "$application" 0 }
+  expect "$stderr" to-contain "fuel exhausted"
+  end_normal_cache
+  expect "$inferCacheCount" to-be 0
+  expect "${#inferredTypes[@]}" to-be 0
+done
+
+it "keeps strict rechecks separate and resets inference at parse" do
+  parse_export fixtures/parser.ndjson
+  level succ 0
+  node sort "$resultId"
+  local type: number = "$resultId"
+  node bvar 0
+  node lam "$type" "$resultId"
+  local abstraction: number = "$resultId"
+  begin_normal_cache
+  reset_fuel 100
+  infer "$abstraction" 0
+  expect "${inferredTypes[$abstraction|0]}" to-be "$resultId"
+  local proofComparisonDisabled: number = 1
+  reset_fuel 1
+  run -1 { infer "$abstraction" 0 }
+  expect "$stderr" to-contain "fuel exhausted"
+  reset_fuel 100
+  infer "$abstraction" 0
+  expect "${inferredTypes[$abstraction|1]}" to-be "$resultId"
+  parse_export fixtures/parser.ndjson
+  expect "$inferCacheCount" to-be 0
+  expect "${#inferredTypes[@]}" to-be 0
+done
+
+it "keys an open lambda judgment by its complete changed context" do
+  parse_export fixtures/parser.ndjson
+  level succ 0
+  local universe: number = "$resultId"
+  node sort "$universe"
+  local type: number = "$resultId"
+  node sort 0
+  local prop: number = "$resultId"
+  node bvar 1
+  node lam "$prop" "$resultId"
+  local abstraction: number = "$resultId"
+  begin_normal_cache
+  reset_fuel 100
+  context[0]="$prop"
+  infer "$abstraction" 1
+  local propositionFunction: number = "$resultId"
+  expect "${second[propositionFunction]}" to-be "$prop"
+  context[0]="$type"
+  infer "$abstraction" 1
+  local typeFunction: number = "$resultId"
+  expect "${second[typeFunction]}" to-be "$type"
+  expect "$inferCacheCount" to-be 2
+  reset_fuel 1
+  infer "$abstraction" 1
+  expect "$resultId" to-be "$typeFunction"
+  expect "$remaining" to-be 0
+  end_normal_cache
+done
+
+
+it "does not reuse a repeated open judgment with a different outer binder" do
+  parse_export fixtures/parser.ndjson
+  level succ 0
+  node sort "$resultId"
+  local type: number = "$resultId"
+  node sort 0
+  local prop: number = "$resultId"
+  node bvar 2
+  node lam "$prop" "$resultId"
+  local abstraction: number = "$resultId"
+  begin_normal_cache
+  reset_fuel 100
+  context[0]="$type"
+  context[1]="$prop"
+  infer "$abstraction" 2
+  local outerType: number = "$resultId"
+  expect "${second[outerType]}" to-be "$type"
+  expect "$inferCacheCount" to-be 1
+  context[0]="$prop"
+  infer "$abstraction" 2
+  local outerProp: number = "$resultId"
+  expect "${second[outerProp]}" to-be "$prop"
+  expect "$inferCacheCount" to-be 2
+  end_normal_cache
+  expect "$inferCacheCount" to-be 0
+  expect "${#inferredTypes[@]}" to-be 0
+done

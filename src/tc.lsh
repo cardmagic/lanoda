@@ -12,10 +12,11 @@ import { instantiate, lift, lift_at, node, substitute } from "./expr.lsh"
 import { whnf, begin_normal_cache, end_normal_cache } from "./whnf.lsh"
 import { defeq } from "./defeq.lsh"
 import { reduce_recursor } from "./recursors.lsh"
-declare -gA nameIds
+declare -gA nameIds inferredTypes
+declare -gi inferCacheCount normalCacheEnabled remaining
 
 declare -ga context signatures definitions parameters active structureConstructors structureParameters structureFields structureProofFields declarationLines
-declare -ga genericRecConstructors genericRecParams genericRecIndices genericRecMotiveOffset genericCtorFields genericCtorRecursive
+declare -ga genericRecConstructors genericRecParams genericRecIndices genericRecMotiveOffset genericCtorFields genericCtorRecursive genericCtorHigher
 declare -ga positiveContainers unsupportedNestedRecursors
 declare -gi resultId naturalName stringName theoremCount axiomCount quotientStage certifiedNatBle certifiedNatAdd certifiedNatMul certifiedNatPow
 
@@ -158,6 +159,31 @@ function checked_whnf(term: number, comparisonDepth: number): boolean {
   resultId="$normal"
 }
 
+# Function eta compares a lambda to a non-lambda at an independently
+# checked function type. Do not put eta into context-free conversion: its
+# domain and the introduced bound variable depend on the typing context.
+function checked_function_domain(term: number, comparisonDepth: number): boolean {
+  local proofComparisonDisabled: number = 1
+  infer "$term" "$comparisonDepth"
+  whnf "$resultId"
+  [[ "${kind[resultId]}" == forallE ]] || return 1
+  resultId="${first[resultId]}"
+}
+
+function checked_function_eta(lambdaTerm: number, neutralTerm: number, comparisonDepth: number): boolean {
+  [[ "${kind[lambdaTerm]}" == lam && "${kind[neutralTerm]}" != lam ]] || return 1
+  checked_function_domain "$neutralTerm" "$comparisonDepth" || return 1
+  local domain: number = "$resultId"
+  defeq "${first[lambdaTerm]}" "$domain" || return 1
+  lift "$neutralTerm" 1
+  local lifted: number = "$resultId"
+  node bvar 0
+  node app "$lifted" "$resultId"
+  local applied: number = "$resultId"
+  context[comparisonDepth]="$domain"
+  checked_defeq "${second[lambdaTerm]}" "$applied" "$((comparisonDepth+1))"
+}
+
 # Congruence on well-typed normal forms: for dependent binders compare
 # their domains first, then compare the bodies with the left domain in
 # the extended context. A convertible right domain has the same typing
@@ -194,6 +220,10 @@ function checked_defeq(leftTerm: number, rightTerm: number, comparisonDepth: num
         fi
         ;;
     esac
+  fi
+  if checked_function_eta "$checkedLeft" "$checkedRight" "$comparisonDepth" ||
+     checked_function_eta "$checkedRight" "$checkedLeft" "$comparisonDepth"; then
+    return 0
   fi
   same_checked_proposition "$checkedLeft" "$checkedRight" "$comparisonDepth"
 }
@@ -241,8 +271,37 @@ function string_literal_type(): boolean {
   node const "$stringName"
 }
 
-function infer(index: number, depth: number): boolean {
+# Successful typing judgments are stable within one read-only declaration
+# environment with fixed universe parameters. Closed terms need no context;
+# open terms use the full dense binder-context prefix (not just the binders
+# they mention: a binder's type itself may depend on outer binders). Ordinary
+# checking always writes the next context slot before entering a binder,
+# and scratch entries at or beyond depth do not participate in the key.
+# Strict rechecks are separate. Cache only completed successes, charge every
+# lookup, and bound open keys to modest depth and length.
+export function infer(index: number, depth: number): boolean {
   spend
+  local inferenceKey: string = ""
+  if (( normalCacheEnabled == 1 )); then
+    case "${kind[index]}" in
+      app|lam|forallE|letE|proj)
+        if [[ "${freeDepth[index]:--1}" == 0 ]]; then
+          inferenceKey="$index|$proofComparisonDisabled"
+        elif (( depth <= 12 )); then
+          local exactContext: string = "${context[*]:0:depth}"
+          inferenceKey="$index|$proofComparisonDisabled|$depth|$exactContext"
+          if (( ${#inferenceKey} > 128 )); then inferenceKey=""; fi
+        fi
+        if [[ -n "$inferenceKey" ]]; then
+          local cachedType: string = "${inferredTypes[$inferenceKey]}"
+          if [[ -n "$cachedType" ]]; then
+            resultId="$cachedType"
+            return 0
+          fi
+        fi
+        ;;
+    esac
+  fi
   local left: string = "${first[index]}"
   local right: string = "${second[index]}"
   case "${kind[index]}" in
@@ -280,11 +339,11 @@ function infer(index: number, depth: number): boolean {
       if [[ "${kind[index]}" == lam ]]; then
         infer "$right" "$((depth+1))"
         node forallE "$left" "$resultId"
-        return
+      else
+        infer_sort "$right" "$((depth+1))"
+        level imax "$domain" "$resultId"
+        node sort "$resultId"
       fi
-      infer_sort "$right" "$((depth+1))"
-      level imax "$domain" "$resultId"
-      node sort "$resultId"
       ;;
     letE)
       infer_sort "$left" "$depth"
@@ -294,6 +353,13 @@ function infer(index: number, depth: number): boolean {
       ;;
     *) reject "unknown expression $index" ;;
   esac
+  if [[ -n "$inferenceKey" ]] && (( inferCacheCount < 16384 )); then
+    if [[ -z "${inferredTypes[$inferenceKey]}" ]]; then
+      inferCacheCount=$((inferCacheCount+1))
+      inferredTypes[$inferenceKey]="$resultId"
+    fi
+  fi
+  return 0
 }
 
 # Projection is typed from the checked constructor's field domain, never
@@ -433,6 +499,49 @@ function family_application(expression: number, identifier: number, count: numbe
   return 0
 }
 
+# A reflexive recursive field is a telescope whose domains are independent
+# of the family and whose result is its literal, fully indexed application.
+# Check positivity before typing any binder; a family occurrence in a binder
+# domain is negative and must never be admitted. Return the field sort.
+function higher_family_field(expression: number, identifier: number, count: number, indexCount: number, fields: number, universeNames: string, familyType: number, familySort: number): boolean {
+  [[ "${kind[expression]}" == forallE ]] || return 1
+  local terminal: number = "$expression"
+  while [[ "${kind[terminal]}" == forallE ]]; do
+    spend
+    terminal="${second[terminal]}"
+  done
+  local head: number = "$terminal"
+  local slot: number = 0
+  for ((slot=0; slot<count+indexCount; slot++)); do
+    spend
+    [[ "${kind[head]}" == app ]] || return 1
+    head="${first[head]}"
+  done
+  [[ "${kind[head]}" == const && "${first[head]}" == "$identifier" ]] || return 1
+  local body: number = "$expression"
+  local depth: number = 0
+  local -a binderSorts
+  while [[ "${kind[body]}" == forallE ]]; do
+    spend
+    bounded_family_size "$((depth+1))" || reject "too many recursive field binders"
+    local domain: number = "${first[body]}"
+    independent_field "$domain" "$fields" "$depth" "$identifier" ||
+      reject "unsupported dependent recursive field binder ${names[identifier]}"
+    infer_sort "$domain" "$((count+fields+depth))"
+    binderSorts+=("$resultId")
+    context[count+fields+depth]="$domain"
+    depth=$((depth+1))
+    body="${second[body]}"
+  done
+  family_application "$body" "$identifier" "$count" "$indexCount" "$((fields+depth))" "$universeNames" "$familyType" ||
+    reject "invalid higher-order recursive field ${names[identifier]}"
+  resultId="$familySort"
+  for ((slot=depth-1; slot>=0; slot--)); do
+    spend
+    level imax "${binderSorts[slot]}" "$resultId"
+  done
+}
+
 # Fields and index terms may refer to original parameters and previously
 # checked nonrecursive fields, never to a recursive field. Account for
 # binders introduced inside the expression.
@@ -491,7 +600,7 @@ function generic_applied(identifier: number, universeArguments: string, count: n
 # Apply a motive to the index terms from a checked family application.
 # First insert the motive/earlier minors above its original field binders,
 # then shift all variables under later fields and preceding IH binders.
-function generic_index_motive(motiveTerm: number, familyExpression: number, indexCount: number, priorFields: number, minorPosition: number, extraFields: number): boolean {
+function generic_index_motive(motiveTerm: number, familyExpression: number, indexCount: number, priorFields: number, minorPosition: number, extraFields: number, innerDepth: number): boolean {
   local spine: number = "$familyExpression"
   local -a indexTerms
   local indexPosition: number = 0
@@ -504,7 +613,7 @@ function generic_index_motive(motiveTerm: number, familyExpression: number, inde
   for ((indexPosition=indexCount-1; indexPosition>=0; indexPosition--)); do
     spend
     lift_at "${indexTerms[indexPosition]}" "$priorFields" "$((minorPosition+1))"
-    lift "$resultId" "$extraFields"
+    lift_at "$resultId" "$innerDepth" "$extraFields"
     node app "$motiveResult" "$resultId"
     motiveResult="$resultId"
   done
@@ -530,11 +639,38 @@ function generic_minor(constructor: number, count: number, indexCount: number, m
   local minorIHCount: number = 0
   for minorField in "${recursivePositions[@]}"; do
     spend
-    node bvar "$((minorPosition+minorFieldCount+minorIHCount))"
-    generic_index_motive "$resultId" "${fieldDomains[minorField]}" "$indexCount" "$minorField" "$minorPosition" "$((minorFieldCount-minorField+minorIHCount))"
+    # For a higher-order field f : (y : A) -> F (i y), the induction
+    # hypothesis is (y : A) -> motive (i y) (f y), under the same domains.
+    local fieldBody: number = "${fieldDomains[minorField]}"
+    local innerDepth: number = 0
+    local added: number = "$((minorFieldCount-minorField+minorIHCount))"
+    local -a ihDomains
+    ihDomains=()
+    while [[ "${kind[fieldBody]}" == forallE ]]; do
+      spend
+      lift_at "${first[fieldBody]}" "$((minorField+innerDepth))" "$((minorPosition+1))"
+      lift_at "$resultId" "$innerDepth" "$added"
+      ihDomains+=("$resultId")
+      innerDepth=$((innerDepth+1))
+      fieldBody="${second[fieldBody]}"
+    done
+    node bvar "$((minorPosition+minorFieldCount+minorIHCount+innerDepth))"
+    generic_index_motive "$resultId" "$fieldBody" "$indexCount" "$((minorField+innerDepth))" "$minorPosition" "$added" "$innerDepth"
     local motive: number = "$resultId"
-    node bvar "$((minorFieldCount-1-minorField+minorIHCount))"
-    node app "$motive" "$resultId"
+    node bvar "$((minorFieldCount-1-minorField+minorIHCount+innerDepth))"
+    local fieldTerm: number = "$resultId"
+    local argumentPosition: number = 0
+    for ((argumentPosition=innerDepth-1; argumentPosition>=0; argumentPosition--)); do
+      spend
+      node bvar "$argumentPosition"
+      node app "$fieldTerm" "$resultId"
+      fieldTerm="$resultId"
+    done
+    node app "$motive" "$fieldTerm"
+    for ((argumentPosition=innerDepth-1; argumentPosition>=0; argumentPosition--)); do
+      spend
+      node forallE "${ihDomains[argumentPosition]}" "$resultId"
+    done
     binderDomains+=("$resultId")
     minorIHCount=$((minorIHCount+1))
   done
@@ -547,7 +683,7 @@ function generic_minor(constructor: number, count: number, indexCount: number, m
     term="$resultId"
   done
   node bvar "$((minorPosition+minorFieldCount+minorIHCount))"
-  generic_index_motive "$resultId" "$telescope" "$indexCount" "$minorFieldCount" "$minorPosition" "$minorIHCount"
+  generic_index_motive "$resultId" "$telescope" "$indexCount" "$minorFieldCount" "$minorPosition" "$minorIHCount" 0
   node app "$resultId" "$term"
   for ((minorField=${#binderDomains[@]}-1; minorField>=0; minorField--)); do
     spend
@@ -714,7 +850,7 @@ function register_family(payload: string): boolean {
   fresh_structure_name "$identifier"
   [[ -n "${base[all]}" && -n "${base[ctors]}" &&
      ( "${base[isRec]}" == true || "${base[isRec]}" == false ) &&
-     "${base[isReflexive]}" == false && "${base[isUnsafe]}" == false &&
+     ( "${base[isReflexive]}" == true || "${base[isReflexive]}" == false ) && "${base[isUnsafe]}" == false &&
      "${base[numNested]}" =~ ^(0|[1-9][0-9]?)$ ]] ||
     reject "unsupported inductive $name (invalid family metadata)"
   local all: number[] = "${base[all]}"
@@ -776,7 +912,9 @@ function register_family(payload: string): boolean {
   local fields: number = 0
   local proofProjectionCount: number = 0
   local recursiveFamily: string = false
+  local higherSeen: string = false
   local -a recursiveFieldPositions recursionOrder nonProofFields
+  local higherConstructor: string = false
   local largeElimination: string = false
   if [[ "$alwaysType" == false && "${#constructors[@]}" -le 1 ]]; then
     largeElimination=true
@@ -810,6 +948,7 @@ function register_family(payload: string): boolean {
     proofProjectionCount=0
     recursiveFieldPositions=()
     recursionOrder=()
+    higherConstructor=false
     nonProofFields=()
     while [[ "${kind[telescope]}" == forallE ]]; do
       spend
@@ -822,6 +961,18 @@ function register_family(payload: string): boolean {
         recursionOrder+=("$fields")
         if [[ "$proposition" == false && "$alwaysType" == false ]]; then
           largeElimination=false
+        fi
+      elif higher_family_field "$fieldDomain" "$identifier" "$count" "$indexCount" "$fields" "${universes[*]}" "$family" "$structureSort"; then
+        recursiveFamily=true
+        higherSeen=true
+        higherConstructor=true
+        recursiveFieldPositions[fields]=1
+        recursionOrder+=("$fields")
+        if [[ "$proposition" == false ]]; then
+          level_bound "$resultId" "$structureSort" || reject "higher-order field universe too large $name"
+          if [[ "$alwaysType" == false ]]; then
+            largeElimination=false
+          fi
         fi
       elif (( nestedCount > 0 )) && nested_family_field "$fieldDomain" "$identifier" "$count" "$fields" "${universes[*]}" "$family"; then
         nestedSeen=true
@@ -882,8 +1033,10 @@ function register_family(payload: string): boolean {
     checkedTypes+=("$constructorType")
     genericCtorFields[constructor]="$fields"
     genericCtorRecursive[constructor]="${recursionOrder[*]}"
+    genericCtorHigher[constructor]="$higherConstructor"
   done
   [[ "${base[isRec]}" == "$recursiveFamily" ]] || reject "structure recursion metadata mismatch $name"
+  [[ "${base[isReflexive]}" == "$higherSeen" ]] || reject "structure reflexivity metadata mismatch $name"
   if (( nestedCount > 0 )); then
     [[ "$nestedSeen" == true ]] || reject "nested recursion metadata mismatch $name"
   fi
@@ -1163,7 +1316,16 @@ function verify_declaration(tag: string, entry: Record<string, unknown>): boolea
   fi
 }
 
-export function verify(limit: number, verbosity: string): boolean {
+# By default a single budget covers the entire export. Large explicit runs
+# may also bound each declaration; accounting at declaration boundaries keeps
+# the same spend/recursion checks on every successful or failed kernel step.
+# Take min(total remaining, per-declaration ceiling) before any checking.
+export function verify(limit: number, verbosity: string, declarationLimit: number = 0): boolean {
+  (( limit > 0 && limit <= 999999999999 && declarationLimit >= 0 && declarationLimit <= 999999 )) || reject "invalid fuel limit"
+  (( declarationLimit > 0 || limit <= 999999 )) || reject "large total fuel requires a per-declaration limit"
+  (( declarationLimit <= limit )) || reject "per-declaration limit exceeds total fuel"
+  local totalFuel: number = "$limit"
+  local availableFuel: number = "$limit"
   reset_fuel "$limit"
   end_normal_cache
   signatures=()
@@ -1179,6 +1341,7 @@ export function verify(limit: number, verbosity: string): boolean {
   genericRecMotiveOffset=()
   genericCtorFields=()
   genericCtorRecursive=()
+  genericCtorHigher=()
   positiveContainers=()
   unsupportedNestedRecursors=()
   naturalName=0
@@ -1193,6 +1356,11 @@ export function verify(limit: number, verbosity: string): boolean {
   local verificationPosition: number = 0
   local record: string = ""
   for record in "${declarations[@]}"; do
+    if (( declarationLimit > 0 )); then
+      availableFuel="$totalFuel"
+      if (( availableFuel > declarationLimit )); then availableFuel="$declarationLimit"; fi
+      reset_fuel "$availableFuel"
+    fi
     local tag: string = "${record%% *}"
     local payload: string = "${record#* }"
     if [[ "$verbosity" == trace ]]; then
@@ -1211,6 +1379,10 @@ export function verify(limit: number, verbosity: string): boolean {
           echo "Checked $tag ${names[${entry[name]}]}"
         fi
       fi
+    fi
+    if (( declarationLimit > 0 )); then
+      totalFuel=$((totalFuel - (availableFuel - remaining)))
+      remaining="$totalFuel"
     fi
     if [[ "$verbosity" == trace ]]; then
       printf 'lanoda-trace\tchecked\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$verificationPosition" "${declarationLines[verificationPosition]}" "$theoremCount" "$axiomCount" "${#kind[@]}" "${#levelKind[@]}" "$remaining"

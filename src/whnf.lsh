@@ -8,8 +8,8 @@ import { reduce_projection } from "./projection.lsh"
 declare -ga definitions parameters signatures names freeDepth
 declare -gA nameIds
 declare -gi resultId normalCacheEnabled normalCacheCount certifiedNatBle certifiedNatAdd certifiedNatMul certifiedNatPow decodedNat
-declare -gA normalResults conversionResults
-declare -gi conversionCacheCount
+declare -gA normalResults conversionResults inferredTypes
+declare -gi conversionCacheCount inferCacheCount
 
 # Only ordinary declaration checking enters a cache epoch. The checked
 # environment is read-only inside it; partially registered inductives and
@@ -21,6 +21,8 @@ export function begin_normal_cache(): boolean {
   normalCacheCount=0
   conversionResults=()
   conversionCacheCount=0
+  inferredTypes=()
+  inferCacheCount=0
   normalCacheEnabled=1
 }
 
@@ -30,6 +32,8 @@ export function end_normal_cache(): boolean {
   normalCacheCount=0
   conversionResults=()
   conversionCacheCount=0
+  inferredTypes=()
+  inferCacheCount=0
 }
 
 function remember_normal(index: number): boolean {

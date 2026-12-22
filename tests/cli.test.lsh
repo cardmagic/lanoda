@@ -54,3 +54,40 @@ ROWS
   expect "$status" to-be 1
   expect "$stderr" to-contain "fuel exhausted"
 done
+
+it "bounds per-declaration fuel without resetting the total allowance" do
+  local scratch: string = "$(mktemp)"
+  head -1 fixtures/parser.ndjson > "$scratch"
+  cat >> "$scratch" <<'ROWS'
+{"in":1,"str":{"pre":0,"str":"A"}}
+{"in":2,"str":{"pre":0,"str":"B"}}
+{"in":3,"str":{"pre":0,"str":"C"}}
+{"il":1,"succ":0}
+{"ie":0,"sort":0}
+{"ie":1,"sort":1}
+{"def":{"name":1,"levelParams":[],"type":1,"value":0,"safety":"safe","all":[1],"hints":"abbrev"}}
+{"def":{"name":2,"levelParams":[],"type":1,"value":0,"safety":"safe","all":[2],"hints":"abbrev"}}
+{"def":{"name":3,"levelParams":[],"type":1,"value":0,"safety":"safe","all":[3],"hints":"abbrev"}}
+ROWS
+  # The first declaration costs 14 units and each later declaration
+  # costs 8 with pure level caches warm. Neither budget may be exceeded.
+  run -0 { lucash bin/lanoda.lsh --fuel 30 "$scratch" }
+  run -0 { lucash bin/lanoda.lsh --total-fuel 30 --per-declaration-fuel 14 "$scratch" }
+  run -1 { lucash bin/lanoda.lsh --fuel 29 "$scratch" }
+  expect "$stderr" to-contain "fuel exhausted"
+  run -1 { lucash bin/lanoda.lsh --total-fuel 29 --per-declaration-fuel 14 "$scratch" }
+  expect "$stderr" to-contain "fuel exhausted"
+  run -1 { lucash bin/lanoda.lsh --total-fuel 1000 --per-declaration-fuel 13 "$scratch" }
+  expect "$stderr" to-contain "fuel exhausted"
+  run -0 { lucash bin/lanoda.lsh --total-fuel 1000000 --per-declaration-fuel 14 "$scratch" }
+  rm -f "$scratch"
+done
+
+it "requires explicit bounded total and local limits together" do
+  run -2 { lucash bin/lanoda.lsh --total-fuel 9999999999999 fixtures/nat.ndjson }
+  run -2 { lucash bin/lanoda.lsh --per-declaration-fuel 1000000 --total-fuel 1000000 fixtures/nat.ndjson }
+  run -2 { lucash bin/lanoda.lsh --total-fuel 1000000 fixtures/nat.ndjson }
+  run -2 { lucash bin/lanoda.lsh --per-declaration-fuel 50000 fixtures/nat.ndjson }
+  run -2 { lucash bin/lanoda.lsh --fuel 50000 --total-fuel 1000000 --per-declaration-fuel 50000 fixtures/nat.ndjson }
+  run -2 { lucash bin/lanoda.lsh --total-fuel 10 --per-declaration-fuel 11 fixtures/nat.ndjson }
+done

@@ -4,11 +4,13 @@ needs lucash ">=0.6.0"
 import { lanoda } from "../mod.lsh"
 
 function usage(): boolean {
-  echo 'Usage: lanoda [--verbose] [--fuel N] [--file] FILE'
+  echo 'Usage: lanoda [--verbose] [--fuel N | --total-fuel N --per-declaration-fuel N] [--file] FILE'
   echo 'Independently type-check small Lean 4 NDJSON 3.1.0 exports.'
   echo 'Supports small Prelude inductives and a subset of Lean terms. Checked axiom signatures are reported.'
   echo '  --verbose   Print each checked declaration'
   echo '  --fuel N    Limit kernel work (default 50000, maximum 999999)'
+  echo '  --total-fuel N           Explicit combined ceiling for every declaration (maximum 999999999999)'
+  echo '  --per-declaration-fuel N Maximum kernel work per declaration (maximum 999999; requires --total-fuel)'
   echo '  --file FILE Read a single export from FILE'
 }
 
@@ -21,13 +23,28 @@ function misuse(message: string): boolean {
 var input: string = ""
 var verbosity: string = "quiet"
 var limit: string = "50000"
+var declarationLimit: string = "0"
+var totalLimit: string = ""
+var regularFuel: boolean = false
 while (( $# )); do
   case "$1" in
     --help|-h) usage; exit 0 ;;
     --verbose|-v) verbosity="verbose" ;;
     --fuel)
       [[ "${2:-}" =~ ^[1-9][0-9]{0,5}$ ]] || misuse "expected a positive fuel limit up to 999999"
+      [[ "$regularFuel" == false ]] || misuse "repeated fuel option"
+      regularFuel=true
       limit="$2"
+      shift
+      ;;
+    --total-fuel)
+      [[ -z "$totalLimit" && "${2:-}" =~ ^[1-9][0-9]{0,11}$ ]] || misuse "expected one positive total fuel limit up to 999999999999"
+      totalLimit="$2"
+      shift
+      ;;
+    --per-declaration-fuel)
+      [[ "$declarationLimit" == 0 && "${2:-}" =~ ^[1-9][0-9]{0,5}$ ]] || misuse "expected one positive per-declaration fuel limit up to 999999"
+      declarationLimit="$2"
       shift
       ;;
     --file|--)
@@ -44,4 +61,9 @@ while (( $# )); do
   shift
 done
 [[ -n "$input" ]] || misuse "missing export file"
-lanoda "$input" "$limit" "$verbosity"
+if [[ -n "$totalLimit" || "$declarationLimit" != 0 ]]; then
+  [[ "$regularFuel" == false && -n "$totalLimit" && "$declarationLimit" != 0 ]] || misuse "use both --total-fuel and --per-declaration-fuel, without --fuel"
+  (( declarationLimit <= totalLimit )) || misuse "per-declaration fuel exceeds total fuel"
+  limit="$totalLimit"
+fi
+lanoda "$input" "$limit" "$verbosity" "$declarationLimit"
