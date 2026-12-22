@@ -1,21 +1,26 @@
 # typed: strong
 import { spend } from "./budget.lsh"
-import { instantiate, node, substitute } from "./expr.lsh"
+import { instantiate, node, substitute, refresh_expression_caches } from "./expr.lsh"
 import { recursor_major, reduce_recursor } from "./recursors.lsh"
 import { quotient_major, reduce_quotient } from "./quotient.lsh"
 import { reduce_projection } from "./projection.lsh"
 
-declare -ga definitions parameters signatures names
-declare -gi resultId normalCacheEnabled normalCacheCount
-declare -gA normalResults
+declare -ga definitions parameters signatures names freeDepth
+declare -gA nameIds
+declare -gi resultId normalCacheEnabled normalCacheCount certifiedNatBle certifiedNatAdd certifiedNatMul certifiedNatPow decodedNat
+declare -gA normalResults conversionResults
+declare -gi conversionCacheCount
 
 # Only ordinary declaration checking enters a cache epoch. The checked
 # environment is read-only inside it; partially registered inductives and
 # quotient packages never enter one. Results are expression IDs, not typing or
 # proof-irrelevance judgments, and are never reused across declarations.
 export function begin_normal_cache(): boolean {
+  refresh_expression_caches
   normalResults=()
   normalCacheCount=0
+  conversionResults=()
+  conversionCacheCount=0
   normalCacheEnabled=1
 }
 
@@ -23,6 +28,8 @@ export function end_normal_cache(): boolean {
   normalCacheEnabled=0
   normalResults=()
   normalCacheCount=0
+  conversionResults=()
+  conversionCacheCount=0
 }
 
 function remember_normal(index: number): boolean {
@@ -33,6 +40,99 @@ function remember_normal(index: number): boolean {
     fi
   fi
   return 0
+}
+
+# Decode only bounded closed numeral forms. Fifteen decimal digits plus
+# at most 200 successors are below 2^53 and cannot lose integer precision.
+# Every step spends fuel. Larger or neutral arguments use ordinary reduction.
+function bounded_natural(expression: number): boolean {
+  local cursor: number = "$expression"
+  local successors: number = 0
+  local zeroName: number = "${nameIds[Nat.zero]:-0}"
+  local succName: number = "${nameIds[Nat.succ]:-0}"
+  while (( successors < 200 )); do
+    spend
+    whnf "$cursor"
+    cursor="$resultId"
+    if [[ "${kind[cursor]}" == natVal ]]; then
+      local digits: string = "${first[cursor]}"
+      [[ "$digits" =~ ^(0|[1-9][0-9]{0,14})$ ]] || return 1
+      decodedNat="$((digits+successors))"
+      return 0
+    fi
+    if [[ "${kind[cursor]}" == const && "${first[cursor]}" == "$zeroName" && -z "${second[cursor]}" ]]; then
+      decodedNat="$successors"
+      return 0
+    fi
+    [[ "${kind[cursor]}" == app ]] || return 1
+    local head: number = "${first[cursor]}"
+    [[ "${kind[head]}" == const && "${first[head]}" == "$succName" && -z "${second[head]}" ]] || return 1
+    cursor="${second[cursor]}"
+    successors=$((successors+1))
+  done
+  return 1
+}
+
+# All operands and emitted results are bounded to exact integers; the
+# division guard is checked before multiplication. The power loop stops
+# on overflow, so even a huge exponent cannot cause unbounded work.
+function reduce_certified_natural(application: number): boolean {
+  local prefix: number = "${first[application]}"
+  [[ "${kind[prefix]}" == app ]] || return 1
+  local head: number = "${first[prefix]}"
+  [[ "${kind[head]}" == const && -z "${second[head]}" ]] || return 1
+  local identifier: number = "${first[head]}"
+  (( identifier > 0 )) || return 1
+  local operation: string = ""
+  if (( identifier == certifiedNatBle )); then operation=ble
+  elif (( identifier == certifiedNatAdd )); then operation=add
+  elif (( identifier == certifiedNatMul )); then operation=mul
+  elif (( identifier == certifiedNatPow )); then operation=pow
+  else return 1
+  fi
+  local a: number = "${second[prefix]}"
+  local b: number = "${second[application]}"
+  [[ "${freeDepth[a]:--1}" == 0 && "${freeDepth[b]:--1}" == 0 ]] || return 1
+  bounded_natural "$a" || return 1
+  local leftValue: number = "$decodedNat"
+  bounded_natural "$b" || return 1
+  local rightValue: number = "$decodedNat"
+  local limit: number = 999999999999999
+  local output: number = 0
+  case "$operation" in
+    ble)
+      if (( leftValue <= rightValue )); then
+        node const "${nameIds[Bool.true]}"
+      else
+        node const "${nameIds[Bool.false]}"
+      fi
+      return 0
+      ;;
+    add)
+      output=$((leftValue+rightValue))
+      ;;
+    mul)
+      if (( rightValue != 0 )); then
+        (( leftValue <= limit / rightValue )) || return 1
+        output=$((leftValue*rightValue))
+      fi
+      ;;
+    pow)
+      output=1
+      if (( rightValue > 0 && leftValue == 0 )); then
+        output=0
+      elif (( leftValue > 1 )); then
+        local position: number = 0
+        for ((position=0; position<rightValue; position++)); do
+          spend
+          (( output <= limit / leftValue )) || return 1
+          output=$((output*leftValue))
+        done
+      fi
+      ;;
+  esac
+  (( output <= limit )) || return 1
+  node natVal "$output"
 }
 
 export function whnf(index: number): boolean {
@@ -73,6 +173,10 @@ export function whnf(index: number): boolean {
         fi
         ;;
       app)
+        if reduce_certified_natural "$current"; then
+          remember_normal "$index"
+          return 0
+        fi
         whnf "$left"
         if [[ "${kind[resultId]}" != lam ]]; then
           if (( resultId == left )); then

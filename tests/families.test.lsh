@@ -8,9 +8,12 @@ it "checks genuine List and strictly positive recursive tree constructors" do
   done
 done
 
-it "rejects unsupported nested and mutual families" do
-  run -1 { lucash bin/lanoda.lsh fixtures/family-nestedIdentity.ndjson }
-  expect "$stderr" to-contain "unsupported inductive NestedTree"
+it "checks a genuine parameterized nested family without its eliminators" do
+  run -0 { lucash bin/lanoda.lsh fixtures/family-nestedIdentity.ndjson }
+  expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+done
+
+it "rejects unsupported mutual families" do
   run -1 { lucash bin/lanoda.lsh fixtures/family-mutualIdentity.ndjson }
   expect "$stderr" to-contain "unsupported mutual inductive"
 done

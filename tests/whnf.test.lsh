@@ -4,9 +4,12 @@ import { node } from "../src/expr.lsh"
 import { whnf, begin_normal_cache, end_normal_cache } from "../src/whnf.lsh"
 import { parse_export } from "../src/parser.lsh"
 import { verify } from "../src/tc.lsh"
+import { defeq } from "../src/defeq.lsh"
 import { reset_fuel } from "../src/budget.lsh"
 
 declare -ga definitions
+declare -gi remaining conversionCacheCount
+declare -gA conversionResults
 
 it "reduces a let followed by a beta redex" do
   node sort 0
@@ -97,4 +100,53 @@ it "does not carry a neutral constant across declaration epochs" do
   whnf 1
   expect "$resultId" to-be 0
   end_normal_cache
+done
+
+it "memoizes only completed strict conversion results and spends on hits" do
+  node sort 0
+  local target: number = "$resultId"
+  node bvar 0
+  local variable: number = "$resultId"
+  node lam "$target" "$variable"
+  node app "$resultId" "$target"
+  local redex: number = "$resultId"
+  begin_normal_cache
+  reset_fuel 100
+  defeq "$redex" "$target"
+  local recorded: number = "$resultId"
+  reset_fuel 1
+  defeq "$redex" "$target"
+  expect "$remaining" to-be 0
+  expect "$resultId" to-be "$recorded"
+  run -1 { defeq "$redex" "$target" }
+  expect "$stderr" to-contain "fuel exhausted"
+  reset_fuel 100
+  local verdict: number = 0
+  if defeq "$variable" "$target"; then verdict=1; fi
+  expect "$verdict" to-be 0
+  reset_fuel 1
+  if defeq "$variable" "$target"; then verdict=1; fi
+  expect "$verdict" to-be 0
+  expect "$remaining" to-be 0
+  end_normal_cache
+done
+
+it "never reuses a strict conversion verdict across declaration epochs" do
+  node sort 0
+  local target: number = "$resultId"
+  node const 1
+  local neutral: number = "$resultId"
+  reset_fuel 100
+  begin_normal_cache
+  local verdict: number = 0
+  if defeq "$neutral" "$target"; then verdict=1; fi
+  expect "$verdict" to-be 0
+  end_normal_cache
+  definitions[1]="$target"
+  begin_normal_cache
+  if defeq "$neutral" "$target"; then verdict=1; fi
+  expect "$verdict" to-be 1
+  parse_export fixtures/parser.ndjson
+  expect "$conversionCacheCount" to-be 0
+  expect "${#conversionResults[@]}" to-be 0
 done

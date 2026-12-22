@@ -3,16 +3,47 @@ import { can_add_universe } from "./guards.lsh"
 import { reject } from "./errors.lsh"
 import { spend } from "./budget.lsh"
 
-declare -ga levelKind levelLeft levelRight
-declare -gi resultId
+declare -ga levelKind levelLeft levelRight levelHasParams
+declare -gi resultId nextLevelId levelCacheCount levelEqualityCount
+declare -gA generatedLevels levelEqualities
 declare -gA parameterBits visited offsets
 declare -gi assignment
 
+# Only DAG children established by the parser or generated arena determine
+# this flag. Unknown metadata is conservative (may contain parameters).
+export function note_level_params(index: number): boolean {
+  local has: number = 1
+  case "${levelKind[index]}" in
+    zero) has=0 ;;
+    succ) has="${levelHasParams[${levelLeft[index]}]:-1}" ;;
+    max|imax)
+      if [[ "${levelHasParams[${levelLeft[index]}]:-1}" == 0 &&
+            "${levelHasParams[${levelRight[index]}]:-1}" == 0 ]]; then
+        has=0
+      fi
+      ;;
+  esac
+  levelHasParams[index]="$has"
+}
+
 export function level(tag: string, left: number = 0, right: number = 0): boolean {
-  resultId=${#levelKind[@]}
+  local key: string = "$tag|$left|$right"
+  local existing: string = "${generatedLevels[$key]}"
+  if [[ -n "$existing" && "${levelKind[existing]}" == "$tag" &&
+        "${levelLeft[existing]:-0}" == "$left" && "${levelRight[existing]:-0}" == "$right" ]]; then
+    resultId="$existing"
+    return 0
+  fi
+  resultId="$nextLevelId"
+  nextLevelId=$((nextLevelId+1))
   levelKind[resultId]="$tag"
   levelLeft[resultId]="$left"
   levelRight[resultId]="$right"
+  note_level_params "$resultId"
+  if (( levelCacheCount < 65536 )); then
+    if [[ -z "$existing" ]]; then levelCacheCount=$((levelCacheCount+1)); fi
+    generatedLevels[$key]="$resultId"
+  fi
 }
 
 export function instantiate_level(index: number, parameters: string, arguments: string): boolean {
@@ -20,6 +51,7 @@ export function instantiate_level(index: number, parameters: string, arguments: 
   local left: number = "${levelLeft[index]:-0}"
   local right: number = "${levelRight[index]:-0}"
   resultId="$index"
+  [[ "${levelHasParams[index]:-1}" != 0 ]] || return 0
   case "${levelKind[index]}" in
     zero) return 0 ;;
     param)
@@ -120,14 +152,14 @@ function normalize(index: number, height: number): boolean {
   esac
 }
 
-export function equal_levels(left: number, right: number): boolean {
-  (( left != right )) || return 0
+function equal_levels_uncached(left: number, right: number): boolean {
   parameterBits=()
   visited=()
   collect_parameters "$left"
   collect_parameters "$right"
   local combinations: number = "$((1 << ${#parameterBits[@]}))"
   local -A previous
+  local key: string = ""
   for ((assignment=0; assignment<combinations; assignment++)); do
     offsets=()
     normalize "$left" 0
@@ -143,4 +175,27 @@ export function equal_levels(left: number, right: number): boolean {
     done
   done
   return 0
+}
+
+
+# Complete universe equality is a pure function of immutable level IDs.
+# Cache both verdicts, never an interrupted search, and charge fuel on a hit.
+# Keep the cache bounded and reset it when parsing a different arena.
+export function equal_levels(left: number, right: number): boolean {
+  (( left != right )) || return 0
+  local comparisonKey: string = "$left|$right"
+  if (( left > right )); then comparisonKey="$right|$left"; fi
+  local cached: string = "${levelEqualities[$comparisonKey]}"
+  if [[ -n "$cached" ]]; then
+    spend
+    [[ "$cached" == yes ]]
+    return
+  fi
+  local verdict: string = no
+  if equal_levels_uncached "$left" "$right"; then verdict=yes; fi
+  if (( levelEqualityCount < 65536 )); then
+    levelEqualities[$comparisonKey]="$verdict"
+    levelEqualityCount=$((levelEqualityCount+1))
+  fi
+  [[ "$verdict" == yes ]]
 }

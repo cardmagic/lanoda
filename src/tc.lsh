@@ -16,10 +16,12 @@ declare -gA nameIds
 
 declare -ga context signatures definitions parameters active structureConstructors structureParameters structureFields structureProofFields declarationLines
 declare -ga genericRecConstructors genericRecParams genericRecIndices genericRecMotiveOffset genericCtorFields genericCtorRecursive
-declare -gi resultId naturalName stringName theoremCount axiomCount quotientStage
+declare -ga positiveContainers unsupportedNestedRecursors
+declare -gi resultId naturalName stringName theoremCount axiomCount quotientStage certifiedNatBle certifiedNatAdd certifiedNatMul certifiedNatPow
 
 function scope_level(index: number): boolean {
   spend
+  [[ "${levelHasParams[index]:-1}" != 0 ]] || return 0
   case "${levelKind[index]}" in
     param) [[ -n "${active[${levelLeft[index]}]}" ]] || reject "unbound universe parameter" ;;
     succ) scope_level "${levelLeft[index]}" ;;
@@ -33,6 +35,7 @@ function scope_level(index: number): boolean {
 }
 
 function constant_type(identifier: number, arguments: string): boolean {
+  [[ -z "${unsupportedNestedRecursors[identifier]}" ]] || reject "unsupported nested recursor ${names[identifier]}"
   [[ -n "${signatures[identifier]}" ]] || reject "unknown constant ${names[identifier]}"
   local -a required supplied
   read -r -a required <<< "${parameters[identifier]}"
@@ -355,6 +358,7 @@ function reserved_kernel_name(name: string): boolean {
 
 function fresh_structure_name(identifier: number): boolean {
   local name: string = "${names[identifier]}"
+  [[ -z "${unsupportedNestedRecursors[identifier]}" ]] || reject "invalid or repeated structure declaration $name"
   fresh_declaration "$name" "${signatures[identifier]}" || reject "invalid or repeated structure declaration $name"
   if reserved_kernel_name "$name"; then
     reject "reserved primitive name $name"
@@ -638,8 +642,68 @@ function register_generic_rec(rec: Record<string, unknown>, familyIdentifier: nu
   genericRecMotiveOffset[recIdentifier]="$motiveOffset"
 }
 
-# Validate a first-order, strictly-positive inductive family in any bounded sort.
-# Register no new names before every constructor has been checked.
+# Peel only previously certified unary covariant type constructors. The
+# certificate is derived from checked constructor telescopes, never names or
+# the exporter's recursion metadata. Every other application is opaque.
+function positive_argument(expression: number): boolean {
+  [[ "${kind[expression]}" == app ]] || return 1
+  local head: number = "${first[expression]}"
+  [[ "${kind[head]}" == const && -n "${positiveContainers[${first[head]}]}" ]] || return 1
+  resultId="${second[expression]}"
+}
+
+function nested_family_field(expression: number, identifier: number, count: number, fields: number, universeNames: string, familyType: number): boolean {
+  local nested: number = "$expression"
+  positive_argument "$nested" || return 1
+  nested="$resultId"
+  while positive_argument "$nested"; do
+    spend
+    nested="$resultId"
+  done
+  family_application "$nested" "$identifier" "$count" 0 "$fields" "$universeNames" "$familyType"
+}
+
+# Certify a deliberately small but compositional fragment: F : Type u →
+# Type u, constructors whose fields consist solely of their type parameter,
+# direct self, or earlier certified containers of that parameter. This is
+# sufficient for List and Array, and cannot certify a negative occurrence,
+# phantom dependency on a prior field, or a name masquerading as a container.
+function certify_positive_container(identifier: number, family: number, universeNames: string, constructors: string): boolean {
+  [[ "$universeNames" =~ ^[1-9][0-9]*$ && "${kind[family]}" == forallE ]] || return 0
+  local parameterType: number = "${first[family]}"
+  local targetType: number = "${second[family]}"
+  [[ "${kind[parameterType]}" == sort && "${kind[targetType]}" == sort ]] || return 0
+  local parameterLevel: number = "${first[parameterType]}"
+  local targetLevel: number = "${first[targetType]}"
+  [[ "$parameterLevel" == "$targetLevel" && "${levelKind[parameterLevel]}" == succ ]] || return 0
+  local predecessor: number = "${levelLeft[parameterLevel]}"
+  [[ "${levelKind[predecessor]}" == param && "${levelLeft[predecessor]}" == "$universeNames" ]] || return 0
+  local -a checkedConstructors
+  read -r -a checkedConstructors <<< "$constructors"
+  local ctor: number = 0
+  for ctor in "${checkedConstructors[@]}"; do
+    local body: number = "${second[${signatures[ctor]}]}"
+    local fieldPosition: number = 0
+    while [[ "${kind[body]}" == forallE ]]; do
+      spend
+      local field: number = "${first[body]}"
+      if ! family_application "$field" "$identifier" 1 0 "$fieldPosition" "$universeNames" "$family"; then
+        while positive_argument "$field"; do
+          spend
+          field="$resultId"
+        done
+        [[ "${kind[field]}" == bvar && "${first[field]}" == "$fieldPosition" ]] || return 0
+      fi
+      fieldPosition=$((fieldPosition+1))
+      body="${second[body]}"
+    done
+  done
+  positiveContainers[identifier]=1
+}
+
+# Validate strictly-positive inductive families in a bounded sort. Nested
+# families may expose the checked type former while validating fields, but no
+# constructor or recursor is registered until all constructors are checked.
 function register_family(payload: string): boolean {
   local group: Record<string, unknown> = "$payload"
   local types: Record<string, unknown>[] = "${group[types]}"
@@ -651,8 +715,8 @@ function register_family(payload: string): boolean {
   [[ -n "${base[all]}" && -n "${base[ctors]}" &&
      ( "${base[isRec]}" == true || "${base[isRec]}" == false ) &&
      "${base[isReflexive]}" == false && "${base[isUnsafe]}" == false &&
-     "${base[numNested]}" == 0 ]] ||
-    reject "unsupported inductive $name (expected a first-order family)"
+     "${base[numNested]}" =~ ^(0|[1-9][0-9]?)$ ]] ||
+    reject "unsupported inductive $name (invalid family metadata)"
   local all: number[] = "${base[all]}"
   local declaredConstructors: number[] = "${base[ctors]}"
   [[ "${all[*]}" == "$identifier" && "${#declaredConstructors[@]}" == "${#constructors[@]}" ]] || reject "invalid structure group identities $name"
@@ -693,6 +757,17 @@ function register_family(payload: string): boolean {
     fi
   fi
 
+  local nestedCount: number = "${base[numNested]}"
+  local nestedSeen: string = false
+  if (( nestedCount > 0 )); then
+    [[ "$alwaysType" == true && "$indexCount" == 0 ]] || reject "unsupported nested inductive $name (expected nonindexed data)"
+    # Only the already sort-checked type former is provisionally visible.
+    # Constructor fields must independently pass the strictly-positive shape
+    # check below; no constructors, recursors, or definitions are assumed.
+    # reject terminates verification on any failure before the group is used.
+    signatures[identifier]="$family"
+    parameters[identifier]="${universes[*]}"
+  fi
   local -a ids checkedTypes
   local -A seen
   seen[$identifier]=1
@@ -748,6 +823,12 @@ function register_family(payload: string): boolean {
         if [[ "$proposition" == false && "$alwaysType" == false ]]; then
           largeElimination=false
         fi
+      elif (( nestedCount > 0 )) && nested_family_field "$fieldDomain" "$identifier" "$count" "$fields" "${universes[*]}" "$family"; then
+        nestedSeen=true
+        recursiveFamily=true
+        recursiveFieldPositions[fields]=1
+        infer_sort "$fieldDomain" "$((count+fields))"
+        level_bound "$resultId" "$structureSort" || reject "nested field universe too large $name"
       else
         independent_field "$fieldDomain" "$fields" 0 "$identifier" || reject "unsupported dependent field $name"
         infer_sort "$fieldDomain" "$((count+fields))"
@@ -803,6 +884,9 @@ function register_family(payload: string): boolean {
     genericCtorRecursive[constructor]="${recursionOrder[*]}"
   done
   [[ "${base[isRec]}" == "$recursiveFamily" ]] || reject "structure recursion metadata mismatch $name"
+  if (( nestedCount > 0 )); then
+    [[ "$nestedSeen" == true ]] || reject "nested recursion metadata mismatch $name"
+  fi
 
   signatures[identifier]="$family"
   parameters[identifier]="${universes[*]}"
@@ -812,6 +896,21 @@ function register_family(payload: string): boolean {
     signatures[constructor]="${checkedTypes[constructorPosition]}"
     parameters[constructor]="${universes[*]}"
   done
+  if (( nestedCount > 0 )); then
+    # No nested elimination rules are checked yet. Reject use of these
+    # constants explicitly rather than accepting exported signatures or rules.
+    local nestedRecursors: Record<string, unknown>[] = "${group[recs]}"
+    for nestedRec in "${nestedRecursors[@]}"; do
+      local nestedEntry: Record<string, unknown> = "$nestedRec"
+      local nestedRecId: number = "${nestedEntry[name]}"
+      fresh_structure_name "$nestedRecId"
+      unsupportedNestedRecursors[nestedRecId]=1
+    done
+    return 0
+  fi
+  if (( count == 1 && indexCount == 0 )) && [[ "$alwaysType" == true ]]; then
+    certify_positive_container "$identifier" "$family" "${universes[*]}" "${ids[*]}"
+  fi
   if [[ "$alwaysType" == true || "$proposition" == true || "$largeElimination" == true ]]; then
     local recursors: Record<string, unknown>[] = "${group[recs]}"
     for recMember in "${recursors[@]}"; do
@@ -886,9 +985,133 @@ function verify_inductive(payload: string): boolean {
   esac
 }
 
+# Certify the computation on all naturals by structural induction:
+# f 0 n = true; f (succ m) 0 = false; f (succ m) (succ n) = f m n.
+# These are strict context-free conversions of open terms with Nat binders,
+# not tests of particular numeric values or trust in a name/exported rule.
+# Only the already checked Nat -> Nat -> Bool definition can enter the fast path.
+function certify_nat_comparison(identifier: number): boolean {
+  local nat: number = "${nameIds[Nat]:-0}"
+  local boolean: number = "${nameIds[Bool]:-0}"
+  local zeroName: number = "${nameIds[Nat.zero]:-0}"
+  local succName: number = "${nameIds[Nat.succ]:-0}"
+  local trueName: number = "${nameIds[Bool.true]:-0}"
+  local falseName: number = "${nameIds[Bool.false]:-0}"
+  for required in "$nat" "$boolean" "$zeroName" "$succName" "$trueName" "$falseName"; do
+    (( required > 0 )) && [[ -n "${signatures[required]}" ]] || return 1
+  done
+  [[ -z "${parameters[identifier]}" ]] || return 1
+  node const "$nat"
+  local natType: number = "$resultId"
+  node const "$boolean"
+  node forallE "$natType" "$resultId"
+  node forallE "$natType" "$resultId"
+  defeq "${signatures[identifier]}" "$resultId" || return 1
+  node const "$identifier"
+  local comparison: number = "$resultId"
+  node const "$zeroName"
+  local zero: number = "$resultId"
+  node const "$succName"
+  local succ: number = "$resultId"
+  node const "$trueName"
+  local yes: number = "$resultId"
+  node const "$falseName"
+  local no: number = "$resultId"
+  node bvar 0
+  local n: number = "$resultId"
+  node bvar 1
+  local m: number = "$resultId"
+  node app "$succ" "$m"
+  local sm: number = "$resultId"
+  node app "$succ" "$n"
+  local sn: number = "$resultId"
+  node app "$comparison" "$zero"
+  node app "$resultId" "$n"
+  defeq "$resultId" "$yes" || return 1
+  node app "$comparison" "$sm"
+  node app "$resultId" "$zero"
+  defeq "$resultId" "$no" || return 1
+  node app "$comparison" "$m"
+  node app "$resultId" "$n"
+  local recursive: number = "$resultId"
+  node app "$comparison" "$sm"
+  node app "$resultId" "$sn"
+  defeq "$resultId" "$recursive" || return 1
+  certifiedNatBle="$identifier"
+}
+
+# Prove the base and successor equations of checked Nat arithmetic.
+# Multiplication and power must refer to an independently certified earlier
+# operation, so no shortcut is authorized by a declaration's name alone.
+function certify_nat_arithmetic(identifier: number, operation: string): boolean {
+  local nat: number = "${nameIds[Nat]:-0}"
+  local zeroName: number = "${nameIds[Nat.zero]:-0}"
+  local succName: number = "${nameIds[Nat.succ]:-0}"
+  for required in "$nat" "$zeroName" "$succName"; do
+    (( required > 0 )) && [[ -n "${signatures[required]}" ]] || return 1
+  done
+  [[ -z "${parameters[identifier]}" ]] || return 1
+  node const "$nat"
+  local natType: number = "$resultId"
+  node forallE "$natType" "$natType"
+  node forallE "$natType" "$resultId"
+  defeq "${signatures[identifier]}" "$resultId" || return 1
+  node const "$identifier"
+  local fn: number = "$resultId"
+  node const "$zeroName"
+  local zero: number = "$resultId"
+  node const "$succName"
+  local succ: number = "$resultId"
+  node bvar 0
+  local n: number = "$resultId"
+  node bvar 1
+  local m: number = "$resultId"
+  node app "$succ" "$n"
+  local sn: number = "$resultId"
+  local base: number = "$zero"
+  if [[ "$operation" == add ]]; then
+    base="$m"
+  elif [[ "$operation" == pow ]]; then
+    node app "$succ" "$zero"
+    base="$resultId"
+  fi
+  node app "$fn" "$m"
+  node app "$resultId" "$zero"
+  defeq "$resultId" "$base" || return 1
+  node app "$fn" "$m"
+  node app "$resultId" "$n"
+  local recursive: number = "$resultId"
+  case "$operation" in
+    add) node app "$succ" "$recursive" ;;
+    mul)
+      (( certifiedNatAdd > 0 )) || return 1
+      node const "$certifiedNatAdd"
+      node app "$resultId" "$recursive"
+      node app "$resultId" "$m"
+      ;;
+    pow)
+      (( certifiedNatMul > 0 )) || return 1
+      node const "$certifiedNatMul"
+      node app "$resultId" "$recursive"
+      node app "$resultId" "$m"
+      ;;
+    *) return 1 ;;
+  esac
+  local expected: number = "$resultId"
+  node app "$fn" "$m"
+  node app "$resultId" "$sn"
+  defeq "$resultId" "$expected" || return 1
+  case "$operation" in
+    add) certifiedNatAdd="$identifier" ;;
+    mul) certifiedNatMul="$identifier" ;;
+    pow) certifiedNatPow="$identifier" ;;
+  esac
+}
+
 function verify_declaration(tag: string, entry: Record<string, unknown>): boolean {
   local identifier: number = "${entry[name]}"
   local name: string = "${names[identifier]}"
+  [[ -z "${unsupportedNestedRecursors[identifier]}" ]] || reject "invalid or repeated declaration $name"
   fresh_declaration "$name" "${signatures[identifier]}" || reject "invalid or repeated declaration $name"
   # Never let a regular declaration counterfeit a kernel primitive or its
   # constructor; axiom signatures rely on their validated identities.
@@ -925,6 +1148,18 @@ function verify_declaration(tag: string, entry: Record<string, unknown>): boolea
   parameters[identifier]="${universes[*]}"
   if [[ "$tag" == def ]]; then
     definitions[identifier]="${entry[value]}"
+    case "$name" in
+      Nat.ble|Nat.add|Nat.mul|Nat.pow)
+        begin_normal_cache
+        if [[ "$name" == Nat.ble ]]; then
+          certify_nat_comparison "$identifier" || true
+        else
+          certify_nat_arithmetic "$identifier" "${name#Nat.}" || true
+        fi
+        # Discard ordinary normal forms computed before acceleration is active.
+        end_normal_cache
+        ;;
+    esac
   fi
 }
 
@@ -944,7 +1179,13 @@ export function verify(limit: number, verbosity: string): boolean {
   genericRecMotiveOffset=()
   genericCtorFields=()
   genericCtorRecursive=()
+  positiveContainers=()
+  unsupportedNestedRecursors=()
   naturalName=0
+  certifiedNatBle=0
+  certifiedNatAdd=0
+  certifiedNatMul=0
+  certifiedNatPow=0
   stringName=0
   theoremCount=0
   axiomCount=0

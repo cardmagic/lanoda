@@ -55,3 +55,53 @@ ROWS
   expect "$status" to-be 0
   expect "$output" to-contain "2 theorem"
 done
+
+it "checks real billion-scale comparison proofs using certified recurrence" --timeout 15s do
+  run -0 { lucash bin/lanoda.lsh --fuel 50000 fixtures/large-nat-comparison.ndjson }
+  expect "$output" to-contain "4 theorem(s), 0 axiom assumption(s)"
+done
+
+# The source fixture places both earlier well-typed Nat -> Nat -> Bool
+# constant definitions before Nat.ble. Neither satisfies all recurrences.
+function reject_forged_comparison(fake: number): boolean {
+  local scratch: string = "$(mktemp)"
+  sed "s/\"name\":62,\"safety\":\"safe\",\"type\":53,\"value\":319/\"name\":62,\"safety\":\"safe\",\"type\":53,\"value\":$fake/" fixtures/large-nat-comparison.ndjson > "$scratch"
+  run { lucash bin/lanoda.lsh --fuel 50000 "$scratch" }
+  rm -f "$scratch"
+  expect "$status" to-be 1
+  expect "$stderr" to-contain "type mismatch"
+}
+
+it "rejects a forged always-false Nat.ble of the correct type" --timeout 15s do
+  reject_forged_comparison 55
+done
+
+it "rejects a forged always-true Nat.ble of the correct type" --timeout 15s do
+  reject_forged_comparison 57
+done
+
+it "checks large real Nat addition multiplication and power proofs" --timeout 15s do
+  run -0 { lucash bin/lanoda.lsh --fuel 100000 fixtures/large-nat-arithmetic.ndjson }
+  expect "$output" to-contain "6 theorem(s), 0 axiom assumption(s)"
+done
+
+function reject_forged_arithmetic(identifier: number, originalValue: number): boolean {
+  local scratch: string = "$(mktemp)"
+  # Replace a checked definition by the earlier zero-valued Nat -> Nat -> Nat
+  # term, preserving its name, type, and dependencies.
+  sed "s/\"name\":$identifier,\"safety\":\"safe\",\"type\":83,\"value\":$originalValue/\"name\":$identifier,\"safety\":\"safe\",\"type\":83,\"value\":92/" fixtures/large-nat-arithmetic.ndjson > "$scratch"
+  run { lucash bin/lanoda.lsh --fuel 100000 "$scratch" }
+  rm -f "$scratch"
+  expect "$status" to-be 1
+  expect "$stderr" to-contain "type mismatch"
+}
+
+it "rejects a forged Nat.add of the correct type" --timeout 15s do
+  reject_forged_arithmetic 63 335
+done
+it "rejects a forged Nat.mul of the correct type" --timeout 15s do
+  reject_forged_arithmetic 98 401
+done
+it "rejects a forged Nat.pow of the correct type" --timeout 15s do
+  reject_forged_arithmetic 125 466
+done
