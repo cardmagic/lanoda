@@ -6,7 +6,9 @@ import { spend } from "./budget.lsh"
 
 declare -ga kind first second third
 declare -gA generatedNodes rewriteResults
-declare -gi resultId
+# Expressions append densely. Cache counts track distinct keys, not writes.
+# parse_export resets all three counters with their arrays.
+declare -gi resultId nextExprId nodeCacheCount rewriteCacheCount
 
 export function node(tag: string, left: number, right: string = "", extra: string = ""): boolean {
   if [[ "$tag" == proj ]]; then
@@ -24,12 +26,16 @@ export function node(tag: string, left: number, right: string = "", extra: strin
       return 0
     fi
   fi
-  resultId=${#kind[@]}
+  resultId=$nextExprId
+  nextExprId=$((nextExprId+1))
   kind[resultId]="$tag"
   first[resultId]="$left"
   second[resultId]="$right"
   third[resultId]="$extra"
-  if (( ${#nodeKey} <= 128 && ${#generatedNodes[@]} < 65536 )); then
+  if (( ${#nodeKey} <= 128 && nodeCacheCount < 65536 )); then
+    if [[ -z "${generatedNodes[$nodeKey]}" ]]; then
+      nodeCacheCount=$((nodeCacheCount+1))
+    fi
     generatedNodes[$nodeKey]="$resultId"
   fi
 }
@@ -115,7 +121,10 @@ function rewrite(index: number, operation: string, cutoff: number, value: string
     else
       node proj "$left" "${second[index]}" "${third[index]}"
     fi
-    if (( ${#rewriteKey} <= 128 && ${#rewriteResults[@]} < 32768 )); then
+    if (( ${#rewriteKey} <= 128 && rewriteCacheCount < 32768 )); then
+      if [[ -z "${rewriteResults[$rewriteKey]}" ]]; then
+        rewriteCacheCount=$((rewriteCacheCount+1))
+      fi
       rewriteResults[$rewriteKey]="$resultId"
     fi
     return 0
@@ -135,7 +144,10 @@ function rewrite(index: number, operation: string, cutoff: number, value: string
   else
     node "$tag" "$left" "$resultId" "$extra"
   fi
-  if (( ${#rewriteKey} <= 128 && ${#rewriteResults[@]} < 32768 )); then
+  if (( ${#rewriteKey} <= 128 && rewriteCacheCount < 32768 )); then
+    if [[ -z "${rewriteResults[$rewriteKey]}" ]]; then
+      rewriteCacheCount=$((rewriteCacheCount+1))
+    fi
     rewriteResults[$rewriteKey]="$resultId"
   fi
 }
