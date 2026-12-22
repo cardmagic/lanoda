@@ -120,7 +120,7 @@ function group_references(entries: Record<string, unknown>[]): boolean {
   for member in "${entries[@]}"; do
     local entry: Record<string, unknown> = "$member"
     reference "${entry[name]}" "${#names[@]}"
-    reference "${entry[type]}" "${#kind[@]}"
+    reference "${entry[type]}" "$nextExprId"
     [[ "${entry[isUnsafe]}" == false ]] || invalid "unsafe inductive member"
     local universes: number[] = "${entry[levelParams]}"
     for universe in "${universes[@]}"; do
@@ -138,7 +138,7 @@ function read_declaration(tag: string, payload: string): boolean {
     group_references "${fields[recs]}"
   else
     reference "${fields[name]}" "${#names[@]}"
-    reference "${fields[type]}" "${#kind[@]}"
+    reference "${fields[type]}" "$nextExprId"
     local parameters: number[] = "${fields[levelParams]}"
     for item in "${parameters[@]}"; do
       reference "$item" "${#names[@]}"
@@ -146,7 +146,7 @@ function read_declaration(tag: string, payload: string): boolean {
     if [[ "$tag" != axiom && "$tag" != quot ]]; then
       local members: number[] = "${fields[all]}"
       [[ "${members[*]}" == "${fields[name]}" ]] || invalid "unsupported mutual declaration"
-      reference "${fields[value]}" "${#kind[@]}"
+      reference "${fields[value]}" "$nextExprId"
     fi
   fi
   declarations+=("$tag $payload")
