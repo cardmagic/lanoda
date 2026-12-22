@@ -1,4 +1,5 @@
 # typed: strong
+import "./packed-terms.d.lsh"
 import { check_shift, check_lower } from "./debruijn.lsh"
 import { instantiate_level } from "./levels.lsh"
 import { reject } from "./errors.lsh"
@@ -8,7 +9,9 @@ declare -ga kind first second third freeDepth exprHasParams levelHasParams
 declare -gA generatedNodes rewriteResults
 # Expressions append densely. Cache counts track distinct keys, not writes.
 # parse_export resets all three counters with their arrays.
-declare -gi resultId nextExprId nodeCacheCount rewriteCacheCount
+declare -gi resultId nextExprId nodeCacheCount rewriteCacheCount remaining packedNodeEpoch packedRewriteEpoch packedReady
+const packedDebug: string = "$LANODA_PACKED_DEBUG"
+const packedNative: string = "$LANODA_NATIVE"
 
 # Required enclosing binder depth, computed only from validated DAG children.
 # A subtree with freeDepth <= cutoff cannot be changed by a lift/substitution
@@ -76,10 +79,90 @@ export function note_expr_params(index: number): boolean {
   exprHasParams[index]="$has"
 }
 
-# Leave half of each bounded pure cache free for a new declaration. Keeping a
-# nearly full map would prevent sharing repeated expressions in long proofs.
-# IDs themselves remain immutable and no retained expression is discarded.
+# Experiment: native owns immutable structural rows and rewrite operations.
+# Existing shell term arrays are materialized read-only views for proof rules.
+export function reset_packed_terms(): boolean {
+  [[ "$packedNative" == 1 ]] || return 0
+  command -v packed_terms_reset >/dev/null || reject "native arena requires Lucash packed term support"
+  packed_terms_reset 2000000
+  packedReady=1
+  packedNodeEpoch=0
+  packedRewriteEpoch=0
+}
+
+export function note_packed_source(index: number): boolean {
+  sync_packed_row "$index" 0 0
+}
+
+function sync_packed_row(index: number, generated: number, cacheFlag: number): boolean {
+  local tagId: number = 0
+  local shape: number = 0
+  local mask: number = 0
+  local bind: number = 0
+  local left: number = 0
+  local right: number = 0
+  local extra: number = 0
+  local flags: number = 0
+  case "${kind[index]}" in
+    bvar) left="${first[index]}" ;;
+    sort) tagId=1; shape=1; left="$index"; note_expr_params "$index"; flags="${exprHasParams[index]}" ;;
+    const) tagId=2; shape=1; left="$index"; note_expr_params "$index"; flags="${exprHasParams[index]}" ;;
+    natVal) tagId=3; shape=1; left="$index" ;;
+    strVal) tagId=4; shape=1; left="$index" ;;
+    app) tagId=5; shape=2; mask=3; left="${first[index]}"; right="${second[index]}" ;;
+    lam) tagId=6; shape=2; mask=3; bind=2; left="${first[index]}"; right="${second[index]}" ;;
+    forallE) tagId=7; shape=2; mask=3; bind=2; left="${first[index]}"; right="${second[index]}" ;;
+    letE) tagId=8; shape=2; mask=7; bind=2; left="${first[index]}"; right="${second[index]}"; extra="${third[index]}" ;;
+    proj) tagId=9; shape=2; mask=1; left="${first[index]}"; right="${second[index]}"; extra="${third[index]}" ;;
+    *) reject "unrecognized packed expression shape" ;;
+  esac
+  local nativeId: number = 0
+  if (( generated )); then
+    packed_terms_generated nativeId "$tagId" "$shape" "$mask" "$bind" "$left" "$right" "$extra" "$flags" "$cacheFlag"
+  else
+    packed_terms_append nativeId "$tagId" "$shape" "$mask" "$bind" "$left" "$right" "$extra" "$flags"
+  fi
+  [[ "$nativeId" == "$index" ]] || reject "native source expression ID mismatch"
+  local depth: number = 0
+  packed_terms_row "$nativeId" tagId left right extra depth flags
+  publish_packed_metadata "$index" "$depth" "$flags"
+}
+
+function publish_packed_metadata(index: number, depth: number, flags: number): boolean {
+  if [[ "$packedDebug" == 1 ]]; then
+    note_free_depth "$index"
+    note_expr_params "$index"
+    [[ "${freeDepth[index]}" == "$depth" && "${exprHasParams[index]}" == "$flags" ]] || reject "native metadata disagrees with shell reference"
+  fi
+  freeDepth[index]="$depth"
+  exprHasParams[index]="$flags"
+}
+
+function observe_packed_counts(boundary: boolean = false): boolean {
+  local nodes: number = 0
+  local rewrites: number = 0
+  local nodeEpoch: number = 0
+  local rewriteEpoch: number = 0
+  packed_terms_counts nodes rewrites nodeEpoch rewriteEpoch
+  if [[ "$boundary" == true && "$nodeEpoch" != "$packedNodeEpoch" ]]; then
+    generatedNodes=()
+    nodeCacheCount=0
+    packedNodeEpoch="$nodeEpoch"
+  fi
+  [[ "$nodeEpoch" == "$packedNodeEpoch" && "$nodes" == "$nodeCacheCount" ]] || reject "native node cache epoch/count mismatch"
+  if [[ "$rewriteEpoch" != "$packedRewriteEpoch" ]]; then
+    rewriteResults=()
+    packedRewriteEpoch="$rewriteEpoch"
+  fi
+  rewriteCacheCount="$rewrites"
+}
+
 export function refresh_expression_caches(): boolean {
+  if [[ "$packedNative" == 1 ]]; then
+    packed_terms_refresh
+    observe_packed_counts true
+    return
+  fi
   if (( nodeCacheCount >= 32768 )); then
     generatedNodes=()
     nodeCacheCount=0
@@ -112,12 +195,23 @@ export function node(tag: string, left: number, right: string = "", extra: strin
   first[resultId]="$left"
   second[resultId]="$right"
   third[resultId]="$extra"
-  note_free_depth "$resultId"
-  note_expr_params "$resultId"
+  if [[ "$packedNative" == 1 ]]; then
+    if (( packedReady == 0 )); then
+      (( resultId == 0 )) || reject "packed arena requires a fresh source"
+      reset_packed_terms
+    fi
+    local cacheFlag: number = 0
+    if (( ${#nodeKey} <= 128 )); then cacheFlag=1; fi
+    sync_packed_row "$resultId" 1 "$cacheFlag"
+  else
+    note_free_depth "$resultId"
+    note_expr_params "$resultId"
+  fi
   if (( ${#nodeKey} <= 128 )); then
     if (( nodeCacheCount >= 65536 )); then
       generatedNodes=()
       nodeCacheCount=0
+      if [[ "$packedNative" == 1 ]]; then packedNodeEpoch=$((packedNodeEpoch+1)); fi
     fi
     if [[ -z "${generatedNodes[$nodeKey]}" ]]; then
       nodeCacheCount=$((nodeCacheCount+1))
@@ -172,12 +266,19 @@ function specialize(index: number, parameters: string, arguments: string): boole
 # new work in a long proof instead of permanently freezing the admission set.
 function remember_rewrite(key: string): boolean {
   if (( ${#key} <= 128 )); then
-    if (( rewriteCacheCount >= 32768 )); then
-      rewriteResults=()
-      rewriteCacheCount=0
-    fi
-    if [[ -z "${rewriteResults[$key]}" ]]; then
-      rewriteCacheCount=$((rewriteCacheCount+1))
+    if [[ "$packedNative" == 1 ]]; then
+      local newKey: number = 0
+      if [[ -z "${rewriteResults[$key]}" ]]; then newKey=1; fi
+      packed_terms_external_rewrite "$newKey"
+      observe_packed_counts
+    else
+      if (( rewriteCacheCount >= 32768 )); then
+        rewriteResults=()
+        rewriteCacheCount=0
+      fi
+      if [[ -z "${rewriteResults[$key]}" ]]; then
+        rewriteCacheCount=$((rewriteCacheCount+1))
+      fi
     fi
     rewriteResults[$key]="$resultId"
   fi
@@ -249,21 +350,88 @@ function rewrite(index: number, operation: string, cutoff: number, value: string
   remember_rewrite "$rewriteKey"
 }
 
+# Materialize only newly appended native rows. Preserve exact shell view IDs
+# and cache epochs; opaque rows can never be synthesized by these rewrites.
+function materialize_packed_rows(): boolean {
+  local final: number = 0
+  packed_terms_count final
+  local tagId: number = 0
+  local left: number = 0
+  local right: number = 0
+  local extra: number = 0
+  local depth: number = 0
+  local flags: number = 0
+  while (( nextExprId < final )); do
+    packed_terms_row "$nextExprId" tagId left right extra depth flags
+    local tag: string = ""
+    local rightText: string = ""
+    local extraText: string = ""
+    case "$tagId" in
+      0) tag=bvar ;;
+      5) tag=app; rightText="$right" ;;
+      6) tag=lam; rightText="$right" ;;
+      7) tag=forallE; rightText="$right" ;;
+      8) tag=letE; rightText="$right"; extraText="$extra" ;;
+      9) tag=proj; rightText="$right"; extraText="$extra" ;;
+      *) reject "native rewrite produced unknown node shape" ;;
+    esac
+    local key: string = "$tag|$left|$rightText|$extraText"
+    [[ -z "${generatedNodes[$key]}" ]] || reject "native rewrite appended an existing structural key"
+    if (( nodeCacheCount >= 65536 )); then
+      generatedNodes=()
+      nodeCacheCount=0
+      packedNodeEpoch=$((packedNodeEpoch+1))
+    fi
+    kind[nextExprId]="$tag"
+    first[nextExprId]="$left"
+    second[nextExprId]="$rightText"
+    third[nextExprId]="$extraText"
+    publish_packed_metadata "$nextExprId" "$depth" "$flags"
+    generatedNodes[$key]="$nextExprId"
+    nodeCacheCount=$((nodeCacheCount+1))
+    nextExprId=$((nextExprId+1))
+  done
+  observe_packed_counts
+}
+
+function packed_rewrite(index: number, mode: string, cutoff: number, value: number): boolean {
+  # Preserve the reference one-fuel closed-subtree fast path without a host round-trip.
+  local neededDepth: number = "${freeDepth[index]:--1}"
+  if (( neededDepth >= 0 && neededDepth <= cutoff )); then
+    spend
+    resultId="$index"
+    return 0
+  fi
+  local nativeResult: number = 0
+  local leftFuel: number = 0
+  local ceiling: number = "$((124-${#FUNCNAME[@]}))"
+  (( ceiling > 0 )) || reject "recursion limit exceeded"
+  if [[ "$mode" == lift ]]; then
+    packed_terms_lift nativeResult leftFuel "$index" "$cutoff" "$value" "$remaining" "$ceiling"
+  else
+    packed_terms_substitute nativeResult leftFuel "$index" 0 "$value" "$remaining" "$ceiling"
+  fi
+  (( leftFuel >= 0 && leftFuel < remaining )) || reject "invalid native fuel receipt"
+  remaining="$leftFuel"
+  materialize_packed_rows
+  resultId="$nativeResult"
+  (( nativeResult >= 0 && nativeResult < nextExprId )) || reject "native result ID out of range"
+}
+
 export function lift(index: number, distance: number): boolean {
   resultId="$index"
   (( distance != 0 )) || return 0
-  rewrite "$index" lift 0 "$distance" ""
+  if [[ "$packedNative" == 1 ]]; then packed_rewrite "$index" lift 0 "$distance"; else rewrite "$index" lift 0 "$distance" ""; fi
 }
 
-# Shift only variables free above the given binder cutoff.
 export function lift_at(index: number, cutoff: number, distance: number): boolean {
   resultId="$index"
   (( distance != 0 )) || return 0
-  rewrite "$index" lift "$cutoff" "$distance" ""
+  if [[ "$packedNative" == 1 ]]; then packed_rewrite "$index" lift "$cutoff" "$distance"; else rewrite "$index" lift "$cutoff" "$distance" ""; fi
 }
 
 export function substitute(body: number, replacement: number): boolean {
-  rewrite "$body" substitute 0 "$replacement" ""
+  if [[ "$packedNative" == 1 ]]; then packed_rewrite "$body" substitute 0 "$replacement"; else rewrite "$body" substitute 0 "$replacement" ""; fi
 }
 
 export function instantiate(index: number, parameters: string, arguments: string): boolean {

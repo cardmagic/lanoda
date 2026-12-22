@@ -1,6 +1,7 @@
 # typed: strong
+const parserPackedNative: string = "$LANODA_NATIVE"
 import { reject } from "./errors.lsh"
-import { note_free_depth, note_expr_params } from "./expr.lsh"
+import { note_free_depth, note_expr_params, note_packed_source, reset_packed_terms } from "./expr.lsh"
 import { note_level_params } from "./levels.lsh"
 import { check_dag_order, valid_header, valid_projection, has_declarations } from "./guards.lsh"
 
@@ -198,8 +199,12 @@ function read_record(row: IndexedName | Level | Atom | Compound | Declaration | 
     note_level_params "${row[il]}"
   elif [[ -n "${row[ie]}" ]]; then
     read_expression "${row[ie]}" "$tag" "${row[$tag]}"
-    note_free_depth "${row[ie]}"
-    note_expr_params "${row[ie]}"
+    if [[ "$parserPackedNative" == 1 ]]; then
+      note_packed_source "${row[ie]}"
+    else
+      note_free_depth "${row[ie]}"
+      note_expr_params "${row[ie]}"
+    fi
   else
     invalid "bad indexed record"
   fi
@@ -213,6 +218,7 @@ function header(row: { meta: { format: { version: string }; lean: { version: str
 
 export function parse_export(path: string): boolean {
   [[ -f "$path" && -r "$path" ]] || reject "cannot read $path"
+  if [[ "$parserPackedNative" == 1 ]]; then reset_packed_terms; fi
   names=("")
   nameIds=()
   nextExprId=0
