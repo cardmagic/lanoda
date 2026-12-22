@@ -278,10 +278,12 @@ The nested family fixtures use Lean 4.35.0 with its bundled `leanexport`
 and the explicit rejection of an unsupported nested eliminator:
 
 ```sh
+# Set this to the unpacked, separate Lean 4.35.0 installation.
+lean435=/path/to/lean-4.35.0
 cp "$fixtures/NestedFamilies.lean" .
-lean -o NestedFamilies.olean NestedFamilies.lean
+"$lean435/bin/lean" -o NestedFamilies.olean NestedFamilies.lean
 for declaration in arrayIdentity wrappedConstructor nestedElimination; do
-  LEAN_PATH=. leanexport NestedFamilies -- "$declaration" > "nested-$declaration.ndjson"
+  PATH="$lean435/bin:$PATH" LEAN_PATH=. "$lean435/bin/leanexport" NestedFamilies -- "$declaration" > "nested-$declaration.ndjson"
   cmp "nested-$declaration.ndjson" "$fixtures/nested-$declaration.ndjson"
 done
 ```
