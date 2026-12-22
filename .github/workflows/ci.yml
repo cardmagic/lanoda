@@ -74,3 +74,4 @@ jobs:
         run: |
           python3 scripts/test-probe-export.py
           python3 scripts/test-prelude-gate.py
+          python3 scripts/test-compare-pinned-exports.py
