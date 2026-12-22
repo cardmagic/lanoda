@@ -16,7 +16,7 @@ declare -gA nameIds
 
 declare -ga context signatures definitions parameters active structureConstructors structureParameters structureFields structureProofFields declarationLines
 declare -ga genericRecConstructors genericRecParams genericRecIndices genericRecMotiveOffset genericCtorFields genericCtorRecursive
-declare -gi resultId naturalName theoremCount axiomCount quotientStage
+declare -gi resultId naturalName stringName theoremCount axiomCount quotientStage
 
 function scope_level(index: number): boolean {
   spend
@@ -60,7 +60,7 @@ declare -gi proofComparisonDisabled=0
 
 function same_checked_proposition(leftProof: number, rightProof: number, comparisonDepth: number): boolean {
   case "${kind[leftProof]}:${kind[rightProof]}" in
-    sort:*|*:sort|forallE:*|*:forallE|natVal:*|*:natVal) return 1 ;;
+    sort:*|*:sort|forallE:*|*:forallE|natVal:*|*:natVal|strVal:*|*:strVal) return 1 ;;
   esac
   local proofComparisonDisabled: number = 1
   infer "$leftProof" "$comparisonDepth"
@@ -200,6 +200,44 @@ function check_value(value: number, expected: number, depth: number): boolean {
   checked_defeq "$resultId" "$expected" "$depth" || reject "type mismatch at expression $value (expected $expected)"
 }
 
+# Lean 4.35 exports String.ofList before any literal. Check a closed
+# witness via already-verified declarations before admitting a literal.
+# Checking the witness prevents a name alone from inhabiting an empty type.
+# Literal/constructor conversion is deliberately not implemented.
+function string_literal_type(): boolean {
+  if (( stringName == 0 )); then
+    local target: number = "${nameIds[String]:-0}"
+    local ofList: number = "${nameIds[String.ofList]:-0}"
+    local nil: number = "${nameIds[List.nil]:-0}"
+    local char: number = "${nameIds[Char]:-0}"
+    (( target > 0 && ofList > 0 && nil > 0 && char > 0 )) ||
+      reject "string literal requires checked String.ofList, List.nil and Char declarations"
+    level succ 0
+    local typeLevel: number = "$resultId"
+    [[ -n "${signatures[target]}" && -n "${signatures[ofList]}" &&
+       -n "${signatures[nil]}" && -n "${signatures[char]}" ]] ||
+      reject "string literal requires checked String.ofList, List.nil and Char declarations"
+    constant_type "$target" ""
+    whnf "$resultId"
+    [[ "${kind[resultId]}" == sort ]] && equal_levels "${first[resultId]}" "$typeLevel" ||
+      reject "string literal requires String : Type"
+    node const "$target"
+    local expected: number = "$resultId"
+    node const "$nil" 0
+    local empty: number = "$resultId"
+    node const "$char"
+    node app "$empty" "$resultId"
+    empty="$resultId"
+    node const "$ofList"
+    node app "$resultId" "$empty"
+    infer "$resultId" 0
+    defeq "$resultId" "$expected" ||
+      reject "string literal requires a checked String.ofList witness"
+    stringName="$target"
+  fi
+  node const "$stringName"
+}
+
 function infer(index: number, depth: number): boolean {
   spend
   local left: string = "${first[index]}"
@@ -216,6 +254,7 @@ function infer(index: number, depth: number): boolean {
       node sort "$resultId"
       ;;
     const) constant_type "$left" "$right" ;;
+    strVal) string_literal_type ;;
     natVal)
       (( naturalName > 0 )) || reject "missing Nat declaration"
       node const "$naturalName"
@@ -407,7 +446,7 @@ function independent_field(expression: number, fields: number, cutoff: number, f
       [[ "${first[expression]}" != "$familyIdentifier" ]] ||
         reject "unsupported recursive occurrence ${names[familyIdentifier]} (only direct self fields are supported)"
       ;;
-    sort|natVal) return 0 ;;
+    sort|natVal|strVal) return 0 ;;
     app)
       independent_field "${first[expression]}" "$fields" "$cutoff" "$familyIdentifier" &&
       independent_field "${second[expression]}" "$fields" "$cutoff" "$familyIdentifier"
@@ -903,6 +942,7 @@ export function verify(limit: number, verbosity: string): boolean {
   genericCtorFields=()
   genericCtorRecursive=()
   naturalName=0
+  stringName=0
   theoremCount=0
   axiomCount=0
   quotientStage=0

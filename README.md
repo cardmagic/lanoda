@@ -120,9 +120,12 @@ including malformed JSON.
   normalization and inductive/recursor signature matching remain strict.
   Canonical `Eq.rec` also reduces a neutral proof major only when checked
   endpoints agree and the synthesized reflexivity proof has the required type.
-  General K reduction, mutual and nested inductive recursors, string literals,
-  metadata expressions, and eta reduction remain unsupported. Valid Lean
-  exports can fail.
+  Lean string literals have checked `String` typing and compare by exact
+  decoded contents. The checker first checks `String.ofList (List.nil : List Char)`
+  from previously verified declarations. It does not expand literals into
+  constructors or implement string computation. General K reduction, mutual
+  and nested inductive recursors, metadata expressions, and eta reduction
+  remain unsupported. Valid Lean exports can fail.
 * The four canonical quotient declarations (`Quot`, `Quot.mk`, `Quot.lift`,
   `Quot.ind`) must have exact signatures and universe parameters, be in order,
   and form a complete package. The two eliminators reduce only on an actual
@@ -326,9 +329,20 @@ for module in IndexedRecursors ProofIrrelevance EqualityConversion ProofProjecti
 done
 ```
 
-The string export is much larger and is not checked in. Lanoda rejects it;
-the tests also exercise a small explicit `strVal` record and a forged
-`propext` axiom intended to prove an arbitrary proposition.
+The full standard-library string export from `Audit.lean` is not checked in.
+`fixtures/string-literals.ndjson` is a separate real export from an isolated
+test prelude in `fixtures/StringLiterals.lean`. With Lean 4.35.0 and its bundled
+NDJSON 3.1.0 exporter on PATH:
+
+```sh
+cd fixtures
+lean -o StringLiterals.olean StringLiterals.lean
+LEAN_PATH=. leanexport StringLiterals -- emptyStringRefl unicodeStringRefl > string-literals.ndjson
+rm StringLiterals.olean
+```
+
+The probe diagnostics test distinct string literals. The kernel tests also
+reject a forged `propext` axiom.
 
 ## Measure an export
 

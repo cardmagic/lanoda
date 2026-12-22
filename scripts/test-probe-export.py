@@ -45,7 +45,7 @@ class ProbeTest(unittest.TestCase):
         header = (ROOT / "fixtures/eq_refl.ndjson").read_bytes().splitlines(keepends=True)[0]
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "malformed.ndjson"
-            path.write_bytes(header + b'{"ie":0,"strVal":"not-supported"}\n')
+            path.write_bytes(header + b'{"ie":0,"mdata":{"expr":0,"data":{}}}\n')
             result = subprocess.run(
                 [sys.executable, str(ROOT / "scripts/probe-export.py"), str(path)],
                 capture_output=True, text=True, cwd=ROOT,
@@ -54,7 +54,78 @@ class ProbeTest(unittest.TestCase):
         report = json.loads(result.stdout)
         self.assertIsNone(report["last_completed"])
         self.assertEqual(report["first_unfinished"], {"record": 2, "phase": "parse"})
-        self.assertIn("unsupported expression strVal", report["reason"])
+        self.assertIn("unsupported expression mdata", report["reason"])
+
+    def test_lean_string_literal_export(self):
+        code, report = self.probe("string-literals.ndjson")
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["last_completed"]["theorems"], 2)
+        self.assertEqual(report["last_completed"]["axioms"], 0)
+
+    def test_string_literal_conversion_is_exact(self):
+        rows = [json.loads(line) for line in
+                (ROOT / "fixtures/string-literals.ndjson").read_text(encoding="utf-8").splitlines()]
+        theorem = rows[-1]["thm"]
+        by_expr = {row["ie"]: row for row in rows if "ie" in row}
+        type_row = by_expr[theorem["type"]]
+        literal = by_expr[type_row["app"]["arg"]]
+        text = literal["strVal"]
+        last_id = max(by_expr)
+        for left, right, expected in (
+            (text, text, 0),  # same decoded text, independently indexed
+            (text, text.upper(), 1),
+            (text, "e\u0301" + text[1:], 1),
+            ("end\n", "end", 1),
+            ("a\0b", "a", 1),
+            ("a\0b", "a\0b", 0),
+            ("star", "*", 1),
+        ):
+            with self.subTest(left=left, right=right):
+                literal["strVal"] = left
+                variant = rows[:-1] + [
+                    {"ie": last_id + 1, "strVal": right},
+                    {"ie": last_id + 2, "app": {"fn": type_row["app"]["fn"], "arg": last_id + 1}},
+                    {"thm": {**theorem, "type": last_id + 2}},
+                ]
+                code, report = self.probe_string_variant(variant, escaped_literal_id=last_id + 1)
+                self.assertEqual(code, expected, report)
+                if expected:
+                    self.assertIn("type mismatch", report["reason"])
+
+    def test_string_literal_requires_a_checked_witness(self):
+        rows = [json.loads(line) for line in
+                (ROOT / "fixtures/string-literals.ndjson").read_text(encoding="utf-8").splitlines()]
+        rows = [row for row in rows if "def" not in row]
+        code, report = self.probe_string_variant(rows)
+        self.assertEqual(code, 1, report)
+        self.assertIn("string literal requires checked", report["reason"])
+        self.assertEqual(report["last_completed"]["theorems"], 0)
+
+    def test_string_literal_rejects_a_witness_of_the_wrong_type(self):
+        rows = [json.loads(line) for line in
+                (ROOT / "fixtures/string-literals.ndjson").read_text(encoding="utf-8").splitlines()]
+        definition = next(row["def"] for row in rows if "def" in row)
+        by_expr = {row["ie"]: row for row in rows if "ie" in row}
+        signature = by_expr[definition["type"]]["forallE"]
+        signature["body"] = signature["type"]  # List Char → List Char
+        binder_zero = next(row["ie"] for row in rows if row.get("bvar") == 0)
+        by_expr[definition["value"]]["lam"]["body"] = binder_zero
+        code, report = self.probe_string_variant(rows)
+        self.assertEqual(code, 1, report)
+        self.assertEqual(report["last_completed"]["name"], "String.ofList")
+        self.assertIn("requires a checked String.ofList witness", report["reason"])
+
+    def probe_string_variant(self, rows, *, escaped_literal_id=None):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "string-literals.ndjson"
+            # Keep the fixture literal as UTF-8, but escape the newly indexed literal.
+            lines = [
+                json.dumps(row, ensure_ascii=escaped_literal_id is not None
+                           and row.get("ie") == escaped_literal_id)
+                for row in rows
+            ]
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            return self.probe(path)
 
     def test_fuel(self):
         code, report = self.probe("eq_refl.ndjson", "--fuel", "1")
