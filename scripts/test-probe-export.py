@@ -87,7 +87,7 @@ class ProbeTest(unittest.TestCase):
                     {"ie": last_id + 2, "app": {"fn": type_row["app"]["fn"], "arg": last_id + 1}},
                     {"thm": {**theorem, "type": last_id + 2}},
                 ]
-                code, report = self.probe_string_variant(variant)
+                code, report = self.probe_string_variant(variant, escaped_literal_id=last_id + 1)
                 self.assertEqual(code, expected, report)
                 if expected:
                     self.assertIn("type mismatch", report["reason"])
@@ -115,12 +115,16 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(report["last_completed"]["name"], "String.ofList")
         self.assertIn("requires a checked String.ofList witness", report["reason"])
 
-    def probe_string_variant(self, rows):
+    def probe_string_variant(self, rows, *, escaped_literal_id=None):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "string-literals.ndjson"
-            # Alternate JSON encodings can represent the same decoded string.
-            path.write_text("".join(json.dumps(row, ensure_ascii=index % 2 == 0) + "\n"
-                                    for index, row in enumerate(rows)), encoding="utf-8")
+            # Keep the fixture literal as UTF-8, but escape the newly indexed literal.
+            lines = [
+                json.dumps(row, ensure_ascii=escaped_literal_id is not None
+                           and row.get("ie") == escaped_literal_id)
+                for row in rows
+            ]
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
             return self.probe(path)
 
     def test_fuel(self):

@@ -341,8 +341,8 @@ LEAN_PATH=. leanexport StringLiterals -- emptyStringRefl unicodeStringRefl > str
 rm StringLiterals.olean
 ```
 
-The diagnostics also test distinct string literals and a forged `propext`
-axiom intended to prove an arbitrary proposition.
+The probe diagnostics test distinct string literals. The kernel tests also
+reject a forged `propext` axiom.
 
 ## Measure an export
 
