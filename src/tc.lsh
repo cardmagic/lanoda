@@ -9,7 +9,7 @@ import { register_inductive } from "./primitives.lsh"
 import { register_quotient } from "./quotient.lsh"
 import { level, equal_levels } from "./levels.lsh"
 import { instantiate, lift, lift_at, node, substitute } from "./expr.lsh"
-import { whnf } from "./whnf.lsh"
+import { whnf, begin_normal_cache, end_normal_cache } from "./whnf.lsh"
 import { defeq } from "./defeq.lsh"
 import { reduce_recursor } from "./recursors.lsh"
 declare -gA nameIds
@@ -897,6 +897,7 @@ function verify_declaration(tag: string, entry: Record<string, unknown>): boolea
   fi
   local universes: number[] = "${entry[levelParams]}"
   activate_universes "${universes[*]}"
+  begin_normal_cache
   case "$tag" in
     axiom)
       [[ "${entry[isUnsafe]}" == false ]] || reject "unsafe axiom $name"
@@ -919,6 +920,7 @@ function verify_declaration(tag: string, entry: Record<string, unknown>): boolea
   else
     check_value "${entry[value]}" "${entry[type]}" 0
   fi
+  end_normal_cache
   signatures[identifier]="${entry[type]}"
   parameters[identifier]="${universes[*]}"
   if [[ "$tag" == def ]]; then
@@ -928,6 +930,7 @@ function verify_declaration(tag: string, entry: Record<string, unknown>): boolea
 
 export function verify(limit: number, verbosity: string): boolean {
   reset_fuel "$limit"
+  end_normal_cache
   signatures=()
   parameters=()
   definitions=()

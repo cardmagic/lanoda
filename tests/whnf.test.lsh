@@ -1,10 +1,12 @@
 # typed: strong
 import { it, run, expect } from "gh:lucash-org/lest@^0"
 import { node } from "../src/expr.lsh"
-import { whnf } from "../src/whnf.lsh"
+import { whnf, begin_normal_cache, end_normal_cache } from "../src/whnf.lsh"
 import { parse_export } from "../src/parser.lsh"
 import { verify } from "../src/tc.lsh"
 import { reset_fuel } from "../src/budget.lsh"
+
+declare -ga definitions
 
 it "reduces a let followed by a beta redex" do
   node sort 0
@@ -64,4 +66,35 @@ it "leaves a neutral projection on a variable unreduced" do
   expect "${kind[resultId]}" to-be proj
   expect "${first[resultId]}" to-be 0
   expect "${second[resultId]}" to-be 23
+done
+
+it "memoizes completed normalization but spends fuel on hits" do
+  node sort 0
+  node bvar 0
+  node lam 0 1
+  node app 2 0
+  begin_normal_cache
+  whnf 3
+  expect "$resultId" to-be 0
+  reset_fuel 1
+  whnf 3
+  expect "$resultId" to-be 0
+  reset_fuel 0
+  run -1 { whnf 3 }
+  expect "$stderr" to-contain "fuel exhausted"
+  end_normal_cache
+done
+
+it "does not carry a neutral constant across declaration epochs" do
+  node sort 0
+  node const 1
+  begin_normal_cache
+  whnf 1
+  expect "$resultId" to-be 1
+  end_normal_cache
+  definitions[1]="0"
+  begin_normal_cache
+  whnf 1
+  expect "$resultId" to-be 0
+  end_normal_cache
 done

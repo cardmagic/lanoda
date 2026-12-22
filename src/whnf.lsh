@@ -6,12 +6,47 @@ import { quotient_major, reduce_quotient } from "./quotient.lsh"
 import { reduce_projection } from "./projection.lsh"
 
 declare -ga definitions parameters signatures names
-declare -gi resultId
+declare -gi resultId normalCacheEnabled normalCacheCount
+declare -gA normalResults
+
+# Only ordinary declaration checking enters a cache epoch. The checked
+# environment is read-only inside it; partially registered inductives and
+# quotient packages never enter one. Results are expression IDs, not typing or
+# proof-irrelevance judgments, and are never reused across declarations.
+export function begin_normal_cache(): boolean {
+  normalResults=()
+  normalCacheCount=0
+  normalCacheEnabled=1
+}
+
+export function end_normal_cache(): boolean {
+  normalCacheEnabled=0
+  normalResults=()
+  normalCacheCount=0
+}
+
+function remember_normal(index: number): boolean {
+  if (( normalCacheEnabled == 1 && normalCacheCount < 16384 )); then
+    if [[ -z "${normalResults[$index]}" ]]; then
+      normalCacheCount=$((normalCacheCount+1))
+      normalResults[$index]="$resultId"
+    fi
+  fi
+  return 0
+}
 
 export function whnf(index: number): boolean {
   local current: number = "$index"
   while true; do
     spend
+    if (( normalCacheEnabled == 1 )); then
+      local cachedNormal: string = "${normalResults[$current]}"
+      if [[ -n "$cachedNormal" ]]; then
+        resultId="$cachedNormal"
+        remember_normal "$index"
+        return 0
+      fi
+    fi
     local left: string = "${first[current]}"
     local right: string = "${second[current]}"
     case "${kind[current]}" in
@@ -19,6 +54,7 @@ export function whnf(index: number): boolean {
       const)
         if [[ -z "${definitions[left]}" ]]; then
           resultId="$current"
+          remember_normal "$index"
           return 0
         fi
         instantiate "${definitions[left]}" "${parameters[left]}" "$right"
@@ -32,6 +68,7 @@ export function whnf(index: number): boolean {
           else
             node proj "$receiver" "$right" "${third[current]}"
           fi
+          remember_normal "$index"
           return 0
         fi
         ;;
@@ -61,12 +98,14 @@ export function whnf(index: number): boolean {
           # A neutral major is stuck, not an opportunity to trust a supplied
           # rewrite rule. Retain the checked application unchanged.
           resultId="$candidate"
+          remember_normal "$index"
           return 0
         fi
         substitute "${second[resultId]}" "$right"
         ;;
       *)
         resultId="$current"
+        remember_normal "$index"
         return 0
         ;;
     esac
