@@ -148,8 +148,10 @@ The independently reference-checked exact dependency slice for
 634,004) exercises the actual higher-order eliminator: 17,756 reindexed
 records, 439 declarations and 114 theorems, using only exact `propext`
 and `Quot.sound`. It passed in a local integration of this kernel and
-the separate budget/scaling changes, with explicit total fuel 2,000,000
-and unchanged per-declaration cap 999,999. The slice SHA-256 is
+the separate budget/scaling changes. That integrated checker adds a
+per-declaration fuel budget: this run used 2,000,000 total fuel and a
+999,999 per-declaration cap. The kernel-only checker in this branch
+retains its original total fuel cap of 999,999. The slice SHA-256 is
 `3dc5f09323e7a64d8fb15d198835d6e0a020bfd2803a8b70fc598f8bf7422497`.
 This is targeted dependency verification, not contiguous prefix progress.
 `ChainClosure` and the first `GenerateMeasurable`-using theorem exceeded
