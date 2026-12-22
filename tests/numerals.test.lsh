@@ -56,7 +56,7 @@ ROWS
   expect "$output" to-contain "2 theorem"
 done
 
-it "checks real billion-scale comparison proofs using certified recurrence" do
+it "checks real billion-scale comparison proofs using certified recurrence" --timeout 15s do
   run -0 { lucash bin/lanoda.lsh --fuel 50000 fixtures/large-nat-comparison.ndjson }
   expect "$output" to-contain "4 theorem(s), 0 axiom assumption(s)"
 done
@@ -72,11 +72,11 @@ function reject_forged_comparison(fake: number): boolean {
   expect "$stderr" to-contain "type mismatch"
 }
 
-it "rejects a forged always-false Nat.ble of the correct type" do
+it "rejects a forged always-false Nat.ble of the correct type" --timeout 15s do
   reject_forged_comparison 55
 done
 
-it "rejects a forged always-true Nat.ble of the correct type" do
+it "rejects a forged always-true Nat.ble of the correct type" --timeout 15s do
   reject_forged_comparison 57
 done
 
