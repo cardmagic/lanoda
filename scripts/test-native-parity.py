@@ -41,6 +41,24 @@ def compare(lucash, path, fuel, expected, diagnostic=None):
     print(f"PASS {path.name} fuel={fuel}: expected exit {expected}")
 
 
+def compare_warm_depth(lucash):
+    outputs = []
+    for native, debug in ((False, False), (True, False), (True, True)):
+        env = {**os.environ, "LANODA_NATIVE": str(int(native)),
+               "LANODA_PACKED_DEBUG": str(int(debug)), "LUCASH_OFFLINE": "1"}
+        args = [lucash, "scripts/check-native-depth.lsh"]
+        result = subprocess.run(args, cwd=ROOT, env=env, capture_output=True, timeout=120)
+        assert result.returncode == 0, result.stderr
+        outputs.append(result.stdout)
+        too_deep = subprocess.run(args + ["shell-limit"], cwd=ROOT, env=env,
+                                  capture_output=True, timeout=120)
+        assert too_deep.returncode == 1, (too_deep.returncode, too_deep.stderr)
+        assert b"recursion limit exceeded" in too_deep.stderr, too_deep.stderr
+        assert b"warm depth parity" not in too_deep.stdout, too_deep.stdout
+    assert outputs == [b"warm depth parity: 81 9918\n"] * 3, outputs
+    print("PASS warm native structural depth and independent shell guard in all three modes")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lucash", required=True)
@@ -66,6 +84,7 @@ def main():
         assert old in text
         forged.write_text(text.replace(old, '"idx":2,"struct":1,"typeName":15', 1))
         compare(args.lucash, forged, 999999, 1, b"projection")
+    compare_warm_depth(args.lucash)
     if args.baseline_lucash:
         result = run(args.baseline_lucash, fixtures / "eq_refl.ndjson", 999999, False)
         assert result.returncode == 0, result.stderr

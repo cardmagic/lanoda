@@ -1,0 +1,36 @@
+# typed: strong
+import { node, lift } from "../src/expr.lsh"
+import { reset_fuel } from "../src/budget.lsh"
+import { reject } from "../src/errors.lsh"
+
+declare -gi resultId remaining
+
+# A warm rewrite is valid while the shell has deep (but bounded) frames.
+# The native traversal has its own independent logical depth ceiling.
+function deep_lift(index: number, frames: number): boolean {
+  if (( frames == 0 )); then
+    lift "$index" 1
+    return 0
+  fi
+  deep_lift "$index" "$((frames-1))"
+}
+
+node bvar 0
+var leaf: number = "$resultId"
+var expression: number = "$leaf"
+for ((step=0; step<40; step++)); do
+  node app "$expression" "$leaf"
+  expression="$resultId"
+done
+reset_fuel 10000
+lift "$expression" 1
+var warmed: number = "$resultId"
+var before: number = "$remaining"
+if [[ "${1:-}" == shell-limit ]]; then
+  deep_lift "$expression" 130
+  reject "shell depth guard failed to reject"
+fi
+deep_lift "$expression" 90
+[[ "$resultId" == "$warmed" ]] || reject "warm rewrite returned a different ID"
+(( remaining == before-1 )) || reject "warm rewrite changed its fuel charge"
+echo "warm depth parity: $resultId $remaining"

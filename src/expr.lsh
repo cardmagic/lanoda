@@ -269,8 +269,15 @@ function remember_rewrite(key: string): boolean {
     if [[ "$packedNative" == 1 ]]; then
       local newKey: number = 0
       if [[ -z "${rewriteResults[$key]}" ]]; then newKey=1; fi
+      local priorEpoch: number = "$packedRewriteEpoch"
       packed_terms_external_rewrite "$newKey"
       observe_packed_counts
+      # A full epoch clears even a previously registered key; account for
+      # the new admission before restoring that key in the shell mirror.
+      if (( newKey == 0 && priorEpoch != packedRewriteEpoch )); then
+        packed_terms_external_rewrite 1
+        observe_packed_counts
+      fi
     else
       if (( rewriteCacheCount >= 32768 )); then
         rewriteResults=()
@@ -404,8 +411,10 @@ function packed_rewrite(index: number, mode: string, cutoff: number, value: numb
   fi
   local nativeResult: number = 0
   local leftFuel: number = 0
-  local ceiling: number = "$((124-${#FUNCNAME[@]}))"
-  (( ceiling > 0 )) || reject "recursion limit exceeded"
+  # The host allocates no shell frames. Retain the shell guard and enforce
+  # the host’s independent hard structural traversal depth of 100.
+  (( ${#FUNCNAME[@]} < 124 )) || reject "recursion limit exceeded"
+  local ceiling: number = 100
   if [[ "$mode" == lift ]]; then
     packed_terms_lift nativeResult leftFuel "$index" "$cutoff" "$value" "$remaining" "$ceiling"
   else
