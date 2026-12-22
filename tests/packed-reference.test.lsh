@@ -1,0 +1,43 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+
+it "rejects unknown modes and incorrect argument counts" do
+  run -1 { lucash benchmarks/packed-arena/reference.lsh metdata fixtures/parser.ndjson }
+  expect "$stderr" to-contain "unknown benchmark mode"
+  run -1 { lucash benchmarks/packed-arena/reference.lsh metadata fixtures/parser.ndjson extra }
+  expect "$stderr" to-contain "requires one input"
+  run -1 { lucash benchmarks/packed-arena/reference.lsh lift fixtures/parser.ndjson }
+  expect "$stderr" to-contain "requires input and queries"
+done
+
+it "executes unterminated final query and rejects malformed requests" do
+  local scratch: string = "$(mktemp -d)"
+  trap 'rm -rf "$scratch"' EXIT
+  printf '000 0 1\r\n0 0 2' > "$scratch/queries"
+  run -0 { lucash benchmarks/packed-arena/reference.lsh lift fixtures/parser.ndjson "$scratch/queries" }
+  expect "$output" to-be $'result\t0\nresult\t0'
+  local bad: string = ""
+  for bad in '0 0 0' '2 0 1' '0 0 4294967296' '0 +1 2' '0 1 2 3'; do
+    printf '%s' "$bad" > "$scratch/queries"
+    run -1 { lucash benchmarks/packed-arena/reference.lsh lift fixtures/parser.ndjson "$scratch/queries" }
+    expect "$stderr" to-contain "invalid query"
+  done
+  printf '0 0 1\n0 0 0' > "$scratch/queries"
+  run -1 { lucash benchmarks/packed-arena/reference.lsh lift fixtures/parser.ndjson "$scratch/queries" }
+  expect "$output" to-be ""
+  expect "$stderr" to-contain "invalid query"
+  printf '0 0 1\000' > "$scratch/queries"
+  run -1 { lucash benchmarks/packed-arena/reference.lsh lift fixtures/parser.ndjson "$scratch/queries" }
+  expect "$stderr" to-contain "invalid query byte"
+done
+
+it "rejects oversized requests before running any lift" do
+  local scratch: string = "$(mktemp -d)"
+  trap 'rm -rf "$scratch"' EXIT
+  awk 'BEGIN {for (i=0; i<10001; i++) print "0 0 1"}' > "$scratch/queries"
+  run -1 { lucash benchmarks/packed-arena/reference.lsh lift fixtures/parser.ndjson "$scratch/queries" }
+  expect "$stderr" to-contain "too many queries"
+  dd if=/dev/zero of="$scratch/queries" bs=1048577 count=1 2>/dev/null
+  run -1 { lucash benchmarks/packed-arena/reference.lsh lift fixtures/parser.ndjson "$scratch/queries" }
+  expect "$stderr" to-contain "byte limit"
+done

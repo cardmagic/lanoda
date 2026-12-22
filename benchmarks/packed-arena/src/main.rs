@@ -3,11 +3,13 @@
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::mem::size_of;
 
 const GENERATED_LIMIT: usize = 65_536;
 const REWRITE_LIMIT: usize = 32_768;
+const QUERY_LIMIT: usize = 10_000;
+const QUERY_BYTES: u64 = 1024 * 1024;
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
 enum Tag {
@@ -261,9 +263,10 @@ impl Arena {
         }
         let index = u32::try_from(self.terms.len()).map_err(|_| "arena exhausted")?;
         self.terms.push(self.derive(k, false)?);
-        if self.generated.len() < GENERATED_LIMIT {
-            self.generated.insert(k, index);
+        if self.generated.len() >= GENERATED_LIMIT {
+            self.generated.clear();
         }
+        self.generated.insert(k, index);
         Ok(index)
     }
     fn lift(
@@ -314,20 +317,70 @@ impl Arena {
         } else {
             self.node(k)?
         };
-        if self.rewrites.len() < REWRITE_LIMIT {
-            self.rewrites.insert(cache, id);
+        if self.rewrites.len() >= REWRITE_LIMIT {
+            self.rewrites.clear();
         }
+        self.rewrites.insert(cache, id);
         Ok(id)
     }
 }
-fn run() -> Result<(), String> {
-    let mut args = std::env::args().skip(1);
-    let mode = args.next().ok_or("expected metadata or lift")?;
-    let path = args.next().ok_or("expected input")?;
-    let file = File::open(path).map_err(|e| e.to_string())?;
-    if file.metadata().map_err(|e| e.to_string())?.len() > 128 * 1024 * 1024 {
-        return Err("prototype input exceeds 128 MiB".into());
+fn read_queries(reader: impl Read) -> Result<String, String> {
+    let mut text = String::new();
+    reader
+        .take(QUERY_BYTES + 1)
+        .read_to_string(&mut text)
+        .map_err(|e| e.to_string())?;
+    if text.len() as u64 > QUERY_BYTES {
+        return Err("query file exceeds byte limit".into());
     }
+    Ok(text)
+}
+fn query_unsigned(text: &str) -> Result<u32, String> {
+    if text.is_empty() || text.len() > 10 || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err("invalid query".into());
+    }
+    text.parse().map_err(|_| "invalid query".into())
+}
+fn parse_queries(text: &str, initial: usize) -> Result<Vec<[u32; 3]>, String> {
+    if text.lines().count() > QUERY_LIMIT {
+        return Err("too many queries".into());
+    }
+    text.lines().map(|line| {
+        let mut fields = line.strip_suffix('\r').unwrap_or(line).split([' ', '\t']).filter(|part| !part.is_empty());
+        let (Some(index), Some(cutoff), Some(amount), None) = (fields.next(), fields.next(), fields.next(), fields.next()) else {
+            return Err("invalid query".into());
+        };
+        let row = [query_unsigned(index)?, query_unsigned(cutoff)?, query_unsigned(amount)?];
+        if row[2] == 0 || (row[0] as usize) >= initial {
+            return Err("invalid query".into());
+        }
+        Ok(row)
+    }).collect()
+}
+fn bounded_file(path: &str, max: u64, error: &str) -> Result<File, String> {
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() > max {
+        return Err(error.into());
+    }
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() > max {
+        return Err(error.into());
+    }
+    Ok(file)
+}
+fn run() -> Result<(), String> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let (mode, path, queries) = match args.as_slice() {
+        [mode, path] if mode == "metadata" => (mode, path, None),
+        [mode, path, queries] if mode == "lift" => (mode, path, Some(queries)),
+        _ => return Err("expected metadata INPUT or lift INPUT QUERIES".into()),
+    };
+    let file = bounded_file(
+        path,
+        128 * 1024 * 1024,
+        "prototype input exceeds 128 MiB or is not a regular file",
+    )?;
     let mut arena = Arena::new();
     let records = arena.read(BufReader::new(file))?;
     let initial = arena.terms.len();
@@ -340,25 +393,15 @@ fn run() -> Result<(), String> {
             }
         }
         "lift" => {
-            let queries = args.next().ok_or("expected queries")?;
+            let file = bounded_file(
+                queries.ok_or("expected queries")?,
+                QUERY_BYTES,
+                "query file exceeds byte limit or is not a regular file",
+            )?;
+            let text = read_queries(file)?;
             let mut fuel = 10_000_000u64;
-            for (position, line) in BufReader::new(File::open(queries).map_err(|e| e.to_string())?)
-                .lines()
-                .enumerate()
-            {
-                if position >= 10000 {
-                    return Err("too many queries".into());
-                }
-                let row = line.map_err(|e| e.to_string())?;
-                let a: Vec<u32> = row
-                    .split_whitespace()
-                    .map(str::parse)
-                    .collect::<Result<_, _>>()
-                    .map_err(|_| "invalid query")?;
-                if a.len() != 3 || a[2] == 0 || (a[0] as usize) >= initial {
-                    return Err("invalid query".into());
-                }
-                let id = arena.lift(a[0], a[1], a[2], 0, &mut fuel)?;
+            for [index, cutoff, amount] in parse_queries(&text, initial)? {
+                let id = arena.lift(index, cutoff, amount, 0, &mut fuel)?;
                 writeln!(out, "result\t{id}").map_err(|e| e.to_string())?;
             }
             for e in &arena.terms[initial..] {
@@ -387,9 +430,6 @@ fn run() -> Result<(), String> {
         }
         _ => return Err("unknown mode".into()),
     }
-    if args.next().is_some() {
-        return Err("extra arguments".into());
-    }
     out.flush().map_err(|e| e.to_string())?;
     eprintln!("records={records} input_nodes={initial} total_nodes={} bytes_per_node={} arena_capacity_bytes={}",arena.terms.len(),size_of::<Expr>(),arena.terms.capacity()*size_of::<Expr>());
     Ok(())
@@ -410,6 +450,72 @@ mod tests {
         let mut arena = Arena::new();
         arena.read(Cursor::new(format!("{HEADER}\n{rows}")))?;
         Ok(arena)
+    }
+    #[test]
+    fn query_contract_is_bounded_and_keeps_final_unterminated_row() {
+        assert_eq!(
+            parse_queries("000 1 2\r\n0 2 3", 1).unwrap(),
+            vec![[0, 1, 2], [0, 2, 3]]
+        );
+        assert_eq!(parse_queries("0 0 1\r", 1).unwrap(), vec![[0, 0, 1]]);
+        for invalid in [
+            "0 0 0",
+            "1 0 1",
+            "0 0 4294967296",
+            "0 +1 2",
+            "0 1 2 3",
+            "0 1 2\0",
+            "\n",
+        ] {
+            assert!(parse_queries(invalid, 1).is_err(), "{invalid:?}");
+        }
+        assert!(parse_queries(&"0 0 1\n".repeat(QUERY_LIMIT + 1), 1).is_err());
+        assert!(read_queries(Cursor::new(vec![b'x'; QUERY_BYTES as usize + 1])).is_err());
+    }
+    #[test]
+    fn generated_cache_admits_new_exact_keys_after_capacity() {
+        let mut arena = Arena::new();
+        for first in 0..=GENERATED_LIMIT as u32 {
+            let key = Key {
+                tag: Tag::Bvar,
+                first,
+                second: 0,
+                third: 0,
+            };
+            assert_eq!(arena.node(key).unwrap(), first);
+        }
+        let last = Key {
+            tag: Tag::Bvar,
+            first: GENERATED_LIMIT as u32,
+            second: 0,
+            third: 0,
+        };
+        assert_eq!(arena.generated.len(), 1);
+        assert_eq!(arena.node(last).unwrap(), GENERATED_LIMIT as u32);
+        assert_eq!(arena.terms.len(), GENERATED_LIMIT + 1);
+        assert_eq!(arena.terms[1].first, 1);
+    }
+    #[test]
+    fn rewrite_cache_admits_new_exact_keys_after_capacity() {
+        let mut arena = load(
+            r#"{"ie":0,"bvar":0}
+{"ie":1,"app":{"fn":0,"arg":0}}"#,
+        )
+        .unwrap();
+        let mut fuel = 10_000_000;
+        let mut last = 0;
+        for amount in 1..=REWRITE_LIMIT as u32 + 1 {
+            last = arena.lift(1, 0, amount, 0, &mut fuel).unwrap();
+        }
+        assert_eq!(arena.rewrites.len(), 1);
+        let before = fuel;
+        assert_eq!(
+            arena
+                .lift(1, 0, REWRITE_LIMIT as u32 + 1, 0, &mut fuel)
+                .unwrap(),
+            last
+        );
+        assert_eq!(fuel, before - 1);
     }
     #[test]
     fn verifies_local_dag_shape_for_metadata_and_lift() {

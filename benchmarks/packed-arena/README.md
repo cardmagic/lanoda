@@ -7,9 +7,12 @@ reads the expression and universe DAG shape, computes two structural flags
 batched de Bruijn lifts. It retains leaf identities but not literal contents
 or constant universe lists. No prototype output is trusted by Lanoda, and
 no Rust build or binary is needed to run the actual verifier. The prototype
-has bounded input (128 MiB), lift requests (10,000), recursion (100 nested
-calls), fuel (10M recursive lift invocations), and generated/rewrite cache
-sizes; these are experimental operation bounds, **not** the kernel's bounds.
+has bounded input (128 MiB), query files (1 MiB), lift requests (10,000),
+recursion (100 nested calls), fuel (10M recursive lift invocations), and
+generated/rewrite cache sizes; these are experimental operation bounds,
+**not** the kernel's bounds. Both runners validate the complete query file before performing any lift: three unsigned decimal u32 fields per
+line, a prior input expression ID, a cutoff, and a nonzero lift amount. The
+final line may omit its newline.
 
 ## Reproduce and test
 
