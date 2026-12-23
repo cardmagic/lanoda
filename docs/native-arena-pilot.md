@@ -20,8 +20,21 @@ guard of fewer than 124 function frames and request at most the host's
 unchanged hard limit of 100 traversal steps. The host does not allocate shell
 frames. Memo hits enforce the required relative native traversal depth,
 including nested hits; they consume one fuel unit. The pure checker keeps its
-existing shell recursion and fuel checks. A rejected operation fails closed. `LANODA_PACKED_DEBUG=1` independently
-recomputes every structural metadata row in shell and rejects a discrepancy.
+existing shell recursion and fuel checks. Before using the arena, the checker
+requires every command the selected modes can call and names the first missing
+one. Each native call must report success, and its outputs start as invalid
+receipts, so a failed or incomplete operation rejects the export immediately.
+Fuel or depth exhausted inside a native rewrite rejects the check. Depending on
+host behavior, the diagnostic may be `native structural lift failed`,
+`native structural substitute failed`, `structural fuel exhausted` or
+`structural recursion limit exceeded`. Fatal host failures can exit with status 2.
+
+`LANODA_PACKED_DEBUG=1` additionally compares each source or shell-generated
+row with the fields the shell submitted. For rows appended by a native rewrite
+it requires backward child references and empty unused fields. It then
+recomputes the metadata of both kinds in shell and rejects a discrepancy. It
+does not recompute the lift or substitution itself; the differential tests
+below compare those results with the pure checker.
 
 ## Test reproducibly
 
@@ -35,7 +48,10 @@ python3 scripts/test-native-parity.py --lucash /path/to/lucash-0.8.0 \
 The fixture suite compares pure, native and metadata-debug native traces and
 axiom assumptions for genuine positive exports. It also checks rejection of a
 forged axiom, malformed projection, unbound term, unsupported axiom, insufficient
-fuel and explicit missing-runtime error on older Lucash. A separate warmed
+fuel and explicit missing-runtime error on older Lucash. Rejections must
+produce the same trace in all modes. Three fixtures must pass at their exact
+pure fuel cost and fail at smaller budgets. If the host lacks an optional
+command, the test checks that selecting its mode rejects. A separate warmed
 40-level term rewrite through 90 shell frames reproduces the former shared
 ceiling rejection and compares exact ID and fuel in all three modes; a
 130-frame shell call must still reject in all modes. It is opt-in because this backend is experimental and the pure checker remains the independent reference. Default
@@ -110,8 +126,12 @@ released 0.8.0 native path and pure default are unchanged. The compact store
 preserves exact original row fields and IDs. The batch parser accepts only
 canonical application records with sequential IDs, already-defined children
 and bounded input (256 records / 32 KiB). Other valid record shapes fall
-back to the existing typed parser. A malformed batch fails closed; debug
-mode disables batching and independently rechecks structural metadata.
+back to the existing typed parser. After each batch, the expression counter
+and the native row count must both have advanced by exactly the number of
+submitted records. A malformed batch fails closed; its diagnostic gives the
+last line read, at or after the bad record. Debug mode disables batching
+and independently rechecks row structure and metadata. There is no separate
+non-native fast path for application records.
 
 `scripts/test-native-parity.py --scalable --lucash /path/to/candidate`
 checks the explicit compact/batch mode against the pure reference and
@@ -124,12 +144,26 @@ lengths. No proof rule, assumption whitelist, or fuel ceiling changes.
 
 A host supporting the iterative term operations can be selected with
 `LANODA_NATIVE=1 LANODA_DEEP_STRUCTURAL=1 LANODA_ITERATIVE_INFER=1`.
-Both switches are opt-in. The old recursive paths, 100-level native
-traversal limit, shell call-frame guard, and fuel limits remain the defaults.
-The deep paths use bounded explicit work stacks (at most 512 structural
-or inference frames); each visited expression still pays the same fuel,
+The last two switches are independent opt-ins and also work without
+`LANODA_NATIVE=1`, using pure Lucash work stacks. The old recursive paths,
+100-level native traversal limit, shell call-frame guard, and fuel limits
+remain the defaults. Each visited expression still pays the same fuel,
 with the same child order and completed memoization. All type, conversion,
 binder, recursor and axiom checks remain in the checker.
+
+Each pure work stack holds at most 512 frames, including the root. A
+structural rewrite therefore accepts 511 nested child levels and rejects 512
+with `structural work stack limit exceeded`; inference rejects likewise with
+`inference work stack limit exceeded`. The native deep operations receive the
+same limit of 512, but the host does its own frame accounting and may reject
+at the edge. The shell guards still apply: nested checker calls, such as
+conversion, normalization and projection, use ordinary shell frames.
+
+`scripts/test-iterative-parity.py --lucash /path/to/candidate` compares the
+default pure checker with the pure, native and metadata-debug iterative modes.
+It covers both stack limits, fuel exhaustion and the shell guard.
+`tests/structural-depth.test.lsh` covers the pure structural limits without
+a native host.
 
 The previously rejected 3,889-record diagnostic dependency slice of a genuine
 List.Sublist definition passed both the pure and native iterative paths with

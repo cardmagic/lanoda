@@ -13,7 +13,7 @@ import { whnf, begin_normal_cache, end_normal_cache } from "./whnf.lsh"
 import { defeq } from "./defeq.lsh"
 import { reduce_recursor } from "./recursors.lsh"
 declare -gA nameIds inferredTypes
-declare -gi inferCacheCount normalCacheEnabled remaining nextExprId nextLevelId
+declare -gi inferCacheCount normalCacheEnabled remaining nextExprId nextLevelId lanodaVerificationComplete
 const traceCountsDebug: string = "$LANODA_TRACE_COUNTS_DEBUG"
 
 declare -ga context signatures definitions parameters active structureConstructors structureParameters structureFields structureProofFields declarationLines
@@ -689,7 +689,7 @@ function independent_field(expression: number, fields: number, cutoff: number, f
   case "${kind[expression]}" in
     bvar)
       local variable: number = "${first[expression]}"
-      if ! refers_to_field "$variable" "$cutoff" "$fields"; then
+      if refers_to_field "$variable" "$cutoff" "$fields"; then :; else
         return 0
       fi
       [[ -z "${recursiveFieldPositions[fields-1-variable+cutoff]}" ]]
@@ -962,7 +962,7 @@ function certify_positive_container(identifier: number, family: number, universe
     while [[ "${kind[body]}" == forallE ]]; do
       spend
       local field: number = "${first[body]}"
-      if ! family_application "$field" "$identifier" 1 0 "$fieldPosition" "$universeNames" "$family"; then
+      if family_application "$field" "$identifier" 1 0 "$fieldPosition" "$universeNames" "$family"; then :; else
         while positive_argument "$field"; do
           spend
           field="$resultId"
@@ -1129,8 +1129,10 @@ function register_family(payload: string): boolean {
         if [[ "$proposition" == false ]]; then
           level_bound "$fieldSort" "$structureSort" || reject "structure field universe too large $name"
         fi
-        if [[ "$largeElimination" == true ]] && ! equal_levels "$fieldSort" 0; then
-          nonProofFields+=("$fields")
+        if [[ "$largeElimination" == true ]]; then
+          if equal_levels "$fieldSort" 0; then :; else
+            nonProofFields+=("$fields")
+          fi
         fi
       fi
       context[count+fields]="$fieldDomain"
@@ -1474,6 +1476,7 @@ function verify_declaration(tag: string, entry: Record<string, unknown>): boolea
 # the same spend/recursion checks on every successful or failed kernel step.
 # Take min(total remaining, per-declaration ceiling) before any checking.
 export function verify(limit: number, verbosity: string, declarationLimit: number = 0): boolean {
+  lanodaVerificationComplete=0
   (( limit > 0 && limit <= 999999999999 && declarationLimit >= 0 && declarationLimit <= 999999 )) || reject "invalid fuel limit"
   (( declarationLimit > 0 || limit <= 999999 )) || reject "large total fuel requires a per-declaration limit"
   (( declarationLimit <= limit )) || reject "per-declaration limit exceeds total fuel"
@@ -1548,5 +1551,6 @@ export function verify(limit: number, verbosity: string, declarationLimit: numbe
     verificationPosition=$((verificationPosition+1))
   done
   quotient_complete "$quotientStage" || reject "incomplete quotient package"
-  echo "Checked $theoremCount theorem(s), $axiomCount axiom assumption(s)"
+  echo "Checked $theoremCount theorem(s), $axiomCount axiom assumption(s)" || return 1
+  lanodaVerificationComplete=1
 }

@@ -1,0 +1,30 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+
+# Pure modes only: self-check must not require a native host.
+it "gives recursive and iterative structural rewrites the same result and fuel" do
+  run -0 { env LANODA_NATIVE=0 LANODA_DEEP_STRUCTURAL=0 lucash scripts/check-native-depth.lsh depth 60 }
+  expect "$output" to-be "structural depth parity: 60 121 9879"
+  run -0 { env LANODA_NATIVE=0 LANODA_DEEP_STRUCTURAL=1 lucash scripts/check-native-depth.lsh depth 60 }
+  expect "$output" to-be "structural depth parity: 60 121 9879"
+done
+
+it "keeps the default recursion guard and bounds the opt-in stack at 512 frames" do
+  run -1 { env LANODA_NATIVE=0 LANODA_DEEP_STRUCTURAL=0 lucash scripts/check-native-depth.lsh depth 150 }
+  expect "$stderr" to-contain "recursion limit exceeded"
+  # The root occupies the first frame, so 511 nested children fill the stack.
+  run -0 { env LANODA_NATIVE=0 LANODA_DEEP_STRUCTURAL=1 lucash scripts/check-native-depth.lsh depth 511 }
+  expect "$output" to-be "structural depth parity: 511 1023 8977"
+  run -1 { env LANODA_NATIVE=0 LANODA_DEEP_STRUCTURAL=1 lucash scripts/check-native-depth.lsh depth 512 }
+  expect "$stderr" to-contain "structural work stack limit exceeded"
+done
+
+it "keeps fuel and shell depth guards in both structural modes" do
+  local deep: string = ""
+  for deep in 0 1; do
+    run -1 { env LANODA_NATIVE=0 LANODA_DEEP_STRUCTURAL="$deep" lucash scripts/check-native-depth.lsh fuel-limit }
+    expect "$stderr" to-contain "kernel fuel exhausted"
+    run -1 { env LANODA_NATIVE=0 LANODA_DEEP_STRUCTURAL="$deep" lucash scripts/check-native-depth.lsh shell-limit }
+    expect "$stderr" to-contain "recursion limit exceeded"
+  done
+done

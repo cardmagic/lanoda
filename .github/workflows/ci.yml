@@ -114,13 +114,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: lucash-org/lucash
-          ref: 94035331cd43c3ff976ef82743d9cbc9b7a59346
+          ref: 1e82e97b62101f996e09c2270ab6505e18aece5d
           path: native-host
           persist-credentials: false
       - name: Build exact native host
         working-directory: native-host
         run: |
-          test "$(git rev-parse HEAD)" = 94035331cd43c3ff976ef82743d9cbc9b7a59346
+          test "$(git rev-parse HEAD)" = 1e82e97b62101f996e09c2270ab6505e18aece5d
           rustup toolchain install --profile minimal
           cargo build --locked --release -p lucash-shell -p lsc
           echo "$GITHUB_WORKSPACE/native-host/target/release" >> "$GITHUB_PATH"
@@ -130,13 +130,17 @@ jobs:
           LANODA_COMPACT: "1"
           LANODA_BATCH_APP: "1"
           LANODA_PACKED_DEBUG: "0"
-          LANODA_FAST_APP: "0"
           LUCASH_OFFLINE: "1"
         run: |
           native-host/target/release/lsc --level strong scripts/assert-scalable.lsh
-          native-host/target/release/lucash scripts/assert-scalable.lsh
+          receipt="$(native-host/target/release/lucash scripts/assert-scalable.lsh)"
+          printf '%s\n' "$receipt"
+          grep -q '^Compact/native batch exercised:' <<< "$receipt"
       - name: Compare compact and batched host with pure reference
         run: |
           python3 scripts/test-native-parity.py --lucash "$PWD/native-host/target/release/lucash" --scalable
       - name: Exercise bounded iterative inference and corrupted deep proof
         run: python3 scripts/test-iterative-parity.py --lucash "$PWD/native-host/target/release/lucash"
+      - name: Verify completion status at every small-proof fuel budget
+        run: |
+          python3 scripts/test-probe-export.py ProbeTest.test_verification_completion_all_budgets ProbeTest.test_library_completion_on_valid_families ProbeTest.test_missing_completion_receipt_rejects

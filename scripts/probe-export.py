@@ -99,6 +99,9 @@ def trace_report(stdout, stderr, annotations, fuel):
                          "levels": levels, "fuel_used": fuel - remaining}
     error = next((line.removeprefix("lanoda: ") for line in reversed(stderr.splitlines())
                   if line.startswith("lanoda: ")), None)
+    if error is None:
+        error = next((message for message in ("structural fuel exhausted", "structural recursion limit exceeded")
+                      if message in stderr), None)
     if started == completed or (started and completed and started["record"] == completed["record"]):
         started = None
     if started is None and completed is None and error:
@@ -106,6 +109,14 @@ def trace_report(stdout, stderr, annotations, fuel):
         if parser_failure:
             started = {"record": int(parser_failure.group(1)), "phase": "parse"}
     return completed, started, error
+
+
+def has_completion_receipt(stdout):
+    lines = stdout.splitlines()
+    return len(lines) >= 2 and bool(
+        re.fullmatch(r"Checked [0-9]+ theorem\(s\), [0-9]+ axiom assumption\(s\)", lines[-2])
+        and re.fullmatch(r"Verified: [0-9]+ expressions \(\+[0-9]+\), [0-9]+ levels \(\+[0-9]+\), [0-9]+ fuel used", lines[-1])
+    )
 
 
 def main():
@@ -143,6 +154,10 @@ def main():
         try:
             result = subprocess.run(command, cwd=root, capture_output=True, timeout=args.timeout)
             code, stdout, stderr = result.returncode, decode(result.stdout), decode(result.stderr)
+            if code == 0 and not has_completion_receipt(stdout):
+                code = 1
+                if trace_report("", stderr, {}, args.fuel)[2] is None:
+                    stderr += "\nlanoda: verification completion receipt missing\n"
             status = "checked_prefix" if code == 0 else "rejected"
         except subprocess.TimeoutExpired as error:
             code, stdout, stderr, status = 124, decode(error.stdout), decode(error.stderr), "timeout"

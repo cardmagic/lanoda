@@ -82,7 +82,8 @@ Exit 0 means the supported declarations passed. Check the theorem and
 assumption counts. An export containing only definitions can pass with zero
 theorems. Exit 1 signals a rejected file, missing input path on disk or an
 exhausted budget. Exit 2 signals a usage error or a Lucash type or contract error,
-including malformed JSON.
+including malformed JSON, or a fatal native host resource-limit error. Both nonzero
+statuses mean verification did not complete.
 
 ## What a successful check means
 

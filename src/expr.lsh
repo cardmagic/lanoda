@@ -14,6 +14,7 @@ const packedDebug: string = "$LANODA_PACKED_DEBUG"
 const packedNative: string = "$LANODA_NATIVE"
 const packedCompact: string = "$LANODA_COMPACT"
 const packedDeep: string = "$LANODA_DEEP_STRUCTURAL"
+const packedBatch: string = "$LANODA_BATCH_APP"
 
 # Required enclosing binder depth, computed only from validated DAG children.
 # A subtree with freeDepth <= cutoff cannot be changed by a lift/substitution
@@ -81,15 +82,42 @@ export function note_expr_params(index: number): boolean {
   exprHasParams[index]="$has"
 }
 
+# Require every command the selected modes can call before using any of them.
+# A host may ship the base arena without compact, batched or deep operations.
+function require_packed_commands(): boolean {
+  local -a required
+  if [[ "$packedCompact" == 1 ]]; then
+    required=(packed_terms_reset_compact)
+  else
+    required=(packed_terms_reset)
+  fi
+  required+=(packed_terms_append packed_terms_generated packed_terms_row packed_terms_count)
+  required+=(packed_terms_counts packed_terms_refresh packed_terms_external_rewrite)
+  if [[ "$packedDeep" == 1 ]]; then
+    required+=(packed_terms_lift_deep packed_terms_substitute_deep)
+  else
+    required+=(packed_terms_lift packed_terms_substitute)
+  fi
+  # Metadata debugging parses every row individually and never batches.
+  if [[ "$packedBatch" == 1 && "$packedDebug" != 1 ]]; then
+    required+=(packed_terms_append_app_batch)
+  fi
+  for operation in "${required[@]}"; do
+    command -v "$operation" >/dev/null || reject "native arena requires Lucash packed term support (missing $operation)"
+  done
+}
+
 # Experiment: native owns immutable structural rows and rewrite operations.
 # Existing shell term arrays are materialized read-only views for proof rules.
+# Every native call checks its status, and outputs start at -1 so that a
+# missing receipt can never be read as a valid ID, count or fuel balance.
 export function reset_packed_terms(): boolean {
   [[ "$packedNative" == 1 ]] || return 0
-  command -v packed_terms_reset >/dev/null || reject "native arena requires Lucash packed term support"
+  require_packed_commands
   if [[ "$packedCompact" == 1 ]]; then
-    packed_terms_reset_compact 2000000
+    packed_terms_reset_compact 2000000 || reject "native compact arena reset failed"
   else
-    packed_terms_reset 2000000
+    packed_terms_reset 2000000 || reject "native arena reset failed"
   fi
   packedReady=1
   packedNodeEpoch=0
@@ -122,19 +150,48 @@ function sync_packed_row(index: number, generated: number, cacheFlag: number): b
     proj) tagId=9; shape=2; mask=1; left="${first[index]}"; right="${second[index]}"; extra="${third[index]}" ;;
     *) reject "unrecognized packed expression shape" ;;
   esac
-  local nativeId: number = 0
+  local nativeId: number = -1
   if (( generated )); then
-    packed_terms_generated nativeId "$tagId" "$shape" "$mask" "$bind" "$left" "$right" "$extra" "$flags" "$cacheFlag"
+    packed_terms_generated nativeId "$tagId" "$shape" "$mask" "$bind" "$left" "$right" "$extra" "$flags" "$cacheFlag" ||
+      reject "native generated expression append failed"
   else
-    packed_terms_append nativeId "$tagId" "$shape" "$mask" "$bind" "$left" "$right" "$extra" "$flags"
+    packed_terms_append nativeId "$tagId" "$shape" "$mask" "$bind" "$left" "$right" "$extra" "$flags" ||
+      reject "native source expression append failed"
   fi
   [[ "$nativeId" == "$index" ]] || reject "native source expression ID mismatch"
-  local depth: number = 0
-  packed_terms_row "$nativeId" tagId left right extra depth flags
-  publish_packed_metadata "$index" "$depth" "$flags"
+  local rowTag: number = -1
+  local rowFirst: number = -1
+  local rowSecond: number = -1
+  local rowThird: number = -1
+  local depth: number = -1
+  local rowFlags: number = -1
+  packed_terms_row "$nativeId" rowTag rowFirst rowSecond rowThird depth rowFlags || reject "native expression row read failed"
+  if [[ "$packedDebug" == 1 ]]; then
+    # The shell fields are the reference: native must return the same row.
+    [[ "$rowTag" == "$tagId" && "$rowFirst" == "$left" && "$rowSecond" == "$right" && "$rowThird" == "$extra" ]] ||
+      reject "native row structure disagrees with shell reference"
+  fi
+  publish_packed_metadata "$index" "$depth" "$rowFlags"
+}
+
+# Debug check for rows created by native rewrites, which have no prior shell
+# copy: require backward child edges and zero in every unused field. Metadata
+# recomputation is only meaningful once its children are known to precede it.
+function check_packed_structure(index: number, tag: string, left: number, right: number, extra: number): boolean {
+  case "$tag" in
+    bvar) (( right == 0 && extra == 0 )) || reject "native row structure has unexpected fields" ;;
+    app|lam|forallE)
+      (( left < index && right < index )) || reject "native row structure has a forward child"
+      (( extra == 0 )) || reject "native row structure has unexpected fields"
+      ;;
+    letE) (( left < index && right < index && extra < index )) || reject "native row structure has a forward child" ;;
+    proj) (( left < index )) || reject "native row structure has a forward child" ;;
+    *) reject "native rewrite produced unknown node shape" ;;
+  esac
 }
 
 function publish_packed_metadata(index: number, depth: number, flags: number): boolean {
+  (( depth >= 0 && ( flags == 0 || flags == 1 ) )) || reject "invalid native metadata receipt"
   if [[ "$packedDebug" == 1 ]]; then
     note_free_depth "$index"
     note_expr_params "$index"
@@ -145,11 +202,14 @@ function publish_packed_metadata(index: number, depth: number, flags: number): b
 }
 
 function observe_packed_counts(boundary: boolean = false): boolean {
-  local nodes: number = 0
-  local rewrites: number = 0
-  local nodeEpoch: number = 0
-  local rewriteEpoch: number = 0
-  packed_terms_counts nodes rewrites nodeEpoch rewriteEpoch
+  local nodes: number = -1
+  local rewrites: number = -1
+  local nodeEpoch: number = -1
+  local rewriteEpoch: number = -1
+  packed_terms_counts nodes rewrites nodeEpoch rewriteEpoch || reject "native cache count read failed"
+  # Epochs only advance between resets.
+  (( nodes >= 0 && rewrites >= 0 && nodeEpoch >= packedNodeEpoch && rewriteEpoch >= packedRewriteEpoch )) ||
+    reject "invalid native cache receipt"
   if [[ "$boundary" == true && "$nodeEpoch" != "$packedNodeEpoch" ]]; then
     generatedNodes=()
     nodeCacheCount=0
@@ -165,7 +225,7 @@ function observe_packed_counts(boundary: boolean = false): boolean {
 
 export function refresh_expression_caches(): boolean {
   if [[ "$packedNative" == 1 ]]; then
-    packed_terms_refresh
+    packed_terms_refresh || reject "native cache refresh failed"
     observe_packed_counts true
     return
   fi
@@ -276,12 +336,12 @@ function remember_rewrite(key: string): boolean {
       local newKey: number = 0
       if [[ -z "${rewriteResults[$key]}" ]]; then newKey=1; fi
       local priorEpoch: number = "$packedRewriteEpoch"
-      packed_terms_external_rewrite "$newKey"
+      packed_terms_external_rewrite "$newKey" || reject "native rewrite registration failed"
       observe_packed_counts
       # A full epoch clears even a previously registered key; account for
       # the new admission before restoring that key in the shell mirror.
       if (( newKey == 0 && priorEpoch != packedRewriteEpoch )); then
-        packed_terms_external_rewrite 1
+        packed_terms_external_rewrite 1 || reject "native rewrite registration failed"
         observe_packed_counts
       fi
     else
@@ -457,16 +517,26 @@ function rewrite_iterative(root: number, operation: string, initialCutoff: numbe
 # Materialize only newly appended native rows. Preserve exact shell view IDs
 # and cache epochs; opaque rows can never be synthesized by these rewrites.
 function materialize_packed_rows(): boolean {
-  local final: number = 0
-  packed_terms_count final
-  local tagId: number = 0
-  local left: number = 0
-  local right: number = 0
-  local extra: number = 0
-  local depth: number = 0
-  local flags: number = 0
+  local final: number = -1
+  packed_terms_count final || reject "native expression count read failed"
+  # The arena is append-only and matched the shell view before the rewrite.
+  (( final >= nextExprId )) || reject "native expression count precedes shell view"
+  local tagId: number = -1
+  local left: number = -1
+  local right: number = -1
+  local extra: number = -1
+  local depth: number = -1
+  local flags: number = -1
   while (( nextExprId < final )); do
-    packed_terms_row "$nextExprId" tagId left right extra depth flags
+    # Never let a previous row stand in for a missing receipt.
+    tagId=-1
+    left=-1
+    right=-1
+    extra=-1
+    depth=-1
+    flags=-1
+    packed_terms_row "$nextExprId" tagId left right extra depth flags || reject "native rewrite row read failed"
+    (( left >= 0 && right >= 0 && extra >= 0 )) || reject "invalid native row receipt"
     local tag: string = ""
     local rightText: string = ""
     local extraText: string = ""
@@ -479,6 +549,7 @@ function materialize_packed_rows(): boolean {
       9) tag=proj; rightText="$right"; extraText="$extra" ;;
       *) reject "native rewrite produced unknown node shape" ;;
     esac
+    if [[ "$packedDebug" == 1 ]]; then check_packed_structure "$nextExprId" "$tag" "$left" "$right" "$extra"; fi
     local key: string = "$tag|$left|$rightText|$extraText"
     [[ -z "${generatedNodes[$key]}" ]] || reject "native rewrite appended an existing structural key"
     if (( nodeCacheCount >= 65536 )); then
@@ -506,29 +577,34 @@ function packed_rewrite(index: number, mode: string, cutoff: number, value: numb
     resultId="$index"
     return 0
   fi
-  local nativeResult: number = 0
-  local leftFuel: number = 0
+  local nativeResult: number = -1
+  local leftFuel: number = -1
   # The host allocates no shell frames. Retain the shell guard and enforce
-  # the host’s independent hard structural traversal depth of 100.
+  # the host’s independent hard structural traversal depth of 100. The host
+  # fails on exhausted fuel or depth; reject here before reading any receipt.
   (( ${#FUNCNAME[@]} < 124 )) || reject "recursion limit exceeded"
   local ceiling: number = 100
   if [[ "$packedDeep" == 1 ]]; then
     # Explicit independent work-stack cap; ordinary shell depth and fuel guards remain.
     if [[ "$mode" == lift ]]; then
-      packed_terms_lift_deep nativeResult leftFuel "$index" "$cutoff" "$value" "$remaining" 512
+      packed_terms_lift_deep nativeResult leftFuel "$index" "$cutoff" "$value" "$remaining" 512 ||
+        reject "native structural lift failed (fuel, depth or host limit)"
     else
-      packed_terms_substitute_deep nativeResult leftFuel "$index" 0 "$value" "$remaining" 512
+      packed_terms_substitute_deep nativeResult leftFuel "$index" 0 "$value" "$remaining" 512 ||
+        reject "native structural substitute failed (fuel, depth or host limit)"
     fi
   elif [[ "$mode" == lift ]]; then
-    packed_terms_lift nativeResult leftFuel "$index" "$cutoff" "$value" "$remaining" "$ceiling"
+    packed_terms_lift nativeResult leftFuel "$index" "$cutoff" "$value" "$remaining" "$ceiling" ||
+      reject "native structural lift failed (fuel, depth or host limit)"
   else
-    packed_terms_substitute nativeResult leftFuel "$index" 0 "$value" "$remaining" "$ceiling"
+    packed_terms_substitute nativeResult leftFuel "$index" 0 "$value" "$remaining" "$ceiling" ||
+      reject "native structural substitute failed (fuel, depth or host limit)"
   fi
   (( leftFuel >= 0 && leftFuel < remaining )) || reject "invalid native fuel receipt"
   remaining="$leftFuel"
   materialize_packed_rows
-  resultId="$nativeResult"
   (( nativeResult >= 0 && nativeResult < nextExprId )) || reject "native result ID out of range"
+  resultId="$nativeResult"
 }
 
 export function lift(index: number, distance: number): boolean {
