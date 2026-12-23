@@ -13,7 +13,8 @@ import { whnf, begin_normal_cache, end_normal_cache } from "./whnf.lsh"
 import { defeq } from "./defeq.lsh"
 import { reduce_recursor } from "./recursors.lsh"
 declare -gA nameIds inferredTypes
-declare -gi inferCacheCount normalCacheEnabled remaining
+declare -gi inferCacheCount normalCacheEnabled remaining nextExprId nextLevelId
+const traceCountsDebug: string = "$LANODA_TRACE_COUNTS_DEBUG"
 
 declare -ga context signatures definitions parameters active structureConstructors structureParameters structureFields structureProofFields declarationLines
 declare -ga genericRecConstructors genericRecParams genericRecIndices genericRecMotiveOffset genericCtorFields genericCtorRecursive genericCtorHigher
@@ -1408,7 +1409,12 @@ export function verify(limit: number, verbosity: string, declarationLimit: numbe
       remaining="$totalFuel"
     fi
     if [[ "$verbosity" == trace ]]; then
-      printf 'lanoda-trace\tchecked\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$verificationPosition" "${declarationLines[verificationPosition]}" "$theoremCount" "$axiomCount" "${#kind[@]}" "${#levelKind[@]}" "$remaining"
+      # Source parsing and generated DAG append both maintain dense next-ID
+      # counters; counting all array contents at each trace row is quadratic.
+      if [[ "$traceCountsDebug" == 1 ]]; then
+        [[ "$nextExprId" == "${#kind[@]}" && "$nextLevelId" == "${#levelKind[@]}" ]] || reject "trace counters disagree with dense rows"
+      fi
+      printf 'lanoda-trace\tchecked\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$verificationPosition" "${declarationLines[verificationPosition]}" "$theoremCount" "$axiomCount" "$nextExprId" "$nextLevelId" "$remaining"
     fi
     verificationPosition=$((verificationPosition+1))
   done

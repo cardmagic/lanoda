@@ -66,7 +66,7 @@ LANODA_NATIVE=1 lucash bin/lanoda.lsh fixtures/eq_refl.ndjson
 
 The default stays pure Lucash. The native backend accelerates bounded structural
 rewrites; it does not replace proof rules or accept external proof verdicts.
-See [native arena scope and evidence](docs/native-arena-pilot.md).
+See [native arena scope and evidence](docs/native-arena-pilot.md), including the optional compact/batched host experiment.
 
 Pass one path, optionally with `--file`. Use `--verbose` for declaration names
 and `--fuel N` to limit kernel work (default 50,000, maximum 999,999).

@@ -100,3 +100,21 @@ the 93,313,601 expression records in the full compact Lean export alone would
 exceed the current cap before generated expressions or environment data. A
 future production path needs compact segmented host storage and efficient
 packed field access instead of keeping all shell term arrays as views. The native structural path uses the released Lucash 0.8.0 runtime. No proof of the Riemann Hypothesis is claimed.
+
+
+## Optional compact rows and canonical application batches
+
+A host build that includes these experimental primitives can additionally run
+with `LANODA_COMPACT=1 LANODA_BATCH_APP=1 LANODA_NATIVE=1`. The ordinary
+released 0.8.0 native path and pure default are unchanged. The compact store
+preserves exact original row fields and IDs. The batch parser accepts only
+canonical application records with sequential IDs, already-defined children
+and bounded input (256 records / 32 KiB). Other valid record shapes fall
+back to the existing typed parser. A malformed batch fails closed; debug
+mode disables batching and independently rechecks structural metadata.
+
+`scripts/test-native-parity.py --scalable --lucash /path/to/candidate`
+checks the explicit compact/batch mode against the pure reference and
+metadata-debug native checking. Trace counters reuse the existing dense
+next-ID counters, with an explicit diagnostic cross-check against array
+lengths. No proof rule, assumption whitelist, or fuel ceiling changes.

@@ -1,13 +1,19 @@
 # typed: strong
 const parserPackedNative: string = "$LANODA_NATIVE"
+const parserFastApp: string = "$LANODA_FAST_APP"
+const parserBatchApp: string = "$LANODA_BATCH_APP"
+const parserPackedDebug: string = "$LANODA_PACKED_DEBUG"
+# Exact canonical JSON application record ONLY, otherwise the typed JSON parser runs.
+const appRecordPattern: string = '^\{"app":\{"arg":(0|[1-9][0-9]{0,7}),"fn":(0|[1-9][0-9]{0,7})\},"ie":(0|[1-9][0-9]{0,7})\}$'
 import { reject } from "./errors.lsh"
+import "./packed-terms.d.lsh"
 import { note_free_depth, note_expr_params, note_packed_source, reset_packed_terms } from "./expr.lsh"
 import { note_level_params } from "./levels.lsh"
 import { check_dag_order, valid_header, valid_projection, has_declarations } from "./guards.lsh"
 
 declare -ga names levelKind levelLeft levelRight levelHasParams kind first second third freeDepth exprHasParams declarations declarationLines
 declare -gA nameIds generatedNodes rewriteResults normalResults generatedLevels levelEqualities conversionResults inferredTypes
-declare -gi lineNumber nextExprId nodeCacheCount rewriteCacheCount normalCacheEnabled normalCacheCount conversionCacheCount nextLevelId levelCacheCount levelEqualityCount certifiedNatBle certifiedNatAdd certifiedNatMul certifiedNatPow inferCacheCount
+declare -gi fastAppCount lineNumber nextExprId nodeCacheCount rewriteCacheCount normalCacheEnabled normalCacheCount conversionCacheCount nextLevelId levelCacheCount levelEqualityCount certifiedNatBle certifiedNatAdd certifiedNatMul certifiedNatPow inferCacheCount
 
 function invalid(reason: string): boolean {
   reject "line $lineNumber: $reason"
@@ -124,6 +130,32 @@ function read_expression(index: string, tag: string, payload: string): boolean {
     reference "${fields[value]}" "$index"
     third[index]="${fields[value]}"
   fi
+}
+
+# The raw-record fast path is restricted to the exact three canonical decimal
+# captures above. It checks the same sequential ID and two prior references as
+# read_expression, derives the same metadata and never elides verification.
+function read_fast_application(index: string, left: number, right: number): boolean {
+  [[ "$index" == "$nextExprId" ]] || invalid "nonsequential expression index"
+  reference "$left" "$index"
+  reference "$right" "$index"
+  kind[index]=app
+  first[index]="$left"
+  second[index]="$right"
+  nextExprId=$((index+1))
+  if [[ "$parserPackedNative" == 1 ]]; then
+    note_packed_source "$index"
+  else
+    note_free_depth "$index"
+    note_expr_params "$index"
+  fi
+}
+
+# Native batching accepts only the canonical grammar, checks each exact
+# sequential ID and prior child, derives native metadata, and publishes the
+# corresponding shell expression fields. Normal parsing remains the fallback.
+function flush_application_batch(batch: string): boolean {
+  packed_terms_append_app_batch kind first second freeDepth exprHasParams nextExprId 5 "$nextExprId" "$batch"
 }
 
 function group_references(entries: Record<string, unknown>[]): boolean {
@@ -255,14 +287,42 @@ export function parse_export(path: string): boolean {
   declarations=()
   declarationLines=()
   lineNumber=0
+  fastAppCount=0
   local line: string = ""
+  local batch: string = ""
+  local batchRows: number = 0
+  local batchMode: boolean = false
+  if [[ "$parserBatchApp" == 1 && "$parserPackedNative" == 1 && "$parserPackedDebug" != 1 ]]; then
+    batchMode=true
+  fi
   while IFS= read -r line || [[ -n "$line" ]]; do
     (( ++lineNumber ))
     if (( lineNumber == 1 )); then
       header "$line"
+    elif [[ ( "$batchMode" == true || "$parserFastApp" == 1 ) && "$line" =~ $appRecordPattern ]]; then
+      (( ++fastAppCount ))
+      if [[ "$batchMode" == true ]]; then
+        batch+="$line"$'\n'
+        (( ++batchRows ))
+        if (( batchRows == 256 )); then
+          flush_application_batch "$batch"
+          batch=""
+          batchRows=0
+        fi
+      else
+        read_fast_application "${BASH_REMATCH[3]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[1]}"
+      fi
     else
+      if (( batchRows > 0 )); then
+        flush_application_batch "$batch"
+        batch=""
+        batchRows=0
+      fi
       read_record "$line"
     fi
   done < "$path" || reject "read failed"
+  if (( batchRows > 0 )); then
+    flush_application_batch "$batch"
+  fi
   has_declarations "$lineNumber" "${#declarations[@]}" || reject "no declarations"
 }
