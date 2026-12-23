@@ -75,6 +75,26 @@ jobs:
           python3 scripts/test-probe-export.py
           python3 scripts/test-prelude-gate.py
           python3 scripts/test-compare-pinned-exports.py
+      - name: Test released native arena against pure checker
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          native="$RUNNER_TEMP/native-080"
+          mkdir "$native"
+          archive="lucash-$TARGET.tar.gz"
+          case "$TARGET" in
+            x86_64-unknown-linux-gnu) hash=cd224f538d387dc879f7bb1b88335327db73b8104070ee21ffff99f7964492b3 ;;
+            aarch64-apple-darwin) hash=e209eec888bfa58309698ad71871fb907364d9329182a716dbf1e07eeae725c1 ;;
+            *) exit 1 ;;
+          esac
+          gh release download v0.8.0 --repo lucash-org/lucash -p "$archive" --dir "$native"
+          printf '%s  %s\n' "$hash" "$native/$archive" | shasum -a 256 -c -
+          tar -xzf "$native/$archive" -C "$native"
+          "$native/lucash" --version
+          args=()
+          if [[ "$VERSION" == v0.6.0 ]]; then args=(--baseline-lucash "$RUNNER_TEMP/tools/lucash"); fi
+          python3 scripts/test-native-parity.py --lucash "$native/lucash" "${args[@]}"
       - name: Test optional packed arena experiment
         if: runner.os == 'Linux'
         run: |

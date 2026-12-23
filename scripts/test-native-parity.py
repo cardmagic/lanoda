@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Differential for an explicitly opt-in generic packed-term host.
 
-Run only with Lucash that provides the experimental native primitives.
+Run with the released Lucash 0.8.0 native primitives.
 The default proof verifier remains the pure Lucash implementation.
 """
 import argparse
@@ -68,7 +68,10 @@ def main():
     accepted = ["eq_refl.ndjson", "nat.ndjson", "composition.ndjson", "rec-natInduction.ndjson",
                 "rec-eqRecRefl.ndjson", "proj-finValue.ndjson", "proj-dependentTypeProjection.ndjson",
                 "family-natLeElimination.ndjson",
-                "large-nat-comparison.ndjson", "large-nat-arithmetic.ndjson"]
+                "large-nat-comparison.ndjson", "large-nat-arithmetic.ndjson",
+                "higher-order-accessibilityChildRec.ndjson", "higher-order-dependentHigherOrderRec.ndjson",
+                "higher-order-mixedHigherOrderRec.ndjson", "function-eta-funext.ndjson",
+                "function-eta-etaDependent.ndjson", "function-eta-etaNested.ndjson"]
     for name in accepted:
         compare(args.lucash, fixtures / name, 999999, 0)
     rejected = [("broken.ndjson", b"unbound variable"), ("axiom.ndjson", b"axiom"),

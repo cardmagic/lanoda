@@ -1,9 +1,7 @@
 # Experimental native structural arena
 
 The default Lanoda verifier still uses its pure Lucash implementation and
-works on Lucash 0.6.0 or later. This local prototype's native path is explicit
-opt-in: set `LANODA_NATIVE=1` with a Lucash build that provides the experimental
-packed-term host commands. Older Lucash rejects the opt-in clearly instead of
+works on Lucash 0.6.0 or later. The native path is explicit opt-in: set `LANODA_NATIVE=1` with Lucash 0.8.0 or newer, which ships the experimental `std:terms` native arena and its packed-term commands. Older Lucash rejects the opt-in clearly instead of
 silently accepting a proof or silently falling back. The pure default does not
 require any new runtime or external extension package.
 
@@ -27,10 +25,10 @@ recomputes every structural metadata row in shell and rejects a discrepancy.
 
 ## Test reproducibly
 
-With a supporting Lucash build and ordinary offline package installation:
+With Lucash 0.8.0 and ordinary offline package installation:
 
 ```sh
-python3 scripts/test-native-parity.py --lucash /path/to/native/lucash \
+python3 scripts/test-native-parity.py --lucash /path/to/lucash-0.8.0 \
   --baseline-lucash /path/to/lucash-0.6.0
 ```
 
@@ -40,8 +38,7 @@ forged axiom, malformed projection, unbound term, unsupported axiom, insufficien
 fuel and explicit missing-runtime error on older Lucash. A separate warmed
 40-level term rewrite through 90 shell frames reproduces the former shared
 ceiling rejection and compares exact ID and fuel in all three modes; a
-130-frame shell call must still reject in all modes. It is opt-in because
-published Lucash does not expose the prototype commands yet. Default
+130-frame shell call must still reject in all modes. It is opt-in because this backend is experimental and the pure checker remains the independent reference. Default
 `lucash scripts/self-check.lsh` continues to test the pure checker on the
 existing minimum runtime. Both paths use the same checker budgets and input.
 
@@ -73,12 +70,33 @@ combined-checker experiment under an unchanged total 5,000,000 fuel /
 mathematical proof, nor an assertion of full-export scale. Maximum RSS was
 325,648,384 bytes; elapsed timing is absolute, not a controlled comparison.
 
+## Released Lucash 0.8.0 integration
+
+On the merged kernel and performance changes, both modes of the released
+Lucash 0.8.0 binary checked the same exact 25,982-record compact export prefix
+(input SHA-256 `b09865f8208551b8bd161bd1de507b25c358d12f9a8ca04823d0d9ce66332b0e`),
+under the same total 5,000,000 and per-declaration 999,999 fuel caps. Both
+returned 177 verified dependency theorems, two validated standard axioms,
+209,540 expressions, 1,169 levels and 1,442,235 used fuel. The complete
+trace was byte-identical to the previous reference (hash above).
+
+| Mode | Wall seconds | User CPU seconds | Peak RSS bytes |
+| --- | ---: | ---: | ---: |
+| Pure | 801.00 | 795.12 | 151,257,088 |
+| Native | 337.57 | 333.06 | 216,514,560 |
+
+The observed speedup is about 2.37× in elapsed time and 2.37× in user CPU;
+the native run overlapped the integration test suite, so these are one-run
+measurements, not a universal speed guarantee. Native retains duplicate shell
+views and used more memory. The default 0.6.0 reference passed 214 tests,
+27 verified guard postconditions, and all 33 diagnostic tests. All 22
+fixture/budget cases passed in pure, native and metadata-debug native modes,
+plus independent shell/native depth guards and old-runtime rejection.
+
 This is a bounded prototype, not full-export support. The native term arena
 is limited here to 2,000,000 rows; the supporting generic runtime also imposes
 a 2 GiB native / 64 MiB 32-bit allocation cap. A seven-word row uses 28 bytes;
 the 93,313,601 expression records in the full compact Lean export alone would
 exceed the current cap before generated expressions or environment data. A
 future production path needs compact segmented host storage and efficient
-packed field access instead of keeping all shell term arrays as views. The
-native structural path requires a separately reviewed and released Lucash
-runtime before it can ship. No proof of the Riemann Hypothesis is claimed.
+packed field access instead of keeping all shell term arrays as views. The native structural path uses the released Lucash 0.8.0 runtime. No proof of the Riemann Hypothesis is claimed.
