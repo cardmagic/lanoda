@@ -31,9 +31,11 @@ function check_lifted_chain(index: number, length: number): boolean {
 }
 
 # Scenarios: warm (default), shell-limit, fuel-limit, or depth N.
-var scenario: string = "$1"
-var requested: string = "$2"
-[[ -n "$scenario" ]] || scenario=warm
+var scenario: string = "warm"
+var requested: string = "40"
+if (( $# >= 1 )); then scenario="${1}"; fi
+if (( $# >= 2 )); then requested="${2}"; fi
+[[ -n "$scenario" ]] || scenario="warm"
 [[ -n "$requested" ]] || requested=40
 case "$scenario" in
   warm|shell-limit|fuel-limit|depth) ;;

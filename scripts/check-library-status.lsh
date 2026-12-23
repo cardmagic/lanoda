@@ -1,6 +1,7 @@
 # typed: strong
 import { lanoda } from "../mod.lsh"
-const fuel: number = "$1"
-var fixture: string = "$2"
-[[ -n "$fixture" ]] || fixture="fixtures/composition.ndjson"
+var fuel: string = ""
+fuel="${1}"
+var fixture: string = "fixtures/composition.ndjson"
+if (( $# >= 2 )); then fixture="${2}"; fi
 lanoda "$fixture" "$fuel" || exit "$?"
