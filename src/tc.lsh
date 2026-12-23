@@ -1121,6 +1121,20 @@ function verify_inductive(payload: string): boolean {
         structureConstructors[identifier]="${ctor[name]}"
         structureParameters[identifier]=2
         structureFields[identifier]=1
+      elif [[ "${names[identifier]}" == Nonempty ]]; then
+        local ctor: Record<string, unknown> = "${constructors[0]}"
+        genericCtorFields[${ctor[name]}]=1
+        genericCtorRecursive[${ctor[name]}]=""
+        # The validated constructor has one field of Sort u, which may be
+        # data. Nonempty can eliminate only to Prop, never arbitrary Sort.
+        # Synthesize its exact zero-IH recursor from the pinned signatures.
+        local recursors: Record<string, unknown>[] = "${group[recs]}"
+        for recMember in "${recursors[@]}"; do
+          local recEntry: Record<string, unknown> = "$recMember"
+          if [[ "${names[${recEntry[name]}]}" == Nonempty.rec ]]; then
+            register_generic_rec "$recMember" "$identifier" 1 0 0 "${ctor[name]}"
+          fi
+        done
       elif [[ "${names[identifier]}" == And || "${names[identifier]}" == Iff ]]; then
         local ctor: Record<string, unknown> = "${constructors[0]}"
         structureConstructors[identifier]="${ctor[name]}"
