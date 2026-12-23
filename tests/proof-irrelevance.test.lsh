@@ -1,7 +1,7 @@
 # typed: strong
 import { it, expect, run } from "gh:lucash-org/lest@^0"
 import { parse_export } from "../src/parser.lsh"
-import { verify } from "../src/tc.lsh"
+import { verify, infer } from "../src/tc.lsh"
 
 declare -gi proofComparisonDisabled proofRecheckDepth
 
@@ -92,12 +92,37 @@ it "checks the actual nested boundary even after shallow statement inference war
   local proofRecheckDepth: number = 2
   verify 50000 quiet
   expect "$proofRecheckDepth" to-be 2
+  local prelude: string = "$(mktemp)"
+  # Keep every expression, but only verify Eq and rfl declarations; inspect
+  # the final statement separately before testing its complete proof.
+  sed '$d' fixtures/proof-nestedRecheck.ndjson > "$prelude"
   proofRecheckDepth=3
+  parse_export "$prelude"
+  verify 50000 quiet
+  run -0 { infer 96 0 }
   parse_export fixtures/proof-nestedRecheck.ndjson
   run -1 { verify 50000 quiet }
-  expect "$stderr" to-contain "type mismatch"
+  expect "$stderr" to-contain "type mismatch at expression 70 (expected 137)"
   proofRecheckDepth=4
-  parse_export fixtures/proof-nestedRecheck.ndjson
-  run -1 { verify 50000 quiet }
+  parse_export "$prelude"
+  verify 50000 quiet
+  run -1 { infer 96 0 }
   expect "$stderr" to-contain "type mismatch"
+  rm -f "$prelude"
+done
+
+# The original dependent proof pattern, now with a function-eta or a typed
+# equality-recursion conversion required to infer the proof-valued argument.
+it "rechecks proof applications whose dependent argument requires function eta" do
+  run -0 { lucash bin/lanoda.lsh fixtures/proof-nestedEtaProof.ndjson }
+  expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  run -1 { lucash bin/lanoda.lsh fixtures/proof-nestedEtaDataWrong.ndjson }
+  expect "$stderr" to-contain "type mismatch at expression 132 (expected 93)"
+done
+
+it "rechecks proof applications whose dependent argument requires equality transport" do
+  run -0 { lucash bin/lanoda.lsh fixtures/proof-nestedTransportProof.ndjson }
+  expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  run -1 { lucash bin/lanoda.lsh fixtures/proof-nestedTransportDataWrong.ndjson }
+  expect "$stderr" to-contain "type mismatch at expression 172 (expected 113)"
 done

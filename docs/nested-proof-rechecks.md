@@ -46,6 +46,8 @@ made the depth-3 case incorrectly pass, so the regression specifically
 catches bypassing that boundary with a shallower cached success. The tests
 also confirm restoration of the dynamic nesting counter.
 
+Two further synthetic fixture pairs exercise conversions inside proof re-inference, not just at the statement. The eta case uses a proof of `F (fun a => f a)` as an argument to a function expecting `F f`; the transport case uses a proof of `F (Eq.rec (motive := fun _ _ => α) a h)` as an argument expecting `F a` for `h : a = a`. Each positive concludes equality of proofs of `q : Prop`; each negative changes `q` to `Type` and supplies the same insufficient `rfl` for an arbitrary data equality. Both positives pass and the negatives fail at the final value. Disabling eta and equality-recursion conversion only during nested re-inference in a disposable mutation rejects both valid proofs. The depth test also separately infers the original theorem statement against the verified Eq/rfl prelude, confirming it passes at depth 3 but fails at depth 4.
+
 ## Real export evidence
 
 The compact export's 99,848-record prefix previously stopped at source
