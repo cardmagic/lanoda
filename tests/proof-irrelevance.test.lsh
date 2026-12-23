@@ -79,9 +79,25 @@ it "checks nested proof irrelevance without assuming distinct dependent proposit
   expect "$proofRecheckDepth" to-be 0
 done
 
-it "rejects rather than assuming equality at the nested-proof strict base case" do
+it "does not identify data in a well-typed dependent equality statement" do
+  run -0 { lucash bin/lanoda.lsh fixtures/proof-nestedRecheckDataValid.ndjson }
+  expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  run -1 { lucash bin/lanoda.lsh fixtures/proof-nestedRecheckDataWrong.ndjson }
+  # The checker passed the statement, but the final value's lambda is ill-typed.
+  expect "$stderr" to-contain "type mismatch at expression 98 (expected 97)"
+done
+
+it "checks the actual nested boundary even after shallow statement inference warmed the cache" do
   parse_export fixtures/proof-nestedRecheck.ndjson
-  local proofRecheckDepth: number = 4
+  local proofRecheckDepth: number = 2
+  verify 50000 quiet
+  expect "$proofRecheckDepth" to-be 2
+  proofRecheckDepth=3
+  parse_export fixtures/proof-nestedRecheck.ndjson
+  run -1 { verify 50000 quiet }
+  expect "$stderr" to-contain "type mismatch"
+  proofRecheckDepth=4
+  parse_export fixtures/proof-nestedRecheck.ndjson
   run -1 { verify 50000 quiet }
   expect "$stderr" to-contain "type mismatch"
 done

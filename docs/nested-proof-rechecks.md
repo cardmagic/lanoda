@@ -29,8 +29,22 @@ theorem nestedProofCheck (p : Prop) (h1 h2 : p)
 
 The negative fixture changes only the domain of `x` to `G h2`, a distinct
 proposition. The old checker rejected both; this checker accepts the positive
-and rejects the negative. Tests also exercise the strict base case and
-restore the nesting counter after a successful check.
+and rejects the negative. A second fixture pair changes `q` from `Prop` to
+`Type` and uses `Eq` at the corresponding universe. Both statements type
+check; the positive control compares `k x` with itself, while the negative
+compares it with arbitrary data `y`. The latter is rejected at the final
+value's lambda, after successful statement inference, rather than because of
+an ill-formed application. The verifier must not apply proof irrelevance to
+data merely because the argument to `k` is a proof.
+
+Tests enter the valid original fixture with recheck depth 2 (accept), depth
+3 (reject during nested re-inference, after the shallower statement has
+populated the inference cache), and depth 4 (strict base, reject). This
+exercises the recursive depth boundary rather than merely starting at the
+cap. In a disposable mutation check, removing the cache-depth discriminator
+made the depth-3 case incorrectly pass, so the regression specifically
+catches bypassing that boundary with a shallower cached success. The tests
+also confirm restoration of the dynamic nesting counter.
 
 ## Real export evidence
 
