@@ -3,7 +3,7 @@ import { it, expect, run } from "gh:lucash-org/lest@^0"
 import { parse_export } from "../src/parser.lsh"
 import { verify } from "../src/tc.lsh"
 
-declare -gi proofComparisonDisabled
+declare -gi proofComparisonDisabled proofRecheckDepth
 
 it "checks two different proofs of one proposition including proof functions under binders" do
   for fixture in proofIrrel proofFamilyIrrel distinctProofDomainControl; do
@@ -61,4 +61,27 @@ it "restores the dynamic strict-recheck guard after successful proof comparisons
   parse_export fixtures/proof-changeProofIndex.ndjson
   verify 50000 quiet
   expect "$proofComparisonDisabled" to-be 0
+done
+
+# Synthetic, with the genuine Eq Prelude from proof-proofIrrel.ndjson:
+# (p : Prop) (h1 h2 : p) (F G : p → Prop) (x : F h2)
+# (q : Prop) (k : F h1 → q) (y : q) : k x = y := rfl
+# Re-inferring k x requires converting F h2 to F h1 by proof irrelevance.
+# The negative fixture changes only x's domain to G h2.
+it "checks nested proof irrelevance without assuming distinct dependent propositions are equal" do
+  run -0 { lucash bin/lanoda.lsh fixtures/proof-nestedRecheck.ndjson }
+  expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"
+  run -1 { lucash bin/lanoda.lsh fixtures/proof-nestedRecheckWrongDomain.ndjson }
+  expect "$stderr" to-contain "type mismatch"
+  parse_export fixtures/proof-nestedRecheck.ndjson
+  verify 50000 quiet
+  expect "$proofComparisonDisabled" to-be 0
+  expect "$proofRecheckDepth" to-be 0
+done
+
+it "rejects rather than assuming equality at the nested-proof strict base case" do
+  parse_export fixtures/proof-nestedRecheck.ndjson
+  local proofRecheckDepth: number = 4
+  run -1 { verify 50000 quiet }
+  expect "$stderr" to-contain "type mismatch"
 done

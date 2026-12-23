@@ -58,15 +58,20 @@ function infer_sort(index: number, depth: number): boolean {
 # Ordinary structural conversion remains the fast path. Proof irrelevance
 # is only available in check_value, after inference of the actual term and
 # with an expected type from an independently checked signature/context.
-# Rechecking a candidate proof uses strict conversion, so that inference
-# cannot recursively assume the proof equality it is trying to establish.
-declare -gi proofComparisonDisabled=0
+# Proof re-inference may itself need checked conversion of proof fields.
+# Bound nested proof rechecks as a descending derivation budget: the base
+# case uses strict conversion, and no in-progress judgement is ever accepted.
+# Each successful step independently infers both proofs and checks that their
+# propositions are strictly convertible and inhabit Prop.
+declare -gi proofComparisonDisabled=0 proofRecheckDepth=0
+const maxProofRecheckDepth: number = 4
 
 function same_checked_proposition(leftProof: number, rightProof: number, comparisonDepth: number): boolean {
   case "${kind[leftProof]}:${kind[rightProof]}" in
     sort:*|*:sort|forallE:*|*:forallE|natVal:*|*:natVal|strVal:*|*:strVal) return 1 ;;
   esac
-  local proofComparisonDisabled: number = 1
+  (( proofRecheckDepth < maxProofRecheckDepth )) || return 1
+  local proofRecheckDepth: number = "$((proofRecheckDepth+1))"
   infer "$leftProof" "$comparisonDepth"
   local leftProposition: number = "$resultId"
   infer "$rightProof" "$comparisonDepth"
@@ -190,7 +195,7 @@ function checked_function_eta(lambdaTerm: number, neutralTerm: number, compariso
 # meaning. Entries at or beyond comparisonDepth are disposable scratch.
 function checked_defeq(leftTerm: number, rightTerm: number, comparisonDepth: number): boolean {
   defeq "$leftTerm" "$rightTerm" && return 0
-  (( proofComparisonDisabled == 0 )) || return 1
+  (( proofComparisonDisabled == 0 && proofRecheckDepth < maxProofRecheckDepth )) || return 1
   spend
   checked_whnf "$leftTerm" "$comparisonDepth"
   local checkedLeft: number = "$resultId"
@@ -290,6 +295,10 @@ export function infer(index: number, depth: number): boolean {
         elif (( depth <= 12 )); then
           local exactContext: string = "${context[*]:0:depth}"
           inferenceKey="$index|$proofComparisonDisabled|$depth|$exactContext"
+          if (( ${#inferenceKey} > 128 )); then inferenceKey=""; fi
+        fi
+        if [[ -n "$inferenceKey" && "$proofRecheckDepth" != 0 ]]; then
+          inferenceKey+="|$proofRecheckDepth"
           if (( ${#inferenceKey} > 128 )); then inferenceKey=""; fi
         fi
         if [[ -n "$inferenceKey" ]]; then

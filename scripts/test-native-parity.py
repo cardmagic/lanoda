@@ -71,12 +71,14 @@ def main():
                 "large-nat-comparison.ndjson", "large-nat-arithmetic.ndjson",
                 "higher-order-accessibilityChildRec.ndjson", "higher-order-dependentHigherOrderRec.ndjson",
                 "higher-order-mixedHigherOrderRec.ndjson", "function-eta-funext.ndjson",
-                "function-eta-etaDependent.ndjson", "function-eta-etaNested.ndjson"]
+                "function-eta-etaDependent.ndjson", "function-eta-etaNested.ndjson",
+                "proof-nestedRecheck.ndjson"]
     for name in accepted:
         compare(args.lucash, fixtures / name, 999999, 0)
     rejected = [("broken.ndjson", b"unbound variable"), ("axiom.ndjson", b"axiom"),
                 ("forged-propext.ndjson", b"axiom"),
-                ("nested-nestedElimination.ndjson", b"unsupported nested recursor")]
+                ("nested-nestedElimination.ndjson", b"unsupported nested recursor"),
+                ("proof-nestedRecheckWrongDomain.ndjson", b"type mismatch")]
     for name, error in rejected:
         compare(args.lucash, fixtures / name, 999999, 1, error)
     compare(args.lucash, fixtures / "eq_refl.ndjson", 1, 1, b"fuel exhausted")
