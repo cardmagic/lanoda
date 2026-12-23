@@ -118,3 +118,22 @@ checks the explicit compact/batch mode against the pure reference and
 metadata-debug native checking. Trace counters reuse the existing dense
 next-ID counters, with an explicit diagnostic cross-check against array
 lengths. No proof rule, assumption whitelist, or fuel ceiling changes.
+
+
+## Experimental explicit structural and inference work stacks
+
+A host supporting the iterative term operations can be selected with
+`LANODA_NATIVE=1 LANODA_DEEP_STRUCTURAL=1 LANODA_ITERATIVE_INFER=1`.
+Both switches are opt-in. The old recursive paths, 100-level native
+traversal limit, shell call-frame guard, and fuel limits remain the defaults.
+The deep paths use bounded explicit work stacks (at most 512 structural
+or inference frames); each visited expression still pays the same fuel,
+with the same child order and completed memoization. All type, conversion,
+binder, recursor and axiom checks remain in the checker.
+
+The previously rejected 3,889-record diagnostic dependency slice of a genuine
+List.Sublist definition passed both the pure and native iterative paths with
+identical traces (25 declaration records, four dependency theorems, zero
+axiom assumptions; 243,976 fuel). Changing the final declaration's value
+to its type was rejected by both. This is evidence for that isolated
+definition, not verification of the full proof export.

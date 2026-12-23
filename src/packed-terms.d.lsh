@@ -10,3 +10,5 @@ command packed_terms_refresh(): boolean
 command packed_terms_counts(node_count: string, rewrite_count: string, node_epoch: string, rewrite_epoch: string): boolean
 command packed_terms_external_rewrite(new_key: number): boolean
 command packed_terms_append_app_batch(kind: string, first: string, second: string, depth: string, flags: string, next: string, tag: number, start: number, batch: string): boolean
+command packed_terms_lift_deep(output: string, balance: string, id: number, cutoff: number, value: number, fuel: number, limit: number): boolean
+command packed_terms_substitute_deep(output: string, balance: string, id: number, cutoff: number, value: number, fuel: number, limit: number): boolean

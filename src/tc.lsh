@@ -285,7 +285,10 @@ function string_literal_type(): boolean {
 # and scratch entries at or beyond depth do not participate in the key.
 # Strict rechecks are separate. Cache only completed successes, charge every
 # lookup, and bound open keys to modest depth and length.
+const iterativeInference: string = "$LANODA_ITERATIVE_INFER"
+
 export function infer(index: number, depth: number): boolean {
+  if [[ "$iterativeInference" == 1 ]]; then infer_iterative "$index" "$depth"; return; fi
   spend
   local inferenceKey: string = ""
   if (( normalCacheEnabled == 1 )); then
@@ -369,6 +372,132 @@ export function infer(index: number, depth: number): boolean {
       inferredTypes[$inferenceKey]="$resultId"
     fi
   fi
+  return 0
+}
+
+# Experimental bounded explicit continuation stack; each entered expression
+# pays the same fuel and checks the same domain, context and conversion.
+function infer_iterative(root: number, initialDepth: number): boolean {
+  local -a inferIds inferDepths inferStates inferKeys inferSaved
+  local top: number = 0
+  inferIds[0]="$root"
+  inferDepths[0]="$initialDepth"
+  inferStates[0]=enter
+  while (( top >= 0 )); do
+    (( top < 512 )) || reject "inference work stack limit exceeded"
+    local index: number = "${inferIds[top]}"
+    local depth: number = "${inferDepths[top]}"
+    local left: string = "${first[index]}"
+    local right: string = "${second[index]}"
+    local tag: string = "${kind[index]}"
+    local child: number = 0
+    local childDepth: number = "$depth"
+    local complete: number = 0
+    case "${inferStates[top]}" in
+      enter)
+        spend
+        local key: string = ""
+        if (( normalCacheEnabled == 1 )); then
+          case "$tag" in
+            app|lam|forallE|letE|proj)
+              if [[ "${freeDepth[index]:--1}" == 0 ]]; then
+                key="$index|$proofComparisonDisabled"
+              elif (( depth <= 12 )); then
+                local exactContext: string = "${context[*]:0:depth}"
+                key="$index|$proofComparisonDisabled|$depth|$exactContext"
+                if (( ${#key} > 128 )); then key=""; fi
+              fi
+              if [[ -n "$key" && "$proofRecheckDepth" != 0 ]]; then
+                key+="|$proofRecheckDepth"
+                if (( ${#key} > 128 )); then key=""; fi
+              fi
+              if [[ -n "$key" && -n "${inferredTypes[$key]}" ]]; then
+                resultId="${inferredTypes[$key]}"
+                top=$((top-1)); continue
+              fi
+              ;;
+          esac
+        fi
+        inferKeys[top]="$key"
+        case "$tag" in
+          bvar)
+            local position: number = "$((depth-left-1))"
+            in_context "$left" "$depth" "$position" || reject "unbound variable $left at expression $index"
+            lift "${context[position]}" "$((left+1))"
+            complete=1 ;;
+          sort) scope_level "$left"; level succ "$left"; node sort "$resultId"; complete=1 ;;
+          const) constant_type "$left" "$right"; complete=1 ;;
+          strVal) string_literal_type; complete=1 ;;
+          natVal)
+            (( naturalName > 0 )) || reject "missing Nat declaration"
+            node const "$naturalName"; complete=1 ;;
+          proj) infer_projection "$left" "$right" "$depth" "$index" "${third[index]}"; complete=1 ;;
+          app) inferStates[top]=function; child="$left" ;;
+          lam|forallE|letE) inferStates[top]=domain; child="$left" ;;
+          *) reject "unknown expression $index" ;;
+        esac
+        ;;
+      function)
+        whnf "$resultId"
+        [[ "${kind[resultId]}" == forallE ]] || reject "application of a non-function at $index"
+        inferSaved[top]="$resultId"
+        inferStates[top]=argument
+        child="$right"
+        ;;
+      argument)
+        local functionType: number = "${inferSaved[top]}"
+        checked_defeq "$resultId" "${first[functionType]}" "$depth" || reject "type mismatch at expression $right (expected ${first[functionType]})"
+        substitute "${second[functionType]}" "$right"
+        complete=1
+        ;;
+      domain)
+        whnf "$resultId"
+        [[ "${kind[resultId]}" == sort ]] || reject "expected a type at expression $left"
+        inferSaved[top]="${first[resultId]}"
+        if [[ "$tag" == letE ]]; then
+          inferStates[top]=letValue
+          child="${third[index]}"
+        else
+          context[depth]="$left"
+          inferStates[top]=body
+          child="$right"
+          childDepth=$((depth+1))
+        fi
+        ;;
+      body)
+        if [[ "$tag" == lam ]]; then node forallE "$left" "$resultId"; else
+          whnf "$resultId"
+          [[ "${kind[resultId]}" == sort ]] || reject "expected a type at expression $right"
+          level imax "${inferSaved[top]}" "${first[resultId]}"
+          node sort "$resultId"
+        fi
+        complete=1
+        ;;
+      letValue)
+        checked_defeq "$resultId" "$left" "$depth" || reject "type mismatch at expression ${third[index]} (expected $left)"
+        substitute "$right" "${third[index]}"
+        inferStates[top]=letBody
+        child="$resultId"
+        ;;
+      letBody) complete=1 ;;
+      *) reject "invalid inference work frame" ;;
+    esac
+    if (( complete == 1 )); then
+      local finishedKey: string = "${inferKeys[top]}"
+      if [[ -n "$finishedKey" ]] && (( inferCacheCount < 16384 )); then
+        if [[ -z "${inferredTypes[$finishedKey]}" ]]; then
+          inferCacheCount=$((inferCacheCount+1))
+          inferredTypes[$finishedKey]="$resultId"
+        fi
+      fi
+      top=$((top-1))
+    else
+      top=$((top+1))
+      inferIds[top]="$child"
+      inferDepths[top]="$childDepth"
+      inferStates[top]=enter
+    fi
+  done
   return 0
 }
 

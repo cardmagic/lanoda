@@ -13,6 +13,7 @@ declare -gi resultId nextExprId nodeCacheCount rewriteCacheCount remaining packe
 const packedDebug: string = "$LANODA_PACKED_DEBUG"
 const packedNative: string = "$LANODA_NATIVE"
 const packedCompact: string = "$LANODA_COMPACT"
+const packedDeep: string = "$LANODA_DEEP_STRUCTURAL"
 
 # Required enclosing binder depth, computed only from validated DAG children.
 # A subtree with freeDepth <= cutoff cannot be changed by a lift/substitution
@@ -362,6 +363,97 @@ function rewrite(index: number, operation: string, cutoff: number, value: string
   remember_rewrite "$rewriteKey"
 }
 
+# Independent iterative reference for explicit deep structural mode. Each
+# entered expression pays spend; child order, pure memoization and node reuse
+# are the same as the recursive reference. No proof checking rule changes.
+function rewrite_iterative(root: number, operation: string, initialCutoff: number, value: string, arguments: string): boolean {
+  local -a ids cutoffs states lefts extras keys
+  local top: number = 0
+  ids[0]="$root"
+  cutoffs[0]="$initialCutoff"
+  states[0]=enter
+  while (( top >= 0 )); do
+    (( top < 512 )) || reject "structural work stack limit exceeded"
+    local index: number = "${ids[top]}"
+    local cutoff: number = "${cutoffs[top]}"
+    local tag: string = "${kind[index]}"
+    local child: number = 0
+    local childCutoff: number = "$cutoff"
+    case "${states[top]}" in
+      enter)
+        spend
+        resultId="$index"
+        if [[ "$operation" == instantiate ]]; then
+          if [[ "${exprHasParams[index]:-1}" == 0 ]]; then top=$((top-1)); continue; fi
+        else
+          local neededDepth: number = "${freeDepth[index]:--1}"
+          if (( neededDepth >= 0 && neededDepth <= cutoff )); then top=$((top-1)); continue; fi
+        fi
+        case "$tag" in
+          natVal|strVal) top=$((top-1)); continue ;;
+          sort|const)
+            if [[ "$operation" == instantiate ]]; then specialize "$index" "$value" "$arguments"; fi
+            top=$((top-1)); continue ;;
+          bvar)
+            if [[ "$operation" != instantiate ]]; then rewrite_variable "$index" "$operation" "$cutoff" "$value"; fi
+            top=$((top-1)); continue ;;
+          app|lam|forallE|letE|proj) ;;
+          *) reject "unknown expression $index" ;;
+        esac
+        local key: string = "$index|$operation|$cutoff|$value|$arguments"
+        if (( ${#key} <= 128 )); then
+          local cached: string = "${rewriteResults[$key]}"
+          if [[ -n "$cached" && -n "${kind[cached]}" ]]; then
+            resultId="$cached"
+            top=$((top-1)); continue
+          fi
+        fi
+        keys[top]="$key"
+        states[top]=left
+        child="${first[index]}"
+        ;;
+      left)
+        lefts[top]="$resultId"
+        if [[ "$tag" == proj ]]; then
+          if [[ "$resultId" == "${first[index]}" ]]; then resultId="$index"; else node proj "$resultId" "${second[index]}" "${third[index]}"; fi
+          remember_rewrite "${keys[top]}"
+          top=$((top-1)); continue
+        fi
+        extras[top]=""
+        if [[ "$tag" == letE ]]; then
+          states[top]=extra
+          child="${third[index]}"
+        else
+          states[top]=right
+          child="${second[index]}"
+          [[ "$tag" == app ]] || childCutoff=$((cutoff+1))
+        fi
+        ;;
+      extra)
+        extras[top]="$resultId"
+        states[top]=right
+        child="${second[index]}"
+        childCutoff=$((cutoff+1))
+        ;;
+      right)
+        if [[ "${lefts[top]}" == "${first[index]}" && "$resultId" == "${second[index]}" && "${extras[top]}" == "${third[index]}" ]]; then
+          resultId="$index"
+        else
+          node "$tag" "${lefts[top]}" "$resultId" "${extras[top]}"
+        fi
+        remember_rewrite "${keys[top]}"
+        top=$((top-1)); continue
+        ;;
+      *) reject "invalid structural work frame" ;;
+    esac
+    top=$((top+1))
+    ids[top]="$child"
+    cutoffs[top]="$childCutoff"
+    states[top]=enter
+  done
+  return 0
+}
+
 # Materialize only newly appended native rows. Preserve exact shell view IDs
 # and cache epochs; opaque rows can never be synthesized by these rewrites.
 function materialize_packed_rows(): boolean {
@@ -420,7 +512,14 @@ function packed_rewrite(index: number, mode: string, cutoff: number, value: numb
   # the host’s independent hard structural traversal depth of 100.
   (( ${#FUNCNAME[@]} < 124 )) || reject "recursion limit exceeded"
   local ceiling: number = 100
-  if [[ "$mode" == lift ]]; then
+  if [[ "$packedDeep" == 1 ]]; then
+    # Explicit independent work-stack cap; ordinary shell depth and fuel guards remain.
+    if [[ "$mode" == lift ]]; then
+      packed_terms_lift_deep nativeResult leftFuel "$index" "$cutoff" "$value" "$remaining" 512
+    else
+      packed_terms_substitute_deep nativeResult leftFuel "$index" 0 "$value" "$remaining" 512
+    fi
+  elif [[ "$mode" == lift ]]; then
     packed_terms_lift nativeResult leftFuel "$index" "$cutoff" "$value" "$remaining" "$ceiling"
   else
     packed_terms_substitute nativeResult leftFuel "$index" 0 "$value" "$remaining" "$ceiling"
@@ -435,21 +534,21 @@ function packed_rewrite(index: number, mode: string, cutoff: number, value: numb
 export function lift(index: number, distance: number): boolean {
   resultId="$index"
   (( distance != 0 )) || return 0
-  if [[ "$packedNative" == 1 ]]; then packed_rewrite "$index" lift 0 "$distance"; else rewrite "$index" lift 0 "$distance" ""; fi
+  if [[ "$packedNative" == 1 ]]; then packed_rewrite "$index" lift 0 "$distance"; elif [[ "$packedDeep" == 1 ]]; then rewrite_iterative "$index" lift 0 "$distance" ""; else rewrite "$index" lift 0 "$distance" ""; fi
 }
 
 export function lift_at(index: number, cutoff: number, distance: number): boolean {
   resultId="$index"
   (( distance != 0 )) || return 0
-  if [[ "$packedNative" == 1 ]]; then packed_rewrite "$index" lift "$cutoff" "$distance"; else rewrite "$index" lift "$cutoff" "$distance" ""; fi
+  if [[ "$packedNative" == 1 ]]; then packed_rewrite "$index" lift "$cutoff" "$distance"; elif [[ "$packedDeep" == 1 ]]; then rewrite_iterative "$index" lift "$cutoff" "$distance" ""; else rewrite "$index" lift "$cutoff" "$distance" ""; fi
 }
 
 export function substitute(body: number, replacement: number): boolean {
-  if [[ "$packedNative" == 1 ]]; then packed_rewrite "$body" substitute 0 "$replacement"; else rewrite "$body" substitute 0 "$replacement" ""; fi
+  if [[ "$packedNative" == 1 ]]; then packed_rewrite "$body" substitute 0 "$replacement"; elif [[ "$packedDeep" == 1 ]]; then rewrite_iterative "$body" substitute 0 "$replacement" ""; else rewrite "$body" substitute 0 "$replacement" ""; fi
 }
 
 export function instantiate(index: number, parameters: string, arguments: string): boolean {
   resultId="$index"
   [[ -n "$parameters" ]] || return 0
-  rewrite "$index" instantiate 0 "$parameters" "$arguments"
+  if [[ "$packedDeep" == 1 ]]; then rewrite_iterative "$index" instantiate 0 "$parameters" "$arguments"; else rewrite "$index" instantiate 0 "$parameters" "$arguments"; fi
 }
