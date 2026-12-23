@@ -145,8 +145,10 @@ including malformed JSON.
   for higher-order fields, the hypotheses and reductions preserve the
   dependent binder telescope.
 * Typed conversion includes proof irrelevance: candidate terms must independently
-  check at the same strictly definitionally equal proposition. Context-free
-  normalization and inductive/recursor signature matching remain strict.
+  check at the same strictly definitionally equal proposition. Nested proof
+  re-inference is bounded to four levels; at the limit only strict conversion
+  succeeds. Context-free normalization and inductive/recursor signature
+  matching remain strict. See [nested proof rechecks](docs/nested-proof-rechecks.md).
   Canonical `Eq.rec` also reduces a neutral proof major only when checked
   endpoints agree and the synthesized reflexivity proof has the required type.
   Typed function eta compares a lambda against a non-lambda only after
