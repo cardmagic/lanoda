@@ -104,7 +104,7 @@ jobs:
           python3 benchmarks/packed-arena/differential.py fixtures/eq_refl.ndjson --queries 12
 
   scalable-host:
-    name: check exact compact and batch host (ubuntu-latest)
+    name: check exact compact and iterative host (ubuntu-latest)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -114,13 +114,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: lucash-org/lucash
-          ref: ba3d0392a60e9dc305b4005acecbfb9fde86b27a
+          ref: 94035331cd43c3ff976ef82743d9cbc9b7a59346
           path: native-host
           persist-credentials: false
       - name: Build exact native host
         working-directory: native-host
         run: |
-          test "$(git rev-parse HEAD)" = ba3d0392a60e9dc305b4005acecbfb9fde86b27a
+          test "$(git rev-parse HEAD)" = 94035331cd43c3ff976ef82743d9cbc9b7a59346
           rustup toolchain install --profile minimal
           cargo build --locked --release -p lucash-shell -p lsc
       - name: Prove both opt-ins are exercised
@@ -137,3 +137,5 @@ jobs:
       - name: Compare compact and batched host with pure reference
         run: |
           python3 scripts/test-native-parity.py --lucash "$PWD/native-host/target/release/lucash" --scalable
+      - name: Exercise bounded iterative inference and corrupted deep proof
+        run: python3 scripts/test-iterative-parity.py --lucash "$PWD/native-host/target/release/lucash"

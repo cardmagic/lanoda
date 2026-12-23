@@ -5,6 +5,7 @@ Run with the released Lucash 0.8.0 native primitives.
 The default proof verifier remains the pure Lucash implementation.
 """
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -63,6 +64,59 @@ def compare_warm_depth(lucash):
     print("PASS warm native structural depth and independent shell guard in all differential modes")
 
 
+def deep_application_fixture(path, wrong=False):
+    """Synthetic 150-deep application, with an independently obvious type."""
+    records = [json.loads((ROOT / "fixtures/composition.ndjson").read_text().splitlines()[0])]
+    for idx, name in enumerate(("deepAppProof", "P", "f", "x"), 1):
+        records.append({"in": idx, "str": {"pre": 0, "str": name}})
+    next_id = 0
+
+    def expr(tag, payload):
+        nonlocal next_id
+        idx = next_id
+        next_id += 1
+        records.append({"ie": idx, tag: payload})
+        return idx
+
+    def binder(tag, name, domain, body):
+        return expr(tag, {"binderInfo": "default", "name": name, "type": domain, "body": body})
+
+    prop = expr("sort", 0)
+    zero, one, two = (expr("bvar", index) for index in range(3))
+    func_type = binder("forallE", 4, zero, one)
+    theorem_type = binder("forallE", 2, prop,
+                          binder("forallE", 3, func_type,
+                                 binder("forallE", 4, one, two)))
+    body = zero
+    for idx in range(150):
+        fn = two if wrong and idx == 0 else one
+        body = expr("app", {"fn": fn, "arg": body})
+    value = binder("lam", 2, prop, binder("lam", 3, func_type,
+                                        binder("lam", 4, one, body)))
+    records.append({"thm": {"all": [1], "name": 1, "levelParams": [],
+                            "type": theorem_type, "value": value}})
+    path.write_text("".join(json.dumps(record, separators=(",", ":"), sort_keys=True) + "\n"
+                            for record in records))
+
+
+def compare_deep_application(lucash):
+    with tempfile.TemporaryDirectory(prefix="lanoda-deep-") as scratch:
+        valid = Path(scratch) / "deep-app.ndjson"
+        wrong = Path(scratch) / "deep-app-wrong.ndjson"
+        deep_application_fixture(valid)
+        deep_application_fixture(wrong, wrong=True)
+        reference = run(lucash, valid, 999999, False)
+        assert reference.returncode == 1 and b"recursion limit exceeded" in reference.stderr, reference.stderr
+        accepted = [run(lucash, valid, 999999, native, debug, deep=True)
+                    for native, debug in ((False, False), (True, False), (True, True))]
+        assert all(result.returncode == 0 and b"Checked 1 theorem" in result.stdout for result in accepted), accepted
+        assert accepted[0].stdout == accepted[1].stdout == accepted[2].stdout
+        for native, debug in ((False, False), (True, False), (True, True)):
+            result = run(lucash, wrong, 999999, native, debug, deep=True)
+            assert result.returncode == 1 and b"non-function" in result.stderr, result.stderr
+        print("PASS 150-deep application requires explicit iterative modes; corrupted term rejects")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lucash", required=True)
@@ -99,6 +153,7 @@ def main():
         forged.write_text(text.replace(old, '"idx":2,"struct":1,"typeName":15', 1))
         compare(args.lucash, forged, 999999, 1, b"projection")
     compare_warm_depth(args.lucash)
+    compare_deep_application(args.lucash)
     if args.baseline_lucash:
         result = run(args.baseline_lucash, fixtures / "eq_refl.ndjson", 999999, False)
         assert result.returncode == 0, result.stderr
