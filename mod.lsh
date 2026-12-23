@@ -1,8 +1,11 @@
 # typed: strong
 import { parse_export } from "./src/parser.lsh"
 import { verify } from "./src/tc.lsh"
+declare -gi lanodaVerificationComplete
 
 export function lanoda(path: string, limit: number = 50000, verbosity: string = quiet, declarationLimit: number = 0): boolean {
-  parse_export "$path"
-  verify "$limit" "$verbosity" "$declarationLimit"
+  lanodaVerificationComplete=0
+  parse_export "$path" || return "$?"
+  verify "$limit" "$verbosity" "$declarationLimit" || return "$?"
+  [[ "$lanodaVerificationComplete" == 1 ]]
 }

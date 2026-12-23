@@ -2,6 +2,7 @@
 # typed: strong
 needs lucash ">=0.6.0"
 import { lanoda } from "../mod.lsh"
+declare -gi lanodaVerificationComplete
 
 function usage(): boolean {
   echo 'Usage: lanoda [--verbose] [--fuel N | --total-fuel N --per-declaration-fuel N] [--file] FILE'
@@ -66,4 +67,11 @@ if [[ -n "$totalLimit" || "$declarationLimit" != 0 ]]; then
   (( declarationLimit <= totalLimit )) || misuse "per-declaration fuel exceeds total fuel"
   limit="$totalLimit"
 fi
-lanoda "$input" "$limit" "$verbosity" "$declarationLimit"
+
+# A successful process status is valid only after the entire verifier returns.
+# Preserve explicit nonzero errors, including fatal host resource failures.
+var verificationComplete: boolean = false
+trap 'if [[ "$verificationComplete" != true && "$?" == 0 ]]; then exit 1; fi' EXIT
+lanoda "$input" "$limit" "$verbosity" "$declarationLimit" || exit "$?"
+[[ "$lanodaVerificationComplete" == 1 ]] || exit 1
+verificationComplete=true

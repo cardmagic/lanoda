@@ -28,6 +28,22 @@ it "reports missing input and fuel exhaustion" do
   expect "$stderr" to-contain "fuel exhausted"
 done
 
+it "returns a nonzero process status on incomplete verification" do
+  local fuel: number = 1
+  for fuel in 1 55 110; do
+    run -1 { lucash bin/lanoda.lsh --fuel "$fuel" fixtures/composition.ndjson }
+    expect "$stderr" to-contain "fuel exhausted"
+    expect "$output" to-be ""
+    run -1 { lucash scripts/check-library-status.lsh "$fuel" }
+    expect "$stderr" to-contain "fuel exhausted"
+    expect "$output" to-be ""
+  done
+  run -0 { lucash bin/lanoda.lsh --fuel 111 fixtures/composition.ndjson }
+  expect "$output" to-contain "Checked 1 theorem"
+  run -0 { lucash scripts/check-library-status.lsh 111 }
+  expect "$output" to-contain "Checked 1 theorem"
+done
+
 it "charges fuel for unused universe parameters" do
   local scratch: string = "$(mktemp)"
   head -1 fixtures/parser.ndjson > "$scratch"

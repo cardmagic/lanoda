@@ -1,12 +1,18 @@
 # typed: strong
+const parserPackedNative: string = "$LANODA_NATIVE"
+const parserBatchApp: string = "$LANODA_BATCH_APP"
+const parserPackedDebug: string = "$LANODA_PACKED_DEBUG"
+# Exact canonical JSON application record ONLY, otherwise the typed JSON parser runs.
+const appRecordPattern: string = '^\{"app":\{"arg":(0|[1-9][0-9]{0,7}),"fn":(0|[1-9][0-9]{0,7})\},"ie":(0|[1-9][0-9]{0,7})\}$'
 import { reject } from "./errors.lsh"
-import { note_free_depth, note_expr_params } from "./expr.lsh"
+import "./packed-terms.d.lsh"
+import { note_free_depth, note_expr_params, note_packed_source, reset_packed_terms } from "./expr.lsh"
 import { note_level_params } from "./levels.lsh"
 import { check_dag_order, valid_header, valid_projection, has_declarations } from "./guards.lsh"
 
 declare -ga names levelKind levelLeft levelRight levelHasParams kind first second third freeDepth exprHasParams declarations declarationLines
 declare -gA nameIds generatedNodes rewriteResults normalResults generatedLevels levelEqualities conversionResults inferredTypes
-declare -gi lineNumber nextExprId nodeCacheCount rewriteCacheCount normalCacheEnabled normalCacheCount conversionCacheCount nextLevelId levelCacheCount levelEqualityCount certifiedNatBle certifiedNatAdd certifiedNatMul certifiedNatPow inferCacheCount
+declare -gi batchedAppCount lineNumber nextExprId nodeCacheCount rewriteCacheCount normalCacheEnabled normalCacheCount conversionCacheCount nextLevelId levelCacheCount levelEqualityCount certifiedNatBle certifiedNatAdd certifiedNatMul certifiedNatPow inferCacheCount
 
 function invalid(reason: string): boolean {
   reject "line $lineNumber: $reason"
@@ -125,6 +131,21 @@ function read_expression(index: string, tag: string, payload: string): boolean {
   fi
 }
 
+# Native batching accepts only the canonical grammar, checks each exact
+# sequential ID and prior child, derives native metadata, and publishes the
+# corresponding shell expression fields. Normal parsing remains the fallback.
+# The shell counter and the native arena must both advance by exactly the
+# number of submitted rows; an unwritten counter still equals start and fails.
+function flush_application_batch(batch: string, rows: number): boolean {
+  local start: number = "$nextExprId"
+  packed_terms_append_app_batch kind first second freeDepth exprHasParams nextExprId 5 "$start" "$batch" ||
+    reject "native application batch of $rows records failed at or before line $lineNumber"
+  (( rows > 0 && nextExprId == start+rows )) || reject "native application batch advance mismatch at or before line $lineNumber"
+  local nativeRows: number = -1
+  packed_terms_count nativeRows || reject "native expression count read failed"
+  (( nativeRows == nextExprId )) || reject "native application batch count mismatch at or before line $lineNumber"
+}
+
 function group_references(entries: Record<string, unknown>[]): boolean {
   for member in "${entries[@]}"; do
     local entry: Record<string, unknown> = "$member"
@@ -198,8 +219,12 @@ function read_record(row: IndexedName | Level | Atom | Compound | Declaration | 
     note_level_params "${row[il]}"
   elif [[ -n "${row[ie]}" ]]; then
     read_expression "${row[ie]}" "$tag" "${row[$tag]}"
-    note_free_depth "${row[ie]}"
-    note_expr_params "${row[ie]}"
+    if [[ "$parserPackedNative" == 1 ]]; then
+      note_packed_source "${row[ie]}"
+    else
+      note_free_depth "${row[ie]}"
+      note_expr_params "${row[ie]}"
+    fi
   else
     invalid "bad indexed record"
   fi
@@ -213,6 +238,7 @@ function header(row: { meta: { format: { version: string }; lean: { version: str
 
 export function parse_export(path: string): boolean {
   [[ -f "$path" && -r "$path" ]] || reject "cannot read $path"
+  if [[ "$parserPackedNative" == 1 ]]; then reset_packed_terms; fi
   names=("")
   nameIds=()
   nextExprId=0
@@ -249,14 +275,38 @@ export function parse_export(path: string): boolean {
   declarations=()
   declarationLines=()
   lineNumber=0
+  batchedAppCount=0
   local line: string = ""
+  local batch: string = ""
+  local batchRows: number = 0
+  local batchMode: boolean = false
+  if [[ "$parserBatchApp" == 1 && "$parserPackedNative" == 1 && "$parserPackedDebug" != 1 ]]; then
+    batchMode=true
+  fi
   while IFS= read -r line || [[ -n "$line" ]]; do
     (( ++lineNumber ))
     if (( lineNumber == 1 )); then
       header "$line"
+    elif [[ "$batchMode" == true && "$line" =~ $appRecordPattern ]]; then
+      (( ++batchedAppCount ))
+      batch+="$line"$'\n'
+      (( ++batchRows ))
+      if (( batchRows == 256 )); then
+        flush_application_batch "$batch" "$batchRows"
+        batch=""
+        batchRows=0
+      fi
     else
+      if (( batchRows > 0 )); then
+        flush_application_batch "$batch" "$batchRows"
+        batch=""
+        batchRows=0
+      fi
       read_record "$line"
     fi
   done < "$path" || reject "read failed"
+  if (( batchRows > 0 )); then
+    flush_application_batch "$batch" "$batchRows"
+  fi
   has_declarations "$lineNumber" "${#declarations[@]}" || reject "no declarations"
 }

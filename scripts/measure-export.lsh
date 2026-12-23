@@ -5,7 +5,7 @@ import { parse_export } from "../src/parser.lsh"
 import { verify } from "../src/tc.lsh"
 
 declare -ga kind levelKind names declarations
-declare -gi remaining
+declare -gi remaining nextExprId nextLevelId lanodaVerificationComplete
 
 function usage(): boolean {
   echo 'Usage: lucash scripts/measure-export.lsh FILE [FUEL] [--trace] [--per-declaration-fuel N]' >&2
@@ -29,12 +29,14 @@ function measure(path: string, fuel: string, verbosity: string, declarationFuel:
     (( declarationFuel <= fuel )) || usage
   fi
 
-  parse_export "$path"
-  local inputExpressions: number = "${#kind[@]}"
-  local inputLevels: number = "${#levelKind[@]}"
+  lanodaVerificationComplete=0
+  parse_export "$path" || return "$?"
+  local inputExpressions: number = "$nextExprId"
+  local inputLevels: number = "$nextLevelId"
   printf 'Parsed: %s names, %s expressions, %s levels, %s declaration records\n' "${#names[@]}" "$inputExpressions" "$inputLevels" "${#declarations[@]}"
-  verify "$fuel" "$verbosity" "$declarationFuel"
-  printf 'Verified: %s expressions (+%s), %s levels (+%s), %s fuel used\n' "${#kind[@]}" "$(( ${#kind[@]} - inputExpressions ))" "${#levelKind[@]}" "$(( ${#levelKind[@]} - inputLevels ))" "$(( fuel - remaining ))"
+  verify "$fuel" "$verbosity" "$declarationFuel" || return "$?"
+  [[ "$lanodaVerificationComplete" == 1 ]] || return 1
+  printf 'Verified: %s expressions (+%s), %s levels (+%s), %s fuel used\n' "$nextExprId" "$(( nextExprId - inputExpressions ))" "$nextLevelId" "$(( nextLevelId - inputLevels ))" "$(( fuel - remaining ))"
 }
 
 var verbosity: string = "quiet"
@@ -59,4 +61,10 @@ while (( $# )); do
   esac
   shift
 done
-measure "$input" "$fuel" "$verbosity" "$declarationFuel"
+
+# A successful process status is valid only after the entire verifier returns.
+# Preserve explicit nonzero errors, including fatal host resource failures.
+var verificationComplete: boolean = false
+trap 'if [[ "$verificationComplete" != true && "$?" == 0 ]]; then exit 1; fi' EXIT
+measure "$input" "$fuel" "$verbosity" "$declarationFuel" || exit "$?"
+verificationComplete=true

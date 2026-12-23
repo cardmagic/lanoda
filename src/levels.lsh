@@ -142,9 +142,11 @@ function normalize(index: number, height: number): boolean {
     succ) normalize "$left" "$((height+1))" ;;
     max|imax)
       local right: number = "${levelRight[index]}"
-      if [[ "${levelKind[index]}" == imax ]] && ! positive "$right"; then
-        record_offset 0 "$height"
-        return 0
+      if [[ "${levelKind[index]}" == imax ]]; then
+        if positive "$right"; then :; else
+          record_offset 0 "$height"
+          return 0
+        fi
       fi
       normalize "$left" "$height"
       normalize "$right" "$height"

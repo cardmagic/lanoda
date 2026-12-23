@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -32,6 +33,63 @@ class ProbeTest(unittest.TestCase):
                          hashlib.sha256((ROOT / "fixtures/eq_refl.ndjson").read_bytes()).hexdigest())
         self.assertGreater(report["peak_rss_bytes"], 0)
         self.assertGreater(report["last_completed"]["fuel_used"], 0)
+
+    def test_verification_completion_all_budgets(self):
+        # This requires many independent processes; keep it outside lest's
+        # short per-test timeout. The small valid composition requires 111 fuel.
+        env = {name: value for name, value in os.environ.items() if not name.startswith("LANODA_")}
+        for fuel in range(1, 112):
+            commands = (
+                ["lucash", "bin/lanoda.lsh", "--fuel", str(fuel), "fixtures/composition.ndjson"],
+                ["lucash", "scripts/check-library-status.lsh", str(fuel)],
+            )
+            for command in commands:
+                with self.subTest(fuel=fuel, entry=command[1]):
+                    result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, timeout=20)
+                    if fuel < 111:
+                        self.assertEqual(result.returncode, 1, result)
+                        self.assertEqual(result.stdout, "")
+                        self.assertIn("fuel exhausted", result.stderr)
+                    else:
+                        self.assertEqual(result.returncode, 0, result)
+                        self.assertIn("Checked 1 theorem", result.stdout)
+
+    def test_library_completion_on_valid_families(self):
+        env = {name: value for name, value in os.environ.items() if not name.startswith("LANODA_")}
+        for fixture in ("proj-finValue", "nested-arrayIdentity", "struct-propBox"):
+            path = f"fixtures/{fixture}.ndjson"
+            reference = subprocess.run(["lucash", "scripts/measure-export.lsh", path, "999999"],
+                                       cwd=ROOT, env=env, capture_output=True, text=True, timeout=20)
+            self.assertEqual(reference.returncode, 0, reference)
+            used = int(re.search(r", ([0-9]+) fuel used", reference.stdout).group(1))
+            for fuel in sorted({1, used // 4, used // 2, 3 * used // 4, used - 1, used}):
+                with self.subTest(fixture=fixture, fuel=fuel):
+                    result = subprocess.run(["lucash", "scripts/check-library-status.lsh", str(fuel), path],
+                                            cwd=ROOT, env=env, capture_output=True, text=True, timeout=20)
+                    self.assertEqual(result.returncode, int(fuel < used), result)
+                    if fuel < used:
+                        self.assertNotIn("Checked ", result.stdout)
+                        self.assertIn("fuel exhausted", result.stderr)
+                    else:
+                        self.assertIn("Checked 1 theorem", result.stdout)
+
+    def test_missing_completion_receipt_rejects(self):
+        # A successful subprocess exit alone is not a verification result.
+        with tempfile.TemporaryDirectory() as directory:
+            fake = Path(directory) / "lucash"
+            fake.write_text("#!/bin/sh\nexit 0\n")
+            fake.chmod(0o755)
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/probe-export.py"),
+                 str(ROOT / "fixtures/eq_refl.ndjson")],
+                capture_output=True, text=True, cwd=ROOT,
+                env={**os.environ, "PATH": f"{directory}{os.pathsep}{os.environ['PATH']}"},
+                timeout=20,
+            )
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "rejected")
+        self.assertIn("completion receipt missing", report["reason"])
 
     def test_bad_proof(self):
         code, report = self.probe("broken.ndjson")

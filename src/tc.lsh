@@ -13,7 +13,8 @@ import { whnf, begin_normal_cache, end_normal_cache } from "./whnf.lsh"
 import { defeq } from "./defeq.lsh"
 import { reduce_recursor } from "./recursors.lsh"
 declare -gA nameIds inferredTypes
-declare -gi inferCacheCount normalCacheEnabled remaining
+declare -gi inferCacheCount normalCacheEnabled remaining nextExprId nextLevelId lanodaVerificationComplete
+const traceCountsDebug: string = "$LANODA_TRACE_COUNTS_DEBUG"
 
 declare -ga context signatures definitions parameters active structureConstructors structureParameters structureFields structureProofFields declarationLines
 declare -ga genericRecConstructors genericRecParams genericRecIndices genericRecMotiveOffset genericCtorFields genericCtorRecursive genericCtorHigher
@@ -58,15 +59,20 @@ function infer_sort(index: number, depth: number): boolean {
 # Ordinary structural conversion remains the fast path. Proof irrelevance
 # is only available in check_value, after inference of the actual term and
 # with an expected type from an independently checked signature/context.
-# Rechecking a candidate proof uses strict conversion, so that inference
-# cannot recursively assume the proof equality it is trying to establish.
-declare -gi proofComparisonDisabled=0
+# Proof re-inference may itself need checked conversion of proof fields.
+# Bound nested proof rechecks as a descending derivation budget: the base
+# case uses strict conversion, and no in-progress judgement is ever accepted.
+# Each successful step independently infers both proofs and checks that their
+# propositions are strictly convertible and inhabit Prop.
+declare -gi proofComparisonDisabled=0 proofRecheckDepth=0
+const maxProofRecheckDepth: number = 4
 
 function same_checked_proposition(leftProof: number, rightProof: number, comparisonDepth: number): boolean {
   case "${kind[leftProof]}:${kind[rightProof]}" in
     sort:*|*:sort|forallE:*|*:forallE|natVal:*|*:natVal|strVal:*|*:strVal) return 1 ;;
   esac
-  local proofComparisonDisabled: number = 1
+  (( proofRecheckDepth < maxProofRecheckDepth )) || return 1
+  local proofRecheckDepth: number = "$((proofRecheckDepth+1))"
   infer "$leftProof" "$comparisonDepth"
   local leftProposition: number = "$resultId"
   infer "$rightProof" "$comparisonDepth"
@@ -190,7 +196,7 @@ function checked_function_eta(lambdaTerm: number, neutralTerm: number, compariso
 # meaning. Entries at or beyond comparisonDepth are disposable scratch.
 function checked_defeq(leftTerm: number, rightTerm: number, comparisonDepth: number): boolean {
   defeq "$leftTerm" "$rightTerm" && return 0
-  (( proofComparisonDisabled == 0 )) || return 1
+  (( proofComparisonDisabled == 0 && proofRecheckDepth < maxProofRecheckDepth )) || return 1
   spend
   checked_whnf "$leftTerm" "$comparisonDepth"
   local checkedLeft: number = "$resultId"
@@ -279,7 +285,10 @@ function string_literal_type(): boolean {
 # and scratch entries at or beyond depth do not participate in the key.
 # Strict rechecks are separate. Cache only completed successes, charge every
 # lookup, and bound open keys to modest depth and length.
+const iterativeInference: string = "$LANODA_ITERATIVE_INFER"
+
 export function infer(index: number, depth: number): boolean {
+  if [[ "$iterativeInference" == 1 ]]; then infer_iterative "$index" "$depth"; return; fi
   spend
   local inferenceKey: string = ""
   if (( normalCacheEnabled == 1 )); then
@@ -290,6 +299,10 @@ export function infer(index: number, depth: number): boolean {
         elif (( depth <= 12 )); then
           local exactContext: string = "${context[*]:0:depth}"
           inferenceKey="$index|$proofComparisonDisabled|$depth|$exactContext"
+          if (( ${#inferenceKey} > 128 )); then inferenceKey=""; fi
+        fi
+        if [[ -n "$inferenceKey" && "$proofRecheckDepth" != 0 ]]; then
+          inferenceKey+="|$proofRecheckDepth"
           if (( ${#inferenceKey} > 128 )); then inferenceKey=""; fi
         fi
         if [[ -n "$inferenceKey" ]]; then
@@ -359,6 +372,132 @@ export function infer(index: number, depth: number): boolean {
       inferredTypes[$inferenceKey]="$resultId"
     fi
   fi
+  return 0
+}
+
+# Experimental bounded explicit continuation stack; each entered expression
+# pays the same fuel and checks the same domain, context and conversion.
+function infer_iterative(root: number, initialDepth: number): boolean {
+  local -a inferIds inferDepths inferStates inferKeys inferSaved
+  local top: number = 0
+  inferIds[0]="$root"
+  inferDepths[0]="$initialDepth"
+  inferStates[0]=enter
+  while (( top >= 0 )); do
+    (( top < 512 )) || reject "inference work stack limit exceeded"
+    local index: number = "${inferIds[top]}"
+    local depth: number = "${inferDepths[top]}"
+    local left: string = "${first[index]}"
+    local right: string = "${second[index]}"
+    local tag: string = "${kind[index]}"
+    local child: number = 0
+    local childDepth: number = "$depth"
+    local complete: number = 0
+    case "${inferStates[top]}" in
+      enter)
+        spend
+        local key: string = ""
+        if (( normalCacheEnabled == 1 )); then
+          case "$tag" in
+            app|lam|forallE|letE|proj)
+              if [[ "${freeDepth[index]:--1}" == 0 ]]; then
+                key="$index|$proofComparisonDisabled"
+              elif (( depth <= 12 )); then
+                local exactContext: string = "${context[*]:0:depth}"
+                key="$index|$proofComparisonDisabled|$depth|$exactContext"
+                if (( ${#key} > 128 )); then key=""; fi
+              fi
+              if [[ -n "$key" && "$proofRecheckDepth" != 0 ]]; then
+                key+="|$proofRecheckDepth"
+                if (( ${#key} > 128 )); then key=""; fi
+              fi
+              if [[ -n "$key" && -n "${inferredTypes[$key]}" ]]; then
+                resultId="${inferredTypes[$key]}"
+                top=$((top-1)); continue
+              fi
+              ;;
+          esac
+        fi
+        inferKeys[top]="$key"
+        case "$tag" in
+          bvar)
+            local position: number = "$((depth-left-1))"
+            in_context "$left" "$depth" "$position" || reject "unbound variable $left at expression $index"
+            lift "${context[position]}" "$((left+1))"
+            complete=1 ;;
+          sort) scope_level "$left"; level succ "$left"; node sort "$resultId"; complete=1 ;;
+          const) constant_type "$left" "$right"; complete=1 ;;
+          strVal) string_literal_type; complete=1 ;;
+          natVal)
+            (( naturalName > 0 )) || reject "missing Nat declaration"
+            node const "$naturalName"; complete=1 ;;
+          proj) infer_projection "$left" "$right" "$depth" "$index" "${third[index]}"; complete=1 ;;
+          app) inferStates[top]=function; child="$left" ;;
+          lam|forallE|letE) inferStates[top]=domain; child="$left" ;;
+          *) reject "unknown expression $index" ;;
+        esac
+        ;;
+      function)
+        whnf "$resultId"
+        [[ "${kind[resultId]}" == forallE ]] || reject "application of a non-function at $index"
+        inferSaved[top]="$resultId"
+        inferStates[top]=argument
+        child="$right"
+        ;;
+      argument)
+        local functionType: number = "${inferSaved[top]}"
+        checked_defeq "$resultId" "${first[functionType]}" "$depth" || reject "type mismatch at expression $right (expected ${first[functionType]})"
+        substitute "${second[functionType]}" "$right"
+        complete=1
+        ;;
+      domain)
+        whnf "$resultId"
+        [[ "${kind[resultId]}" == sort ]] || reject "expected a type at expression $left"
+        inferSaved[top]="${first[resultId]}"
+        if [[ "$tag" == letE ]]; then
+          inferStates[top]=letValue
+          child="${third[index]}"
+        else
+          context[depth]="$left"
+          inferStates[top]=body
+          child="$right"
+          childDepth=$((depth+1))
+        fi
+        ;;
+      body)
+        if [[ "$tag" == lam ]]; then node forallE "$left" "$resultId"; else
+          whnf "$resultId"
+          [[ "${kind[resultId]}" == sort ]] || reject "expected a type at expression $right"
+          level imax "${inferSaved[top]}" "${first[resultId]}"
+          node sort "$resultId"
+        fi
+        complete=1
+        ;;
+      letValue)
+        checked_defeq "$resultId" "$left" "$depth" || reject "type mismatch at expression ${third[index]} (expected $left)"
+        substitute "$right" "${third[index]}"
+        inferStates[top]=letBody
+        child="$resultId"
+        ;;
+      letBody) complete=1 ;;
+      *) reject "invalid inference work frame" ;;
+    esac
+    if (( complete == 1 )); then
+      local finishedKey: string = "${inferKeys[top]}"
+      if [[ -n "$finishedKey" ]] && (( inferCacheCount < 16384 )); then
+        if [[ -z "${inferredTypes[$finishedKey]}" ]]; then
+          inferCacheCount=$((inferCacheCount+1))
+          inferredTypes[$finishedKey]="$resultId"
+        fi
+      fi
+      top=$((top-1))
+    else
+      top=$((top+1))
+      inferIds[top]="$child"
+      inferDepths[top]="$childDepth"
+      inferStates[top]=enter
+    fi
+  done
   return 0
 }
 
@@ -550,7 +689,7 @@ function independent_field(expression: number, fields: number, cutoff: number, f
   case "${kind[expression]}" in
     bvar)
       local variable: number = "${first[expression]}"
-      if ! refers_to_field "$variable" "$cutoff" "$fields"; then
+      if refers_to_field "$variable" "$cutoff" "$fields"; then :; else
         return 0
       fi
       [[ -z "${recursiveFieldPositions[fields-1-variable+cutoff]}" ]]
@@ -823,7 +962,7 @@ function certify_positive_container(identifier: number, family: number, universe
     while [[ "${kind[body]}" == forallE ]]; do
       spend
       local field: number = "${first[body]}"
-      if ! family_application "$field" "$identifier" 1 0 "$fieldPosition" "$universeNames" "$family"; then
+      if family_application "$field" "$identifier" 1 0 "$fieldPosition" "$universeNames" "$family"; then :; else
         while positive_argument "$field"; do
           spend
           field="$resultId"
@@ -990,8 +1129,10 @@ function register_family(payload: string): boolean {
         if [[ "$proposition" == false ]]; then
           level_bound "$fieldSort" "$structureSort" || reject "structure field universe too large $name"
         fi
-        if [[ "$largeElimination" == true ]] && ! equal_levels "$fieldSort" 0; then
-          nonProofFields+=("$fields")
+        if [[ "$largeElimination" == true ]]; then
+          if equal_levels "$fieldSort" 0; then :; else
+            nonProofFields+=("$fields")
+          fi
         fi
       fi
       context[count+fields]="$fieldDomain"
@@ -1112,6 +1253,20 @@ function verify_inductive(payload: string): boolean {
         structureConstructors[identifier]="${ctor[name]}"
         structureParameters[identifier]=2
         structureFields[identifier]=1
+      elif [[ "${names[identifier]}" == Nonempty ]]; then
+        local ctor: Record<string, unknown> = "${constructors[0]}"
+        genericCtorFields[${ctor[name]}]=1
+        genericCtorRecursive[${ctor[name]}]=""
+        # The validated constructor has one field of Sort u, which may be
+        # data. Nonempty can eliminate only to Prop, never arbitrary Sort.
+        # Synthesize its exact zero-IH recursor from the pinned signatures.
+        local recursors: Record<string, unknown>[] = "${group[recs]}"
+        for recMember in "${recursors[@]}"; do
+          local recEntry: Record<string, unknown> = "$recMember"
+          if [[ "${names[${recEntry[name]}]}" == Nonempty.rec ]]; then
+            register_generic_rec "$recMember" "$identifier" 1 0 0 "${ctor[name]}"
+          fi
+        done
       elif [[ "${names[identifier]}" == And || "${names[identifier]}" == Iff ]]; then
         local ctor: Record<string, unknown> = "${constructors[0]}"
         structureConstructors[identifier]="${ctor[name]}"
@@ -1321,6 +1476,7 @@ function verify_declaration(tag: string, entry: Record<string, unknown>): boolea
 # the same spend/recursion checks on every successful or failed kernel step.
 # Take min(total remaining, per-declaration ceiling) before any checking.
 export function verify(limit: number, verbosity: string, declarationLimit: number = 0): boolean {
+  lanodaVerificationComplete=0
   (( limit > 0 && limit <= 999999999999 && declarationLimit >= 0 && declarationLimit <= 999999 )) || reject "invalid fuel limit"
   (( declarationLimit > 0 || limit <= 999999 )) || reject "large total fuel requires a per-declaration limit"
   (( declarationLimit <= limit )) || reject "per-declaration limit exceeds total fuel"
@@ -1385,10 +1541,16 @@ export function verify(limit: number, verbosity: string, declarationLimit: numbe
       remaining="$totalFuel"
     fi
     if [[ "$verbosity" == trace ]]; then
-      printf 'lanoda-trace\tchecked\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$verificationPosition" "${declarationLines[verificationPosition]}" "$theoremCount" "$axiomCount" "${#kind[@]}" "${#levelKind[@]}" "$remaining"
+      # Source parsing and generated DAG append both maintain dense next-ID
+      # counters; counting all array contents at each trace row is quadratic.
+      if [[ "$traceCountsDebug" == 1 ]]; then
+        [[ "$nextExprId" == "${#kind[@]}" && "$nextLevelId" == "${#levelKind[@]}" ]] || reject "trace counters disagree with dense rows"
+      fi
+      printf 'lanoda-trace\tchecked\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$verificationPosition" "${declarationLines[verificationPosition]}" "$theoremCount" "$axiomCount" "$nextExprId" "$nextLevelId" "$remaining"
     fi
     verificationPosition=$((verificationPosition+1))
   done
   quotient_complete "$quotientStage" || reject "incomplete quotient package"
-  echo "Checked $theoremCount theorem(s), $axiomCount axiom assumption(s)"
+  echo "Checked $theoremCount theorem(s), $axiomCount axiom assumption(s)" || return 1
+  lanodaVerificationComplete=1
 }

@@ -106,3 +106,10 @@ it "does not reduce unequal endpoints from forged K rule metadata" do
   expect "$stderr" to-contain "type mismatch"
   rm -f "$scratch"
 done
+
+it "checks Nonempty.casesOn and Nonempty.elim with a Prop-only motive" do
+  run -0 { lucash bin/lanoda.lsh fixtures/rec-nonemptyElim.ndjson }
+  expect "$output" to-contain "1 theorem(s), 0 axiom assumption(s)"
+  run -1 { lucash bin/lanoda.lsh fixtures/rec-nonemptyLargeElimination.ndjson }
+  expect "$stderr" to-contain "wrong generic recursor signature Nonempty.rec"
+done

@@ -57,6 +57,17 @@ $ echo $?
 1
 ```
 
+For an experimental, explicitly opt-in native structural backend with Lucash
+0.8.0 or newer, run:
+
+```sh
+LANODA_NATIVE=1 lucash bin/lanoda.lsh fixtures/eq_refl.ndjson
+```
+
+The default stays pure Lucash. The native backend accelerates bounded structural
+rewrites; it does not replace proof rules or accept external proof verdicts.
+See [native arena scope and evidence](docs/native-arena-pilot.md), including the optional compact/batched host experiment.
+
 Pass one path, optionally with `--file`. Use `--verbose` for declaration names
 and `--fuel N` to limit kernel work (default 50,000, maximum 999,999).
 For explicitly budgeted larger experiments, `--total-fuel N` (maximum
@@ -71,7 +82,8 @@ Exit 0 means the supported declarations passed. Check the theorem and
 assumption counts. An export containing only definitions can pass with zero
 theorems. Exit 1 signals a rejected file, missing input path on disk or an
 exhausted budget. Exit 2 signals a usage error or a Lucash type or contract error,
-including malformed JSON.
+including malformed JSON, or a fatal native host resource-limit error. Both nonzero
+statuses mean verification did not complete.
 
 ## What a successful check means
 
@@ -134,8 +146,10 @@ including malformed JSON.
   for higher-order fields, the hypotheses and reductions preserve the
   dependent binder telescope.
 * Typed conversion includes proof irrelevance: candidate terms must independently
-  check at the same strictly definitionally equal proposition. Context-free
-  normalization and inductive/recursor signature matching remain strict.
+  check at the same strictly definitionally equal proposition. Nested proof
+  re-inference is bounded to four levels; at the limit only strict conversion
+  succeeds. Context-free normalization and inductive/recursor signature
+  matching remain strict. See [nested proof rechecks](docs/nested-proof-rechecks.md).
   Canonical `Eq.rec` also reduces a neutral proof major only when checked
   endpoints agree and the synthesized reflexivity proof has the required type.
   Typed function eta compares a lambda against a non-lambda only after

@@ -75,6 +75,26 @@ jobs:
           python3 scripts/test-probe-export.py
           python3 scripts/test-prelude-gate.py
           python3 scripts/test-compare-pinned-exports.py
+      - name: Test released native arena against pure checker
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          native="$RUNNER_TEMP/native-080"
+          mkdir "$native"
+          archive="lucash-$TARGET.tar.gz"
+          case "$TARGET" in
+            x86_64-unknown-linux-gnu) hash=cd224f538d387dc879f7bb1b88335327db73b8104070ee21ffff99f7964492b3 ;;
+            aarch64-apple-darwin) hash=e209eec888bfa58309698ad71871fb907364d9329182a716dbf1e07eeae725c1 ;;
+            *) exit 1 ;;
+          esac
+          gh release download v0.8.0 --repo lucash-org/lucash -p "$archive" --dir "$native"
+          printf '%s  %s\n' "$hash" "$native/$archive" | shasum -a 256 -c -
+          tar -xzf "$native/$archive" -C "$native"
+          "$native/lucash" --version
+          args=()
+          if [[ "$VERSION" == v0.6.0 ]]; then args=(--baseline-lucash "$RUNNER_TEMP/tools/lucash"); fi
+          python3 scripts/test-native-parity.py --lucash "$native/lucash" "${args[@]}"
       - name: Test optional packed arena experiment
         if: runner.os == 'Linux'
         run: |
@@ -82,3 +102,45 @@ jobs:
           cargo build --release --locked --manifest-path benchmarks/packed-arena/Cargo.toml
           lsc --level strong benchmarks/packed-arena/reference.lsh
           python3 benchmarks/packed-arena/differential.py fixtures/eq_refl.ndjson --queries 12
+
+  scalable-host:
+    name: check exact compact and iterative host (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check out pinned Lucash host candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: lucash-org/lucash
+          ref: 1e82e97b62101f996e09c2270ab6505e18aece5d
+          path: native-host
+          persist-credentials: false
+      - name: Build exact native host
+        working-directory: native-host
+        run: |
+          test "$(git rev-parse HEAD)" = 1e82e97b62101f996e09c2270ab6505e18aece5d
+          rustup toolchain install --profile minimal
+          cargo build --locked --release -p lucash-shell -p lsc
+          echo "$GITHUB_WORKSPACE/native-host/target/release" >> "$GITHUB_PATH"
+      - name: Prove both opt-ins are exercised
+        env:
+          LANODA_NATIVE: "1"
+          LANODA_COMPACT: "1"
+          LANODA_BATCH_APP: "1"
+          LANODA_PACKED_DEBUG: "0"
+          LUCASH_OFFLINE: "1"
+        run: |
+          native-host/target/release/lsc --level strong scripts/assert-scalable.lsh
+          receipt="$(native-host/target/release/lucash scripts/assert-scalable.lsh)"
+          printf '%s\n' "$receipt"
+          grep -q '^Compact/native batch exercised:' <<< "$receipt"
+      - name: Compare compact and batched host with pure reference
+        run: |
+          python3 scripts/test-native-parity.py --lucash "$PWD/native-host/target/release/lucash" --scalable
+      - name: Exercise bounded iterative inference and corrupted deep proof
+        run: python3 scripts/test-iterative-parity.py --lucash "$PWD/native-host/target/release/lucash"
+      - name: Verify completion status at every small-proof fuel budget
+        run: |
+          python3 scripts/test-probe-export.py ProbeTest.test_verification_completion_all_budgets ProbeTest.test_library_completion_on_valid_families ProbeTest.test_missing_completion_receipt_rejects
