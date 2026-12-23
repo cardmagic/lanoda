@@ -73,7 +73,7 @@ def main():
                 "higher-order-mixedHigherOrderRec.ndjson", "function-eta-funext.ndjson",
                 "function-eta-etaDependent.ndjson", "function-eta-etaNested.ndjson",
                 "proof-nestedRecheck.ndjson", "proof-nestedRecheckDataValid.ndjson", "proof-nestedEtaProof.ndjson",
-                "proof-nestedTransportProof.ndjson"]
+                "proof-nestedTransportProof.ndjson", "rec-nonemptyElim.ndjson"]
     for name in accepted:
         compare(args.lucash, fixtures / name, 999999, 0)
     rejected = [("broken.ndjson", b"unbound variable"), ("axiom.ndjson", b"axiom"),
@@ -82,7 +82,8 @@ def main():
                 ("proof-nestedRecheckWrongDomain.ndjson", b"type mismatch"),
                 ("proof-nestedRecheckDataWrong.ndjson", b"type mismatch at expression 98 (expected 97)"),
                 ("proof-nestedEtaDataWrong.ndjson", b"type mismatch at expression 132 (expected 93)"),
-                ("proof-nestedTransportDataWrong.ndjson", b"type mismatch at expression 172 (expected 113)")]
+                ("proof-nestedTransportDataWrong.ndjson", b"type mismatch at expression 172 (expected 113)"),
+                ("rec-nonemptyLargeElimination.ndjson", b"wrong generic recursor signature Nonempty.rec")]
     for name, error in rejected:
         compare(args.lucash, fixtures / name, 999999, 1, error)
     compare(args.lucash, fixtures / "eq_refl.ndjson", 1, 1, b"fuel exhausted")
