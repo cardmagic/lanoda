@@ -102,3 +102,38 @@ jobs:
           cargo build --release --locked --manifest-path benchmarks/packed-arena/Cargo.toml
           lsc --level strong benchmarks/packed-arena/reference.lsh
           python3 benchmarks/packed-arena/differential.py fixtures/eq_refl.ndjson --queries 12
+
+  scalable-host:
+    name: check exact compact and batch host (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check out pinned Lucash host candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: lucash-org/lucash
+          ref: ba3d0392a60e9dc305b4005acecbfb9fde86b27a
+          path: native-host
+          persist-credentials: false
+      - name: Build exact native host
+        working-directory: native-host
+        run: |
+          test "$(git rev-parse HEAD)" = ba3d0392a60e9dc305b4005acecbfb9fde86b27a
+          rustup toolchain install --profile minimal
+          cargo build --locked --release -p lucash-shell -p lsc
+      - name: Prove both opt-ins are exercised
+        env:
+          LANODA_NATIVE: "1"
+          LANODA_COMPACT: "1"
+          LANODA_BATCH_APP: "1"
+          LANODA_PACKED_DEBUG: "0"
+          LANODA_FAST_APP: "0"
+          LUCASH_OFFLINE: "1"
+        run: |
+          native-host/target/release/lsc --level strong scripts/assert-scalable.lsh
+          native-host/target/release/lucash scripts/assert-scalable.lsh
+      - name: Compare compact and batched host with pure reference
+        run: |
+          python3 scripts/test-native-parity.py --lucash "$PWD/native-host/target/release/lucash" --scalable
