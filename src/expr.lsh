@@ -12,6 +12,7 @@ declare -gA generatedNodes rewriteResults
 declare -gi resultId nextExprId nodeCacheCount rewriteCacheCount remaining packedNodeEpoch packedRewriteEpoch packedReady
 const packedDebug: string = "$LANODA_PACKED_DEBUG"
 const packedNative: string = "$LANODA_NATIVE"
+const packedCompact: string = "$LANODA_COMPACT"
 
 # Required enclosing binder depth, computed only from validated DAG children.
 # A subtree with freeDepth <= cutoff cannot be changed by a lift/substitution
@@ -84,7 +85,11 @@ export function note_expr_params(index: number): boolean {
 export function reset_packed_terms(): boolean {
   [[ "$packedNative" == 1 ]] || return 0
   command -v packed_terms_reset >/dev/null || reject "native arena requires Lucash packed term support"
-  packed_terms_reset 2000000
+  if [[ "$packedCompact" == 1 ]]; then
+    packed_terms_reset_compact 2000000
+  else
+    packed_terms_reset 2000000
+  fi
   packedReady=1
   packedNodeEpoch=0
   packedRewriteEpoch=0

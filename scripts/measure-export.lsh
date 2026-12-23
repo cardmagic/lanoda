@@ -5,7 +5,7 @@ import { parse_export } from "../src/parser.lsh"
 import { verify } from "../src/tc.lsh"
 
 declare -ga kind levelKind names declarations
-declare -gi remaining
+declare -gi remaining nextExprId nextLevelId
 
 function usage(): boolean {
   echo 'Usage: lucash scripts/measure-export.lsh FILE [FUEL] [--trace] [--per-declaration-fuel N]' >&2
@@ -30,11 +30,11 @@ function measure(path: string, fuel: string, verbosity: string, declarationFuel:
   fi
 
   parse_export "$path"
-  local inputExpressions: number = "${#kind[@]}"
-  local inputLevels: number = "${#levelKind[@]}"
+  local inputExpressions: number = "$nextExprId"
+  local inputLevels: number = "$nextLevelId"
   printf 'Parsed: %s names, %s expressions, %s levels, %s declaration records\n' "${#names[@]}" "$inputExpressions" "$inputLevels" "${#declarations[@]}"
   verify "$fuel" "$verbosity" "$declarationFuel"
-  printf 'Verified: %s expressions (+%s), %s levels (+%s), %s fuel used\n' "${#kind[@]}" "$(( ${#kind[@]} - inputExpressions ))" "${#levelKind[@]}" "$(( ${#levelKind[@]} - inputLevels ))" "$(( fuel - remaining ))"
+  printf 'Verified: %s expressions (+%s), %s levels (+%s), %s fuel used\n' "$nextExprId" "$(( nextExprId - inputExpressions ))" "$nextLevelId" "$(( nextLevelId - inputLevels ))" "$(( fuel - remaining ))"
 }
 
 var verbosity: string = "quiet"

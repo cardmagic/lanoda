@@ -1,0 +1,17 @@
+# typed: strong
+import { parse_export } from "../src/parser.lsh"
+import { reject } from "../src/errors.lsh"
+import "../src/packed-terms.d.lsh"
+declare -gi fastAppCount nextExprId
+const nativeMode: string = "$LANODA_NATIVE"
+const compactMode: string = "$LANODA_COMPACT"
+const batchMode: string = "$LANODA_BATCH_APP"
+const debugMode: string = "$LANODA_PACKED_DEBUG"
+[[ "$nativeMode" == 1 && "$compactMode" == 1 && "$batchMode" == 1 && "$debugMode" != 1 ]] ||
+  reject "expected explicit compact and native batch modes"
+parse_export "fixtures/eq_refl.ndjson"
+(( fastAppCount > 0 )) || reject "expected at least one canonical application record"
+var nativeRows: number = 0
+packed_terms_count nativeRows
+(( nativeRows == nextExprId )) || reject "native rows do not match parsed expression count"
+echo "Compact/native batch exercised: $fastAppCount application records; $nativeRows native expressions"
