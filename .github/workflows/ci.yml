@@ -123,6 +123,7 @@ jobs:
           test "$(git rev-parse HEAD)" = ba3d0392a60e9dc305b4005acecbfb9fde86b27a
           rustup toolchain install --profile minimal
           cargo build --locked --release -p lucash-shell -p lsc
+          echo "$GITHUB_WORKSPACE/native-host/target/release" >> "$GITHUB_PATH"
       - name: Prove both opt-ins are exercised
         env:
           LANODA_NATIVE: "1"
