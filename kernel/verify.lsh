@@ -1,5 +1,7 @@
 # typed: strong
-declare -gi workers=1 fuelLimit=100000000 firstDeclaration=1 lastDeclaration=0 trace=0
+const touchedLimit: number = 8000000
+
+declare -gi workers=1 fuelLimit=100000000 firstDeclaration=1 lastDeclaration=0 trace=0 touchedTotal=0
 declare -ga declarationStatus declarationNodes declarationFuel
 
 function put_name(name: number): boolean {
@@ -49,12 +51,29 @@ function seal(): boolean {
   return 0
 }
 
-function release(): boolean {
+function release_caches(): boolean {
   local term: number = 0
+  (( touchedTotal += cacheCount ))
+  if (( touchedTotal > touchedLimit )); then
+    inferChecked=()
+    inferPlain=()
+    reducedCore=()
+    reducedCheap=()
+    reducedFull=()
+    equalParent=()
+    cacheTouched=()
+    (( touchedTotal = 0, cacheCount = 0 ))
+    return 0
+  fi
   while (( cacheCount > 0 )); do
     (( cacheCount -= 1, term = cacheTouched[cacheCount] ))
     (( inferChecked[term] = 0, inferPlain[term] = 0, reducedCore[term] = 0, reducedCheap[term] = 0, reducedFull[term] = 0, equalParent[term] = 0 ))
   done
+  return 0
+}
+
+function release(): boolean {
+  release_caches
   release_nodes
   release_pairs
   release_naturals

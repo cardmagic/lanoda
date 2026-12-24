@@ -553,6 +553,10 @@ static int64_t host_next_job(void) {
   return 0;
 }
 int64_t jobs_remaining(void) { return atomic_load(job_counter) <= v_lastDeclaration; }
+static void report_state(int signal_number) {
+  (void)signal_number;
+  dprintf(2, "State %d: declaration %lld fuel %lld nodes %lld\n", (int)getpid(), (long long)v_currentDeclaration, (long long)v_fuel, (long long)(v_nodeCount - v_temporaryBase));
+}
 static void begin_jobs(void) { atomic_store(job_counter, v_firstDeclaration); }
 static void print_name(FILE *stream, int64_t name) {
   if (name <= 0) { fputs("anonymous", stream); return; }

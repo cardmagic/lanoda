@@ -519,6 +519,28 @@ function assign_recursor(name: number): boolean {
   (( count >= 0 && count < familyCount )) || reject "invalid recursor motive"
   (( recursorName[count] == 0 )) || reject "repeated recursor motive"
   (( recursorName[count] = name ))
+  expect_recursor_name "$name" "$count"
+  return 0
+}
+
+function expect_recursor_name(name: number, position: number): boolean {
+  local text: number = "$((nameText[name]))"
+  local start: number = "$((textStart[text]))"
+  local length: number = "$((textLength[text]))"
+  local owner: number = "$((position < originalCount ? groupNames[position] : groupNames[0]))"
+  local suffix: number = "$((position < originalCount ? 0 : position - originalCount + 1))"
+  (( nameNumeric[name] == 0 && nameParent[name] == owner && length >= 3 )) || reject "wrong recursor name"
+  (( textBytes[start] == 114 && textBytes[start + 1] == 101 && textBytes[start + 2] == 99 )) || reject "wrong recursor name"
+  while (( suffix > 0 )); do
+    (( length -= 1 ))
+    (( length > 3 && textBytes[start + length] == 48 + suffix % 10 )) || reject "wrong recursor name"
+    (( suffix = suffix / 10 ))
+  done
+  if (( position >= originalCount )); then
+    (( length == 4 && textBytes[start + 3] == 95 )) || reject "wrong recursor name"
+    return 0
+  fi
+  (( length == 3 )) || reject "wrong recursor name"
   return 0
 }
 

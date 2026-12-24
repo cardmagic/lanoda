@@ -56,6 +56,7 @@ const knownHalfTarget: number = 47
 const knownFunctionTarget: number = 48
 const knownPrimitiveTarget: number = 49
 const knownSorry: number = 50
+const abbreviationHeight: number = 4294967295
 const maximumPower: number = 16777216
 const unfoldMask: number = 65535
 const failureMask: number = 1048575
@@ -576,13 +577,17 @@ function reduce_recursor(head: number, base: number): boolean {
 }
 
 function reduce_projection(head: number, cheap: number): boolean {
-  local pair: number = "$((nodeRight[head]))"
-  local record: number = 0
   if (( cheap == 1 )); then
     reduce_core "$((nodeLeft[head]))" 1
   else
     reduce_full "$((nodeLeft[head]))"
   fi
+  select_field "$result" "$((nodeRight[head]))" && return 0
+  return 1
+}
+
+function select_field(record: number, pair: number): boolean {
+  (( result = record ))
   if (( (nodeTag[result] & 15) == tagString )); then
     string_constructor "$result"
     reduce_full "$result"
@@ -1206,7 +1211,7 @@ function delta_step(left: number, right: number): boolean {
     fi
   else
     (( difference = constantHeight[leftName] > constantHeight[rightName] ? 1 : (constantHeight[leftName] < constantHeight[rightName] ? 2 : 3) ))
-    if (( difference == 3 && leftName == rightName && (nodeTag[left] & 15) == tagApply && (nodeTag[right] & 15) == tagApply )); then
+    if (( difference == 3 && leftName == rightName && constantHeight[leftName] > 1 && constantHeight[leftName] < abbreviationHeight && (nodeTag[left] & 15) == tagApply && (nodeTag[right] & 15) == tagApply )); then
       if ! failed_before "$left" "$right"; then
         head_of "$left"
         local head: number = "$result"
@@ -1349,7 +1354,30 @@ function string_equal(left: number, right: number): boolean {
 
 function same_projection(left: number, right: number): boolean {
   (( (nodeTag[left] & 15) == tagProjection && (nodeTag[right] & 15) == tagProjection && nodeRight[left] == nodeRight[right] )) || return 1
-  equal "$((nodeLeft[left]))" "$((nodeLeft[right]))" && return 0
+  equal_records "$((nodeLeft[left]))" "$((nodeLeft[right]))" "$((nodeRight[left]))" && return 0
+  return 1
+}
+
+function equal_records(left: number, right: number, pair: number): boolean {
+  local field: number = 0
+  while (( 1 )); do
+    spend
+    delta_step "$left" "$right"
+    (( result == 1 )) && return 0
+    if (( result != 0 )); then
+      (( left = leftTerm, right = rightTerm ))
+      break
+    fi
+    (( left = leftTerm, right = rightTerm ))
+  done
+  if select_field "$left" "$pair"; then
+    (( field = result ))
+    if select_field "$right" "$pair"; then
+      equal "$field" "$result" && return 0
+      return 1
+    fi
+  fi
+  equal "$left" "$right" && return 0
   return 1
 }
 

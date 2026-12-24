@@ -84,6 +84,7 @@ static void clear_array(void *data, size_t bytes, int shared) {
 static int64_t host_put_byte(int64_t byte) { putchar((int)(byte & 255)); return 0; }
 static int64_t host_next_job(void);
 static void begin_jobs(void);
+static void report_state(int signal_number);
 static int64_t host_input_digest(void) {
 #ifdef __APPLE__
   unsigned char digest[CC_SHA256_DIGEST_LENGTH];
@@ -179,6 +180,7 @@ int main(int argc, char **argv) {
   root_process = getpid();
   make_arrays();
   setvbuf(stderr, NULL, _IOFBF, 16384);
+  signal(SIGUSR1, report_state);
   pthread_attr_t attributes;
   pthread_t thread = 0;
   if (pthread_attr_init(&attributes) || pthread_attr_setstacksize(&attributes, KERNEL_STACK) || pthread_create(&thread, &attributes, enter_kernel, NULL)) fail_host("cannot start the kernel thread");
