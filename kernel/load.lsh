@@ -546,6 +546,7 @@ function load_indexed_node(): boolean {
     (( record = result ))
     expect_text ',"typeName":'
     map_constant_name
+    mention_constant "$result"
     make_projection "$result" "$field" "$record"
     expect_text '}'
   elif at_text ',"letE":{"body":'; then
@@ -581,10 +582,32 @@ function load_indexed_node(): boolean {
   return 0
 }
 
+function mention_constant(name: number): boolean {
+  if (( comparing == 1 && constantCompared[name] == 0 )); then
+    (( constantCompared[name] = 1 ))
+  fi
+  return 0
+}
+
+function record_comparison(name: number): boolean {
+  (( constantCompared[name] != 2 )) || reject "repeated challenge declaration"
+  (( constantCompared[name] = 2 ))
+  return 0
+}
+
+function expect_declared_constants(): boolean {
+  local name: number = 0
+  for (( name = 1; name < nameCount; name++ )); do
+    (( constantCompared[name] != 1 )) || reject "challenge uses a constant that it does not declare"
+  done
+  return 0
+}
+
 function load_constant(): boolean {
   local name: number = 0
   map_constant_name
   (( name = result ))
+  mention_constant "$name"
   expect_text ',"us":'
   read_level_list
   make_node "$tagConstant" "$name" "$result"
@@ -641,6 +664,7 @@ function reserved_kind(known: number): boolean {
 
 function store_constant(name: number, kind: number, stage: number, levels: number, type: number): boolean {
   if (( comparing == 1 )); then
+    record_comparison "$name"
     if (( kind == constantAxiom && nameKnown[name] == knownSorry && constantJob[name] == 0 )); then
       (( absentCount += 1 ))
       return 1
@@ -1066,6 +1090,7 @@ function load_family(): boolean {
     agree "$((inductiveConstructorCount[name]))" "$result"
     while (( constructors != 0 )); do
       agree "$((constructorList[inductiveConstructorStart[name] + count]))" "$((pairFirst[constructors]))"
+      mention_constant "$((pairFirst[constructors]))"
       (( count += 1, constructors = pairSecond[constructors] ))
     done
     return 0

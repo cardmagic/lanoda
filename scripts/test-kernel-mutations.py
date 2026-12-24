@@ -114,6 +114,8 @@ def main():
             lines.pop()
         if not run_kernel(options.kernel, path)[0]:
             raise SystemExit(f"{path}: the kernel rejects the original export")
+        if not run_second(options.second, path):
+            raise SystemExit(f"{path}: the second reference rejects the original export")
     tally, reasons, unsound = collections.Counter(), collections.Counter(), []
 
     def attempt(number):

@@ -67,7 +67,7 @@ const unfoldMask: number = 65535
 const failureMask: number = 1048575
 
 declare -gi currentDeclaration=0 currentStage=0 cacheCount=0 touchedTotal=0 propositionSort=0 failureEpoch=0 leftTerm=0 rightTerm=0
-declare -ga knownName nameKnown constantJob constantKind constantStage constantType constantLevels constantValue constantHeight
+declare -ga knownName nameKnown constantCompared constantJob constantKind constantStage constantType constantLevels constantValue constantHeight
 declare -ga inductiveReflexive inductiveNested inductiveIndices inductiveParameters inductiveConstructorStart inductiveConstructorCount inductiveRecursive constructorList
 declare -ga constructorInductive constructorIndex constructorParameters constructorFields
 declare -ga recursorParameters recursorIndices recursorMotives recursorMinors recursorSingleton recursorRuleStart recursorRuleCount recursorFamily

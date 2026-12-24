@@ -43,6 +43,7 @@ walkResult u32 20
 constantJob u32 26
 constantKind u8 26
 constantStage u8 26
+constantCompared u8 26
 constantType u32 26
 constantLevels u32 26
 constantValue u32 26

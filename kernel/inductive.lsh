@@ -170,6 +170,19 @@ function open_indices(family: number): boolean {
   return 0
 }
 
+function open_nested_indices(family: number): boolean {
+  local index: number = "$stackTop"
+  open_indices "$family"
+  occurs "$result" && reject "nested family index contains the family"
+  local type: number = "$result"
+  while (( index < stackTop )); do
+    occurs "$((nodeRight[stack[index]]))" && reject "nested family index contains the family"
+    (( index += 1 ))
+  done
+  (( result = type ))
+  return 0
+}
+
 function check_family_type(position: number): boolean {
   local name: number = "$((groupNames[position]))"
   local type: number = "$((constantType[name]))"
@@ -422,12 +435,11 @@ function check_rule(rule: number, name: number, family: number, minor: number, l
   return 0
 }
 
-function check_recursor(family: number, minors: number, levels: number, firstMinor: number): boolean {
+function check_recursor_type(family: number, minors: number): boolean {
   local name: number = "$((recursorName[family]))"
   local owner: number = "$((familyName[family]))"
   local base: number = "$stackTop"
   local type: number = 0
-  local index: number = 0
   local count: number = "$((inductiveConstructorCount[owner]))"
   (( recursorParameters[name] == parameterCount && recursorIndices[name] == inductiveIndices[owner] && recursorMotives[name] == familyCount && recursorMinors[name] == minors && recursorRuleCount[name] == count )) || reject "recursor metadata mismatch"
   open_indices "$family"
@@ -440,6 +452,14 @@ function check_recursor(family: number, minors: number, levels: number, firstMin
   if (( type != constantType[name] )); then
     equal "$type" "$((constantType[name]))" || reject "recursor type mismatch"
   fi
+  return 0
+}
+
+function check_recursor_rules(family: number, levels: number, firstMinor: number): boolean {
+  local name: number = "$((recursorName[family]))"
+  local owner: number = "$((familyName[family]))"
+  local index: number = 0
+  local count: number = "$((inductiveConstructorCount[owner]))"
   for (( index = 0; index < count; index++ )); do
     check_rule "$((recursorRuleStart[name] + index))" "$((constructorList[inductiveConstructorStart[owner] + index]))" "$family" "$((firstMinor + index))" "$levels"
   done
@@ -490,18 +510,21 @@ function check_recursors(large: number): boolean {
       push_minor "$((constructorList[inductiveConstructorStart[owner] + index]))" "$family"
     done
   done
-  (( minors = stackTop - minorBase, currentStage = 3, owner = familyName[0] ))
+  (( minors = stackTop - minorBase, owner = familyName[0] ))
   if (( familyCount == 1 && inductiveConstructorCount[owner] == 1 )); then
     equal_levels "$familyLevel" "$zeroLevel" && (( proposition = 1 ))
     if (( proposition == 1 && constructorFields[constructorList[inductiveConstructorStart[owner]]] == 0 )); then
       (( singleton = 1 ))
     fi
   fi
-  (( index = 0 ))
   for (( family = 0; family < familyCount; family++ )); do
     (( first = recursorName[family] ))
     (( constantLevels[first] == names && recursorSingleton[first] == singleton )) || reject "recursor metadata mismatch"
-    check_recursor "$family" "$minors" "$levels" "$index"
+    check_recursor_type "$family" "$minors"
+  done
+  (( index = 0, currentStage = 3 ))
+  for (( family = 0; family < familyCount; family++ )); do
+    check_recursor_rules "$family" "$levels" "$index"
     (( index += inductiveConstructorCount[familyName[family]] ))
   done
   return 0
@@ -575,7 +598,7 @@ function check_inductive(start: number, types: number, recursors: number): boole
   for (( family = 0; family < familyCount; family++ )); do
     (( owner = familyName[family] ))
     if (( family >= types )); then
-      open_indices "$family"
+      open_nested_indices "$family"
       reduce_full "$result"
       (( (nodeTag[result] & 15) == tagSort )) || reject "nested family is not a sort"
       equal_levels "$((nodeLeft[result]))" "$familyLevel" || reject "nested family universe mismatch"

@@ -136,17 +136,20 @@ class Suite:
     def __init__(self, kernel):
         self.kernel, self.failures, self.count = kernel, [], 0
 
-    def run(self, text):
+    def run(self, *texts):
         with tempfile.TemporaryDirectory() as folder:
-            path = pathlib.Path(folder) / "case.ndjson"
-            path.write_bytes(text if isinstance(text, bytes) else text.encode())
-            done = subprocess.run([self.kernel, "--fuel", "2000000", str(path)], capture_output=True, timeout=600)
+            paths = []
+            for position, text in enumerate(texts):
+                path = pathlib.Path(folder) / f"case{position}.ndjson"
+                path.write_bytes(text if isinstance(text, bytes) else text.encode())
+                paths.append(str(path))
+            done = subprocess.run([self.kernel, "--fuel", "2000000", *paths], capture_output=True, timeout=600)
         accepted = done.returncode == 0 and b"Verification is COMPLETE" in done.stdout
         return accepted, done.returncode, done.stderr.decode(errors="replace").strip()
 
-    def expect(self, label, export, message=None):
-        text = "\n".join(export.lines) + "\n" if isinstance(export, Export) else export
-        accepted, status, output = self.run(text)
+    def expect(self, label, export, message=None, challenge=()):
+        texts = ["\n".join(entry.lines) + "\n" if isinstance(entry, Export) else entry for entry in (export, *challenge)]
+        accepted, status, output = self.run(*texts)
         self.count += 1
         if message is None and not accepted:
             self.failures.append(f"{label}: valid export rejected: {output}")
@@ -480,6 +483,60 @@ def check_primitives(suite):
         suite.expect(f"Nat.{target} with another statement", case, "wrong natural certificate")
 
 
+TARGETS = ("riemannHypothesis", "riemannZeta_eq_zero_re", "LFunction_ne_zero_of_half_lt_re", "LFunction_eq_zero_re", "LFunction_eq_zero_re_of_isPrimitive")
+
+
+def statement_export(targets, statement="identity", declared=True):
+    export = Export()
+    proposition = export.sort(0)
+    identity = export.arrow(proposition, export.arrow(export.variable(0), export.variable(1)))
+    choices = {"identity": identity, "constant": export.arrow(proposition, export.arrow(proposition, export.arrow(export.variable(1), export.variable(2))))}
+    proofs = {
+        "identity": export.function(proposition, export.function(export.variable(0), export.variable(0))),
+        "constant": export.function(proposition, export.function(proposition, export.function(export.variable(1), export.variable(0)))),
+    }
+    if declared:
+        export.definition("Statement", proposition, choices[statement])
+    for target in targets:
+        export.theorem(target, export.constant("Statement"), proofs[statement])
+    return export
+
+
+def check_challenges(suite):
+    solution = statement_export(TARGETS)
+    suite.expect("equal challenge", solution, challenge=[statement_export(TARGETS)])
+    suite.expect("challenge with another definition", solution, "challenge declaration differs", [statement_export(TARGETS, "constant")])
+    suite.expect("challenge without a definition", solution, "challenge uses a constant that it does not declare", [statement_export(TARGETS, declared=False)])
+    suite.expect("challenge with a repeated target", solution, "repeated challenge declaration", [statement_export([TARGETS[0]] * 5)])
+    suite.expect("challenge without a target", solution, "challenge does not contain every target", [statement_export(TARGETS[:4])])
+    suite.expect("solution without a target", statement_export(TARGETS[1:]), "challenge declaration is missing", [statement_export(TARGETS)])
+    extra = statement_export(TARGETS)
+    extra.axiom("assumed", extra.constant("Statement"))
+    suite.expect("challenge with an extra axiom", solution, "challenge declaration is missing", [extra])
+    suite.expect("solution with an extra axiom", extra, "disallowed axiom", [statement_export(TARGETS)])
+    placeholder = statement_export(TARGETS)
+    placeholder.axiom("sorryAx", placeholder.sort(0))
+    placeholder.axiom("sorryAx", placeholder.sort(0))
+    suite.expect("challenge with a repeated placeholder", solution, "repeated challenge declaration", [placeholder])
+    source = (ROOT / "fixtures/hidden-index.ndjson").read_text(encoding="utf-8")
+    suite.expect("challenge with a family only", source, "challenge does not contain every target", [source])
+    lines = source.splitlines()
+    position = next(index for index, line in enumerate(lines) if line.startswith('{"inductive"') and len(json.loads(line)["inductive"]["ctors"]) > 0)
+    group = json.loads(lines[position])
+    group["inductive"]["ctors"].pop()
+    lines[position] = dump(group)
+    suite.expect("challenge without a constructor type", source, "challenge uses a constant that it does not declare", ["\n".join(lines) + "\n"])
+
+
+def check_group_scopes(suite):
+    for label, message in (
+        ("nested-inductive-inductive", "nested family index contains the family"),
+        ("recursor-type-self", "unknown constant"),
+    ):
+        path = ROOT / "fixtures" / f"invalid-{label}.ndjson"
+        suite.expect(label, path.read_text(encoding="utf-8"), message)
+
+
 def mutual_order():
     export = before("Nat.mod_lt")
     kept = [line for line in export.lines if '"inductive"' in line]
@@ -533,6 +590,8 @@ def main():
     check_inductives(suite)
     check_primitives(suite)
     check_primitive_shapes(suite)
+    check_challenges(suite)
+    check_group_scopes(suite)
     check_naturals(suite, options.naturals)
     check_levels(suite, options.levels)
     for failure in suite.failures:

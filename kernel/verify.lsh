@@ -191,6 +191,7 @@ function main(): boolean {
     (( targetCount = 0, comparing = 1 ))
     load_export
     (( comparing = 0 ))
+    expect_declared_constants
     (( targetCount == requiredTargets )) || reject "challenge does not contain every target statement"
     echo "Compared $comparedCount challenge constants, $absentCount placeholder axiom omitted, $targetCount target statements identical"
   fi

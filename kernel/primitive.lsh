@@ -495,6 +495,8 @@ function certify_recursion(known: number, self: number): boolean {
 }
 
 function certify_predecessor(function: number, zero: number, successor: number, argument: number): boolean {
+  arrow "$((nodeRight[argument]))" "$((nodeRight[argument]))"
+  expect_type "$((nodeLeft[function]))" "$result"
   make_node "$tagApply" "$function" "$zero"
   expect_equal "$result" "$zero"
   make_node "$tagApply" "$successor" "$argument"

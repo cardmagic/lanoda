@@ -6,6 +6,10 @@ oracles for generating fixtures and differential tests, never substitutes for
 Lanoda's verification result. This is a work in progress, not a claim that
 Lanoda verifies the Riemann Hypothesis (RH).
 
+The milestones below describe the interpreted checker in `src/`. The
+[compiled kernel](compiled-kernel.md) is a separate implementation for the
+complete export, with a larger trusted base.
+
 ## Pinned target
 
 Andrew Sutherland's [verification report](https://math.mit.edu/~drew/shortgrh/)

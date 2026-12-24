@@ -42,12 +42,16 @@ too large for its array.
   kernel builds each axiom type and compares it exactly. All other axioms fail.
 - The kernel derives each recursor type and each recursor rule. It compares
   them with the export. It does not trust the exported rules.
+- Each primitive name, for example `Quot.mk` or `Nat.zero`, is reserved for one
+  kind of declaration. A primitive family cannot be part of a mutual group.
 - A declaration can use only constants from earlier records. The kernel can
   thus check declarations in parallel with the result of a sequential check.
 - With a challenge file, each challenge constant must have the same kind,
   universe parameters and type in the solution. Each challenge definition must
-  have the same value. All five target statements must be present. `sorryAx`
-  is the only challenge constant that can be absent from the solution.
+  have the same value. The challenge must declare each constant that it uses,
+  and it must not repeat a declaration. All five target statements must be
+  present. `sorryAx` is the only challenge constant that can be absent from
+  the solution.
 
 ## Native arithmetic
 
@@ -89,10 +93,30 @@ checkers are test references only. They do not decide a verdict.
 | `scripts/test-kernel-parity.py` | Compiled kernel against the interpreter |
 | `scripts/test-compile-kernel.py` | Compiler against the interpreter, refused text, faults |
 
+An independent audit found two defects in an earlier local revision. Each one
+let an export prove False. `fixtures/unsound-*.ndjson` keeps those exports as
+regression tests. The mutation test uses two
+reference checkers, because one reference is not sufficient to find them.
+
+A second audit found no proof of False. It found four places where the kernel
+was less strict than Lean or accepted a damaged challenge. The kernel now
+refuses all four. `fixtures/invalid-*.ndjson` and the challenge cases in
+`scripts/test-kernel-adversary.py` test them.
+
 ## Limits
 
 - The kernel refuses unsafe and partial declarations.
 - The parser accepts only the canonical key order of `lean4export` 3.1.0.
+- A file without a challenge has no end marker. A file that stops after a
+  complete record is a smaller valid export. Use the challenge and the input
+  digest for a final verdict.
+- The kernel unfolds definitions before it looks for nested families. Thus it
+  accepts some nested families that Lean refuses, for example a definition
+  that hides `List`. No unsound result of this difference is known.
+- The kernel joins nested families that are equal by conversion, for example
+  `List T` and `List (id T)`. Lean keeps them separate, so the kernel refuses
+  such an export.
+- Fuel does not limit all work. Some invalid inputs can run for minutes.
 - Native `div`, `mod` and `gcd` start after their theorems in the export.
 - `land`, `lor`, `xor` and `log2` have no native arithmetic. They reduce by
   their definitions.
