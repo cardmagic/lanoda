@@ -71,6 +71,39 @@ The theorem certificates give a provable equation, and the kernel uses it as
 a conversion rule for closed literals. The official Lean kernel also has this
 rule, but without a certificate.
 
+## Verified export
+
+The kernel accepted the complete pinned export on 24 December 2026.
+
+| Input | Bytes | SHA-256 |
+|---|---:|---|
+| Compact solution | 5,172,274,528 | `ab7b4223b9bd748a1aa68bdb63afb6d6264121fc834aadba7ba3d3796c32115b` |
+| Challenge | 354,827,875 | `20eb99a04b40f6afe1b44931e7ee82b15208542517dc588ace9634acffc41694` |
+
+The run used `--workers 8 --fuel 20000000` on an Apple M2 Ultra with 64 GB of
+RAM. Three complete runs took 53 to 138 seconds. The largest process used 8.0 GB,
+and the sampled sum for all processes was 30 GB. The output was:
+
+```text
+riemannHypothesis: challenge statement is identical (type node 93307692)
+riemannZeta_eq_zero_re: challenge statement is identical (type node 6356711)
+LFunction_ne_zero_of_half_lt_re: challenge statement is identical (type node 6356710)
+LFunction_eq_zero_re: challenge statement is identical (type node 93312356)
+LFunction_eq_zero_re_of_isPrimitive: challenge statement is identical (type node 93312378)
+Compared 54234 challenge constants, 1 placeholder axiom omitted, 5 target statements identical
+propext: permitted axiom assumption
+Quot.sound: permitted axiom assumption
+Classical.choice: permitted axiom assumption
+Checked target theorem riemannHypothesis at declaration 204570
+Checked 204583 of 204583 declarations
+Checked 165589 theorems, 36489 definitions, 79 opaque values, 2419 inductive groups, 4 quotient constants, 3 axiom assumptions
+Verification is COMPLETE
+```
+
+The [roadmap](verification-roadmap.md#pinned-target) has the download links.
+The result says that the proof terms have the stated types in this kernel. It
+is not a review of the mathematics or of the Mathlib definitions.
+
 ## Trusted base
 
 A result of the compiled kernel depends on these parts:
