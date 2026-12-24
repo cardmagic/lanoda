@@ -18,13 +18,9 @@ const knownNatRemainder: number = 8
 const knownNatGcd: number = 9
 const knownNatEqual: number = 10
 const knownNatAtMost: number = 11
-const knownNatAnd: number = 12
-const knownNatOr: number = 13
-const knownNatXor: number = 14
 const knownNatShiftLeft: number = 15
 const knownNatShiftRight: number = 16
 const knownNatPower: number = 17
-const knownNatLogarithm: number = 18
 const knownBool: number = 20
 const knownBoolTrue: number = 21
 const knownBoolFalse: number = 22
@@ -65,11 +61,12 @@ const knownDivisionByZero: number = 56
 const knownDivisorZero: number = 57
 const knownDivisorStep: number = 58
 const abbreviationHeight: number = 4294967295
+const touchedLimit: number = 8000000
 const maximumPower: number = 16777216
 const unfoldMask: number = 65535
 const failureMask: number = 1048575
 
-declare -gi currentDeclaration=0 currentStage=0 cacheCount=0 propositionSort=0 failureEpoch=0 leftTerm=0 rightTerm=0
+declare -gi currentDeclaration=0 currentStage=0 cacheCount=0 touchedTotal=0 propositionSort=0 failureEpoch=0 leftTerm=0 rightTerm=0
 declare -ga knownName nameKnown constantJob constantKind constantStage constantType constantLevels constantValue constantHeight
 declare -ga inductiveReflexive inductiveNested inductiveIndices inductiveParameters inductiveConstructorStart inductiveConstructorCount inductiveRecursive constructorList
 declare -ga constructorInductive constructorIndex constructorParameters constructorFields
@@ -89,11 +86,6 @@ function remember(term: number): boolean {
 function visible(name: number): boolean {
   local job: number = "$((constantJob[name]))"
   (( job != 0 && (job < currentDeclaration || (job == currentDeclaration && constantStage[name] <= currentStage)) )) && return 0
-  return 1
-}
-
-function has_known(name: number, known: number): boolean {
-  (( nameKnown[name] == known )) && return 0
   return 1
 }
 
@@ -117,10 +109,18 @@ function scope_level(level: number): boolean {
   return 0
 }
 
+function expect_level_count(names: number, levels: number): boolean {
+  while (( names != 0 && levels != 0 )); do
+    (( names = pairSecond[names], levels = pairSecond[levels] ))
+  done
+  (( names == levels )) || reject "wrong universe count"
+  return 0
+}
+
 function constant_type(name: number, levels: number): boolean {
   visible "$name" || reject "unknown constant"
+  expect_level_count "$((constantLevels[name]))" "$levels"
   if (( constantLevels[name] == 0 )); then
-    (( levels == 0 )) || reject "wrong universe count"
     (( result = constantType[name] ))
     return 0
   fi
@@ -342,12 +342,6 @@ function binary_natural(operation: number, left: number, right: number): boolean
     natural_remainder "$left" "$right"
   elif (( operation == knownNatGcd )); then
     natural_common_divisor "$left" "$right"
-  elif (( operation == knownNatAnd )); then
-    natural_bitwise 0 "$left" "$right"
-  elif (( operation == knownNatOr )); then
-    natural_bitwise 1 "$left" "$right"
-  elif (( operation == knownNatXor )); then
-    natural_bitwise 2 "$left" "$right"
   else
     natural_small_value "$right" || return 1
     (( result <= maximumPower )) || return 1
@@ -398,20 +392,12 @@ function reduce_natural(term: number): boolean {
   local left: number = 0
   if (( (nodeTag[function] & 15) == tagConstant )); then
     (( name = nodeLeft[function], operation = nameKnown[name] ))
-    if (( operation != knownNatSuccessor )); then
-      (( operation == knownNatLogarithm && constantKind[name] == constantDefinition && constantJob[name] < currentDeclaration )) || return 1
-      accelerated "$operation" || return 1
-    fi
+    (( operation == knownNatSuccessor )) || return 1
     visible "$name" || return 1
     natural_value "$((nodeRight[term]))" || return 1
     (( left = result ))
-    if (( operation == knownNatLogarithm )); then
-      natural_bit_length "$left"
-      small_natural "$((result > 0 ? result - 1 : 0))"
-    else
-      small_natural 1
-      natural_add "$left" "$result"
-    fi
+    small_natural 1
+    natural_add "$left" "$result"
     make_node "$tagNatural" "$result" 0
     return 0
   fi
@@ -1475,4 +1461,25 @@ function equal(left: number, right: number): boolean {
   fi
   (( unequalStamp[slot] = failureEpoch, unequalLeft[slot] = low, unequalRight[slot] = high ))
   return 1
+}
+
+function release_caches(): boolean {
+  local term: number = 0
+  (( touchedTotal += cacheCount ))
+  if (( touchedTotal > touchedLimit )); then
+    inferChecked=()
+    inferPlain=()
+    reducedCore=()
+    reducedCheap=()
+    reducedFull=()
+    equalParent=()
+    cacheTouched=()
+    (( touchedTotal = 0, cacheCount = 0 ))
+    return 0
+  fi
+  while (( cacheCount > 0 )); do
+    (( cacheCount -= 1, term = cacheTouched[cacheCount] ))
+    (( inferChecked[term] = 0, inferPlain[term] = 0, reducedCore[term] = 0, reducedCheap[term] = 0, reducedFull[term] = 0, equalParent[term] = 0 ))
+  done
+  return 0
 }

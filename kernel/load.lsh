@@ -254,20 +254,12 @@ function classify_natural(): boolean {
     (( result = knownNatEqual ))
   elif at_text '"ble"}}'; then
     (( result = knownNatAtMost ))
-  elif at_text '"land"}}'; then
-    (( result = knownNatAnd ))
-  elif at_text '"lor"}}'; then
-    (( result = knownNatOr ))
-  elif at_text '"xor"}}'; then
-    (( result = knownNatXor ))
   elif at_text '"shiftLeft"}}'; then
     (( result = knownNatShiftLeft ))
   elif at_text '"shiftRight"}}'; then
     (( result = knownNatShiftRight ))
   elif at_text '"pow"}}'; then
     (( result = knownNatPower ))
-  elif at_text '"log2"}}'; then
-    (( result = knownNatLogarithm ))
   elif at_text '"le"}}'; then
     (( result = knownNatOrder ))
   elif at_text '"mod_lt"}}'; then
@@ -1040,7 +1032,7 @@ function load_family(): boolean {
   (( parameters = result ))
   expect_text ',"type":'
   map_node
-  store_constant "$name" "$constantInductive" 0 "$levels" "$result"
+  store_constant "$name" "$constantInductive" 1 "$levels" "$result"
   expect_text '}'
   if (( comparing == 1 )); then
     agree "$((inductiveIndices[name]))" "$indices"

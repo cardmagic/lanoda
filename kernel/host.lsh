@@ -1,0 +1,91 @@
+# typed: strong
+declare -gi hostLine=0 hostJob=0 hostSecond=0
+var hostText: string = ""
+var hostPath: string = ""
+var hostSecondPath: string = ""
+declare -ga hostLines hostBytes
+
+function host_open(path: string): boolean {
+  mapfile -t hostLines < "$path"
+  (( hostLine = 0 ))
+  hostPath="$path"
+  return 0
+}
+
+function next_line(): boolean {
+  local index: number = 0
+  (( hostLine < ${#hostLines[@]} )) || return 1
+  hostText="${hostLines[hostLine]}"
+  (( hostLine += 1, lineNumber += 1, cursor = 0 ))
+  mapfile -t hostBytes < <(printf '%s' "$hostText" | od -An -v -tu1 | tr -s ' ' '\n' | sed '/^$/d')
+  for (( index = 0; index < ${#hostBytes[@]}; index++ )); do
+    (( lineBytes[index] = hostBytes[index] ))
+  done
+  (( lineBytes[index] = 0, lineBytes[index + 1] = 0 ))
+  (( lineLength = index ))
+  hostText="$(printf '%s' "$hostText" | LC_ALL=C tr '\200-\377' '?')"
+  return 0
+}
+
+function at_text(text: string): boolean {
+  [[ "${hostText:cursor:${#text}}" == "$text" ]] || return 1
+  (( cursor += ${#text} ))
+  return 0
+}
+
+function expect_text(text: string): boolean {
+  at_text "$text" || reject "export record is not canonical"
+  return 0
+}
+
+function host_name(name: number): boolean {
+  if (( name == 0 )); then
+    return 0
+  fi
+  printf ', '
+  put_name "$name"
+  return 0
+}
+
+function reject(message: string): boolean {
+  {
+    printf 'lanoda: %s (line %d, declaration %d' "$message" "$lineNumber" "$currentDeclaration"
+    host_name "$((declName[currentDeclaration]))"
+    printf ')\n'
+  } >&2
+  exit 1
+}
+
+function put_byte(byte: number): boolean {
+  printf "\\x$(printf '%02x' "$byte")"
+  return 0
+}
+
+function input_digest(): boolean {
+  local digest: string = "$(shasum -a 256 "$hostPath")"
+  local size: number = "$(wc -c < "$hostPath")"
+  echo "Input: $size bytes, sha256 ${digest%% *}"
+  return 0
+}
+
+function next_input(): boolean {
+  (( hostSecond == 0 )) || return 1
+  [[ -n "$hostSecondPath" ]] || return 1
+  (( hostSecond = 1 ))
+  host_open "$hostSecondPath"
+  return 0
+}
+
+function next_job(): boolean {
+  (( hostJob < lastDeclaration )) || return 1
+  (( hostJob += 1, currentDeclaration = hostJob ))
+  return 0
+}
+
+function run_workers(count: number, work: string): boolean {
+  (( count > 0 )) || return 1
+  (( hostJob = firstDeclaration - 1 ))
+  [[ "$work" == work_jobs ]] || return 1
+  work_jobs || return 1
+  return 0
+}

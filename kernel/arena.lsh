@@ -347,6 +347,7 @@ function note_node(node: number, tag: number, left: number, right: number): bool
   elif (( tag == tagVariable )); then
     (( bound = left + 1 ))
   elif (( tag == tagFree )); then
+    (( nodeFree[right] <= left && nodeBound[right] == 0 )) || reject "free variable type has a wrong scope"
     (( free = left + 1, open = nodeTag[right] & 16 ))
   elif (( tag == tagSort )); then
     (( open = levelOpen[left] * 16 ))

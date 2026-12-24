@@ -289,32 +289,3 @@ function natural_common_divisor(left: number, right: number): boolean {
   (( result = right ))
   return 0
 }
-
-function natural_bitwise(operation: number, left: number, right: number): boolean {
-  local size: number = "$((naturalSize[left] > naturalSize[right] ? naturalSize[left] : naturalSize[right]))"
-  local index: number = 0
-  local digit: number = 0
-  for (( index = 0; index < size; index++ )); do
-    natural_limb "$left" "$index"
-    (( digit = result ))
-    natural_limb "$right" "$index"
-    (( work[index] = operation == 0 ? digit & result : (operation == 1 ? digit | result : digit ^ result) ))
-  done
-  (( workSize = size ))
-  intern_work
-  return 0
-}
-
-function natural_bit_length(natural: number): boolean {
-  local size: number = "$((naturalSize[natural]))"
-  local top: number = 0
-  local bits: number = 0
-  if (( size > 0 )); then
-    (( top = limbs[naturalStart[natural] + size - 1], bits = (size - 1) * limbBits ))
-    while (( top > 0 )); do
-      (( top = top >> 1, bits += 1 ))
-    done
-  fi
-  (( result = bits ))
-  return 0
-}

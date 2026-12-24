@@ -534,7 +534,7 @@ function certify_comparison(known: number, self: number, left: number, right: nu
 
 function certify_operation(name: number): boolean {
   local known: number = "$((nameKnown[name]))"
-  (( known >= knownNatAdd && known <= knownNatLogarithm )) || return 0
+  (( known >= knownNatAdd && known <= knownNatPower )) || return 0
   (( constantLevels[name] == 0 )) || reject "wrong natural operation"
   make_node "$tagConstant" "$name" 0
   if (( known == knownNatAdd || known == knownNatSubtract || known == knownNatMultiply || known == knownNatPower || known == knownNatEqual || known == knownNatAtMost )); then
