@@ -1,0 +1,98 @@
+# Compiled kernel for complete exports
+
+The interpreted checker in `src/` cannot hold or check an export of
+93 million expressions. The compiled kernel in `kernel/` can. It is a separate
+and complete implementation of the Lean 4 typing rules for safe declarations.
+
+## How it works
+
+The proof rules are strongly typed Lucash source in `kernel/*.lsh`. The source
+uses a small numeric subset of the language. `scripts/compile-kernel.py`
+translates that subset to C and refuses all other text. The same source also
+runs in the Lucash interpreter without the compiler.
+
+```sh
+python3 scripts/compile-kernel.py --output lanoda-kernel
+./lanoda-kernel --workers 8 --fuel 20000000 SOLUTION.ndjson CHALLENGE.ndjson
+scripts/interpret-kernel.sh fixtures/hidden-index.ndjson
+```
+
+The interpreter is useful for small exports only.
+
+| File | Content |
+|---|---|
+| `kernel/arena.lsh` | Shared terms, substitution, universe comparison |
+| `kernel/natural.lsh` | Natural numbers of any size |
+| `kernel/check.lsh` | Type inference, reduction, conversion |
+| `kernel/inductive.lsh` | Inductive, mutual and nested families, recursors |
+| `kernel/primitive.lsh` | Permitted axioms, quotients, pinned families |
+| `kernel/certificate.lsh` | Certificates for native arithmetic |
+| `kernel/load.lsh` | Strict parser for canonical NDJSON 3.1.0 |
+| `kernel/verify.lsh` | Declaration order, workers, final account |
+
+## Rules for acceptance
+
+The program returns status 0 and prints `Verification is COMPLETE` only if
+each declaration in the export passes. All other results are failures. This
+includes exhausted fuel, a stopped worker, a partial range and a value that is
+too large for its array.
+
+- Each theorem, definition and opaque value is checked against its type.
+- The three axioms are `propext`, `Classical.choice` and `Quot.sound`. The
+  kernel builds each axiom type and compares it exactly. All other axioms fail.
+- The kernel derives each recursor type and each recursor rule. It compares
+  them with the export. It does not trust the exported rules.
+- A declaration can use only constants from earlier records. The kernel can
+  thus check declarations in parallel with the result of a sequential check.
+- With a challenge file, each challenge constant must have the same kind,
+  universe parameters and type in the solution. Each challenge definition must
+  have the same value. All five target statements must be present. `sorryAx`
+  is the only challenge constant that can be absent from the solution.
+
+## Native arithmetic
+
+Literals use native arithmetic only after the kernel checks a certificate.
+
+| Operation | Certificate |
+|---|---|
+| `add`, `sub`, `mul`, `pow`, `beq`, `ble` | Recursion equations, by conversion |
+| `shiftLeft`, `shiftRight` | Recursion equations, by conversion |
+| `div`, `mod` | `Nat.mod_lt`, `Nat.mod_add_div`, `Nat.div_zero` |
+| `gcd` | `Nat.gcd_zero_left`, `Nat.gcd_rec` and the `mod` certificate |
+
+The kernel builds each theorem statement and compares it by conversion. The
+name only finds the theorem. These theorems have one solution, so they
+determine the native result. The equation certificates follow from conversion.
+The theorem certificates give a provable equation, and the kernel uses it as
+a conversion rule for closed literals. The official Lean kernel also has this
+rule, but without a certificate.
+
+## Trusted base
+
+A result of the compiled kernel depends on these parts:
+
+- the rules in `kernel/*.lsh`;
+- `scripts/compile-kernel.py`, `kernel/storage.txt` and `scripts/kernel-runtime.c`;
+- Python, clang, the operating system and the hardware.
+
+This is more than the trusted base of the interpreted checker. The tests below
+decrease the risk, but they are not a proof of correctness. Lean and other
+checkers are test references only. They do not decide a verdict.
+
+## Tests
+
+| Command | Subject |
+|---|---|
+| `lvx lest tests/kernel.test.lsh` | All of the subjects below, with small samples |
+| `scripts/test-kernel-adversary.py` | Invalid exports, universes and arithmetic against Python models |
+| `scripts/test-kernel-mutations.py` | Changed Lean exports against an external checker |
+| `scripts/test-kernel-parity.py` | Compiled kernel against the interpreter |
+| `scripts/test-compile-kernel.py` | Compiler against the interpreter, refused text, faults |
+
+## Limits
+
+- The kernel refuses unsafe and partial declarations.
+- The parser accepts only the canonical key order of `lean4export` 3.1.0.
+- Native `div`, `mod` and `gcd` start after their theorems in the export.
+- `land`, `lor`, `xor` and `log2` have no native arithmetic. They reduce by
+  their definitions.

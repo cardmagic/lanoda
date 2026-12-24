@@ -9,6 +9,10 @@ natural numerals, small inductive families and quotient computations. The
 checked-in exports are small, reproducible examples. This experimental subset
 cannot check full Mathlib or multi-GB exports.
 
+For the complete pinned Mathlib-scale export, use the
+[compiled kernel](docs/compiled-kernel.md). It has a larger trusted base than
+the interpreted checker.
+
 ## Run without a checkout
 
 With Lucash 0.6.0 or newer installed, use `lvx` to run the released checker
