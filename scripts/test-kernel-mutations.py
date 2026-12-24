@@ -2,8 +2,10 @@
 """Mutate genuine Lean exports and compare the kernel with a reference checker.
 
 Each mutant changes one field of one record. The kernel must never accept a
-mutant that the second reference rejects. The reference verdicts are only test
-oracles. The kernel does not read them.
+mutant that the second reference rejects. There is one exception: a mutant can
+give new unique names to constants that no primitive rule names. Then it is the
+original export, which the second reference must accept. The reference verdicts
+are only test oracles. The kernel does not read them.
 """
 import argparse
 import collections
@@ -15,6 +17,11 @@ import subprocess
 import sys
 import tempfile
 
+PRIMITIVE_ROOTS = {
+    "Nat", "Bool", "String", "List", "Char", "Quot", "Eq", "Iff", "Nonempty", "propext", "Classical", "sorryAx",
+    "riemannHypothesis", "riemannZeta_eq_zero_re", "LFunction_ne_zero_of_half_lt_re", "LFunction_eq_zero_re",
+    "LFunction_eq_zero_re_of_isPrimitive",
+}
 PERMITTED = ["propext", "Classical.choice", "Quot.sound"]
 
 
@@ -30,6 +37,33 @@ def near(random_source, value, limit):
     else:
         candidate = random_source.randrange(limit)
     return candidate if 0 <= candidate < limit and candidate != value else None
+
+
+def full_names(lines):
+    names = {0: ()}
+    for line in lines[1:]:
+        record = json.loads(line)
+        if "in" not in record:
+            continue
+        kind = "str" if "str" in record else "num"
+        part = record[kind]
+        if part["pre"] not in names:
+            return None
+        names[record["in"]] = (*names[part["pre"]], (kind, part.get("str", part.get("i"))))
+    return names
+
+
+def only_renames(original, mutant):
+    changed = [(before, after) for before, after in zip(original, mutant, strict=True) if before != after]
+    if len(changed) != 1 or any("in" not in json.loads(line) for line in changed[0]):
+        return False
+    before, after = full_names(original), full_names(mutant)
+    if before is None or after is None or before.keys() != after.keys():
+        return False
+    if len(set(before.values())) != len(before) or len(set(after.values())) != len(after):
+        return False
+    moved = [name for index in before if before[index] != after[index] for name in (before[index], after[index])]
+    return all(name[0][1] not in PRIMITIVE_ROOTS for name in moved)
 
 
 def numeric_places(node, path=()):
@@ -128,17 +162,21 @@ def main():
             accepted, reason, status = run_kernel(options.kernel, path)
             reference = run_reference(options.reference, path)
             confirmed = not accepted or run_second(options.second, path)
+            renamed = not confirmed and only_renames(sources[source], lines)
+            confirmed = confirmed or renamed
             label = f"{source.name} line {line} {field}: {before} -> {after}"
             if options.keep and not confirmed:
                 options.keep.mkdir(parents=True, exist_ok=True)
                 (options.keep / f"mutant-{options.seed}-{number}.ndjson").write_bytes(path.read_bytes())
-            return accepted, reference, reason, status, label, confirmed
+            return accepted, reference, reason, status, label, confirmed, renamed
 
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
-        for accepted, reference, reason, status, label, confirmed in pool.map(attempt, range(options.count)):
+        for accepted, reference, reason, status, label, confirmed, renamed in pool.map(attempt, range(options.count)):
             tally[(accepted, reference)] += 1
             if not accepted:
                 reasons[reason.split(" (")[0]] += 1
+            if renamed:
+                print(f"unique new names only: {label}")
             if not confirmed:
                 unsound.append(label)
             if status not in (0, 1, 2):
