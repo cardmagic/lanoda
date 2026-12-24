@@ -1,0 +1,542 @@
+# typed: strong
+declare -gi builtFirst=0 builtSecond=0 builtThird=0 builtLevels=0
+
+function variable(index: number): boolean {
+  make_node "$tagVariable" "$index" 0
+  return 0
+}
+
+function known_term(known: number, levels: number): boolean {
+  (( knownName[known] != 0 )) || reject "required constant is missing"
+  make_node "$tagConstant" "$((knownName[known]))" "$levels"
+  return 0
+}
+
+function apply_variable(function: number, index: number): boolean {
+  variable "$index"
+  make_node "$tagApply" "$function" "$result"
+  return 0
+}
+
+function arrow(domain: number, body: number): boolean {
+  make_node "$tagForall" "$domain" "$body"
+  return 0
+}
+
+function single_level(level: number): boolean {
+  make_pair "$level" 0
+  return 0
+}
+
+function only_parameter(names: number): boolean {
+  (( names != 0 )) || reject "wrong primitive universes"
+  (( pairSecond[names] == 0 )) || reject "wrong primitive universes"
+  make_level "$levelParameter" "$((pairFirst[names]))" 0
+  return 0
+}
+
+function sort_of(level: number): boolean {
+  make_node "$tagSort" "$level" 0
+  return 0
+}
+
+function expect_type(name: number, type: number): boolean {
+  (( constantType[name] == type )) || reject "wrong primitive signature"
+  return 0
+}
+
+function constructor_at(family: number, index: number, known: number): boolean {
+  (( result = constructorList[inductiveConstructorStart[family] + index] ))
+  (( nameKnown[result] == known )) || reject "wrong primitive constructor"
+  return 0
+}
+
+function pin_plain_data(family: number, first: number, second: number): boolean {
+  local self: number = 0
+  local type: number = 0
+  (( constantLevels[family] == 0 && inductiveConstructorCount[family] == 2 )) || reject "wrong primitive family"
+  sort_of "$oneLevel"
+  expect_type "$family" "$result"
+  make_node "$tagConstant" "$family" 0
+  (( self = result ))
+  constructor_at "$family" 0 "$first"
+  expect_type "$result" "$self"
+  constructor_at "$family" 1 "$second"
+  (( type = result ))
+  if (( second == knownNatSuccessor )); then
+    arrow "$self" "$self"
+    (( self = result ))
+  fi
+  expect_type "$type" "$self"
+  return 0
+}
+
+function relation_type(): boolean {
+  variable 1
+  local inner: number = "$result"
+  arrow "$inner" "$propositionSort"
+  local tail: number = "$result"
+  variable 0
+  arrow "$result" "$tail"
+  return 0
+}
+
+function pin_equality(family: number): boolean {
+  local level: number = 0
+  local sort: number = 0
+  local body: number = 0
+  local head: number = 0
+  only_parameter "$((constantLevels[family]))"
+  (( level = result ))
+  (( inductiveConstructorCount[family] == 1 )) || reject "wrong primitive family"
+  sort_of "$level"
+  (( sort = result ))
+  relation_type
+  arrow "$sort" "$result"
+  expect_type "$family" "$result"
+  single_level "$level"
+  known_term "$knownEq" "$result"
+  apply_variable "$result" 1
+  apply_variable "$result" 0
+  apply_variable "$result" 0
+  (( body = result ))
+  variable 0
+  arrow "$result" "$body"
+  arrow "$sort" "$result"
+  (( head = result ))
+  constructor_at "$family" 0 "$knownEqReflexive"
+  expect_type "$result" "$head"
+  return 0
+}
+
+function pin_equivalence(family: number): boolean {
+  local body: number = 0
+  local forward: number = 0
+  local backward: number = 0
+  local last: number = 0
+  (( constantLevels[family] == 0 && inductiveConstructorCount[family] == 1 )) || reject "wrong primitive family"
+  arrow "$propositionSort" "$propositionSort"
+  arrow "$propositionSort" "$result"
+  expect_type "$family" "$result"
+  known_term "$knownIff" 0
+  apply_variable "$result" 3
+  apply_variable "$result" 2
+  (( body = result ))
+  variable 1
+  (( last = result ))
+  arrow "$last" "$last"
+  (( forward = result ))
+  variable 3
+  arrow "$last" "$result"
+  arrow "$result" "$body"
+  arrow "$forward" "$result"
+  arrow "$propositionSort" "$result"
+  arrow "$propositionSort" "$result"
+  (( backward = result ))
+  constructor_at "$family" 0 "$knownIffIntroduction"
+  expect_type "$result" "$backward"
+  return 0
+}
+
+function pin_nonempty(family: number): boolean {
+  local level: number = 0
+  local sort: number = 0
+  local body: number = 0
+  only_parameter "$((constantLevels[family]))"
+  (( level = result ))
+  (( inductiveConstructorCount[family] == 1 )) || reject "wrong primitive family"
+  sort_of "$level"
+  (( sort = result ))
+  arrow "$sort" "$propositionSort"
+  expect_type "$family" "$result"
+  single_level "$level"
+  known_term "$knownNonempty" "$result"
+  apply_variable "$result" 1
+  (( body = result ))
+  variable 0
+  arrow "$result" "$body"
+  arrow "$sort" "$result"
+  (( body = result ))
+  constructor_at "$family" 0 "$knownNonemptyIntroduction"
+  expect_type "$result" "$body"
+  return 0
+}
+
+function pin_inductive(name: number): boolean {
+  local known: number = "$((nameKnown[name]))"
+  if (( known == knownNat )); then
+    pin_plain_data "$name" "$knownNatZero" "$knownNatSuccessor"
+  elif (( known == knownBool )); then
+    pin_plain_data "$name" "$knownBoolFalse" "$knownBoolTrue"
+  elif (( known == knownEq )); then
+    pin_equality "$name"
+  elif (( known == knownIff )); then
+    pin_equivalence "$name"
+  elif (( known == knownNonempty )); then
+    pin_nonempty "$name"
+  fi
+  return 0
+}
+
+function require_pinned(known: number): boolean {
+  known_constant "$known"
+  (( constantKind[knownName[known]] == constantInductive )) || reject "primitive is not an inductive family"
+  return 0
+}
+
+function extensionality_type(): boolean {
+  local body: number = 0
+  require_pinned "$knownIff"
+  require_pinned "$knownEq"
+  single_level "$oneLevel"
+  known_term "$knownEq" "$result"
+  make_node "$tagApply" "$result" "$propositionSort"
+  apply_variable "$result" 2
+  apply_variable "$result" 1
+  (( body = result ))
+  known_term "$knownIff" 0
+  apply_variable "$result" 1
+  apply_variable "$result" 0
+  arrow "$result" "$body"
+  arrow "$propositionSort" "$result"
+  arrow "$propositionSort" "$result"
+  return 0
+}
+
+function choice_type(level: number): boolean {
+  local body: number = 0
+  require_pinned "$knownNonempty"
+  variable 1
+  (( body = result ))
+  single_level "$level"
+  known_term "$knownNonempty" "$result"
+  apply_variable "$result" 0
+  arrow "$result" "$body"
+  (( body = result ))
+  sort_of "$level"
+  arrow "$result" "$body"
+  return 0
+}
+
+function quotient_term(known: number, levels: number, carrier: number): boolean {
+  known_term "$known" "$levels"
+  apply_variable "$result" "$carrier"
+  apply_variable "$result" "$((carrier - 1))"
+  return 0
+}
+
+function under_relation(level: number, body: number): boolean {
+  relation_type
+  arrow "$result" "$body"
+  local rest: number = "$result"
+  sort_of "$level"
+  arrow "$result" "$rest"
+  return 0
+}
+
+function related(relation: number, left: number, right: number): boolean {
+  variable "$relation"
+  apply_variable "$result" "$left"
+  apply_variable "$result" "$right"
+  return 0
+}
+
+function sound_type(level: number): boolean {
+  local levels: number = 0
+  local left: number = 0
+  local right: number = 0
+  local body: number = 0
+  require_pinned "$knownEq"
+  single_level "$level"
+  (( levels = result ))
+  quotient_term "$knownQuotMake" "$levels" 4
+  apply_variable "$result" 2
+  (( left = result ))
+  quotient_term "$knownQuotMake" "$levels" 4
+  apply_variable "$result" 1
+  (( right = result ))
+  quotient_term "$knownQuot" "$levels" 4
+  (( body = result ))
+  known_term "$knownEq" "$levels"
+  make_node "$tagApply" "$result" "$body"
+  make_node "$tagApply" "$result" "$left"
+  make_node "$tagApply" "$result" "$right"
+  (( body = result ))
+  related 2 1 0
+  arrow "$result" "$body"
+  (( body = result ))
+  variable 2
+  arrow "$result" "$body"
+  (( body = result ))
+  variable 1
+  arrow "$result" "$body"
+  under_relation "$level" "$result"
+  return 0
+}
+
+function lift_type(level: number, target: number): boolean {
+  local levels: number = 0
+  local body: number = 0
+  local condition: number = 0
+  local left: number = 0
+  require_pinned "$knownEq"
+  single_level "$level"
+  quotient_term "$knownQuot" "$result" 4
+  (( body = result ))
+  variable 3
+  arrow "$body" "$result"
+  (( body = result ))
+  variable 3
+  apply_variable "$result" 2
+  (( left = result ))
+  variable 3
+  apply_variable "$result" 1
+  (( condition = result ))
+  single_level "$target"
+  known_term "$knownEq" "$result"
+  apply_variable "$result" 4
+  make_node "$tagApply" "$result" "$left"
+  make_node "$tagApply" "$result" "$condition"
+  (( condition = result ))
+  related 4 1 0
+  arrow "$result" "$condition"
+  (( condition = result ))
+  variable 4
+  arrow "$result" "$condition"
+  (( condition = result ))
+  variable 3
+  arrow "$result" "$condition"
+  arrow "$result" "$body"
+  (( body = result ))
+  variable 1
+  (( left = result ))
+  variable 2
+  arrow "$result" "$left"
+  arrow "$result" "$body"
+  (( body = result ))
+  sort_of "$target"
+  arrow "$result" "$body"
+  under_relation "$level" "$result"
+  return 0
+}
+
+function induction_type(level: number): boolean {
+  local levels: number = 0
+  local body: number = 0
+  local step: number = 0
+  single_level "$level"
+  (( levels = result ))
+  variable 2
+  apply_variable "$result" 0
+  (( body = result ))
+  quotient_term "$knownQuot" "$levels" 3
+  arrow "$result" "$body"
+  (( body = result ))
+  quotient_term "$knownQuotMake" "$levels" 3
+  apply_variable "$result" 0
+  (( step = result ))
+  variable 1
+  make_node "$tagApply" "$result" "$step"
+  (( step = result ))
+  variable 2
+  arrow "$result" "$step"
+  arrow "$result" "$body"
+  (( body = result ))
+  quotient_term "$knownQuot" "$levels" 1
+  arrow "$result" "$propositionSort"
+  arrow "$result" "$body"
+  under_relation "$level" "$result"
+  return 0
+}
+
+function check_axiom(name: number): boolean {
+  local known: number = "$((nameKnown[name]))"
+  if (( known == knownPropositionExtensionality )); then
+    (( constantLevels[name] == 0 )) || reject "wrong axiom universes"
+    extensionality_type
+  elif (( known == knownChoice )); then
+    only_parameter "$((constantLevels[name]))"
+    choice_type "$result"
+  elif (( known == knownQuotSound )); then
+    only_parameter "$((constantLevels[name]))"
+    known_constant "$knownQuotLift"
+    known_constant "$knownQuotInduction"
+    only_parameter "$((constantLevels[name]))"
+    sound_type "$result"
+  else
+    reject "disallowed axiom"
+  fi
+  expect_type "$name" "$result"
+  return 0
+}
+
+function check_quotient(name: number): boolean {
+  local known: number = "$((nameKnown[name]))"
+  local names: number = "$((constantLevels[name]))"
+  local level: number = 0
+  local target: number = 0
+  if (( known == knownQuotLift )); then
+    (( names != 0 )) || reject "wrong quotient universes"
+    (( target = pairSecond[names] ))
+    only_parameter "$target"
+    (( target = result ))
+    (( pairFirst[names] != pairFirst[pairSecond[names]] )) || reject "wrong quotient universes"
+    make_level "$levelParameter" "$((pairFirst[names]))" 0
+    (( level = result ))
+    lift_type "$level" "$target"
+  else
+    only_parameter "$names"
+    (( level = result ))
+    if (( known == knownQuot )); then
+      sort_of "$level"
+      under_relation "$level" "$result"
+    elif (( known == knownQuotMake )); then
+      single_level "$level"
+      quotient_term "$knownQuot" "$result" 2
+      (( target = result ))
+      variable 1
+      arrow "$result" "$target"
+      under_relation "$level" "$result"
+    elif (( known == knownQuotInduction )); then
+      induction_type "$level"
+    else
+      reject "unknown quotient constant"
+    fi
+  fi
+  expect_type "$name" "$result"
+  return 0
+}
+
+function expect_equal(left: number, right: number): boolean {
+  equal "$left" "$right" || reject "natural operation does not satisfy its equation"
+  return 0
+}
+
+function operate(function: number, left: number, right: number): boolean {
+  make_node "$tagApply" "$function" "$left"
+  make_node "$tagApply" "$result" "$right"
+  return 0
+}
+
+function earlier_operation(known: number): boolean {
+  (( knownName[known] != 0 )) || reject "natural operation is missing"
+  (( constantKind[knownName[known]] == constantDefinition && constantJob[knownName[known]] < currentDeclaration )) || reject "natural operation is not checked yet"
+  make_node "$tagConstant" "$((knownName[known]))" 0
+  return 0
+}
+
+function certify_recursion(known: number, self: number): boolean {
+  local nat: number = 0
+  local zero: number = 0
+  local successor: number = 0
+  local left: number = 0
+  local right: number = 0
+  local step: number = 0
+  local value: number = 0
+  local expected: number = 0
+  require_pinned "$knownNat"
+  (( nat = result ))
+  known_constant "$knownNatZero"
+  (( zero = result ))
+  known_constant "$knownNatSuccessor"
+  (( successor = result ))
+  make_node "$tagFree" 0 "$nat"
+  (( left = result ))
+  make_node "$tagFree" 1 "$nat"
+  (( right = result ))
+  make_node "$tagApply" "$successor" "$right"
+  (( step = result ))
+  if (( known == knownNatEqual || known == knownNatAtMost )); then
+    certify_comparison "$known" "$self" "$left" "$right"
+    return 0
+  fi
+  arrow "$nat" "$nat"
+  arrow "$nat" "$result"
+  expect_type "$((nodeLeft[self]))" "$result"
+  operate "$self" "$left" "$zero"
+  (( value = result ))
+  if (( known == knownNatAdd || known == knownNatSubtract )); then
+    (( expected = left ))
+  elif (( known == knownNatPower )); then
+    make_node "$tagApply" "$successor" "$zero"
+    (( expected = result ))
+  else
+    (( expected = zero ))
+  fi
+  expect_equal "$value" "$expected"
+  operate "$self" "$left" "$right"
+  (( value = result ))
+  if (( known == knownNatAdd )); then
+    make_node "$tagApply" "$successor" "$value"
+  elif (( known == knownNatSubtract )); then
+    known_constant "$knownNatPredecessor"
+    certify_predecessor "$result" "$zero" "$successor" "$right"
+    make_node "$tagApply" "$result" "$value"
+  elif (( known == knownNatMultiply )); then
+    earlier_operation "$knownNatAdd"
+    operate "$result" "$value" "$left"
+  else
+    earlier_operation "$knownNatMultiply"
+    operate "$result" "$value" "$left"
+  fi
+  (( expected = result ))
+  operate "$self" "$left" "$step"
+  expect_equal "$result" "$expected"
+  return 0
+}
+
+function certify_predecessor(function: number, zero: number, successor: number, argument: number): boolean {
+  make_node "$tagApply" "$function" "$zero"
+  expect_equal "$result" "$zero"
+  make_node "$tagApply" "$successor" "$argument"
+  make_node "$tagApply" "$function" "$result"
+  expect_equal "$result" "$argument"
+  (( result = function ))
+  return 0
+}
+
+function certify_comparison(known: number, self: number, left: number, right: number): boolean {
+  local zero: number = 0
+  local truth: number = 0
+  local falsity: number = 0
+  local nextLeft: number = 0
+  local nextRight: number = 0
+  require_pinned "$knownBool"
+  arrow "$((nodeRight[left]))" "$result"
+  arrow "$((nodeRight[left]))" "$result"
+  expect_type "$((nodeLeft[self]))" "$result"
+  known_constant "$knownBoolTrue"
+  (( truth = result ))
+  known_constant "$knownBoolFalse"
+  (( falsity = result ))
+  known_constant "$knownNatZero"
+  (( zero = result ))
+  known_constant "$knownNatSuccessor"
+  make_node "$tagApply" "$result" "$left"
+  (( nextLeft = result ))
+  known_constant "$knownNatSuccessor"
+  make_node "$tagApply" "$result" "$right"
+  (( nextRight = result ))
+  operate "$self" "$zero" "$zero"
+  expect_equal "$result" "$truth"
+  operate "$self" "$zero" "$nextRight"
+  expect_equal "$result" "$((known == knownNatAtMost ? truth : falsity))"
+  operate "$self" "$nextLeft" "$zero"
+  expect_equal "$result" "$falsity"
+  operate "$self" "$left" "$right"
+  (( truth = result ))
+  operate "$self" "$nextLeft" "$nextRight"
+  expect_equal "$result" "$truth"
+  return 0
+}
+
+function certify_operation(name: number): boolean {
+  local known: number = "$((nameKnown[name]))"
+  (( known >= knownNatAdd && known <= knownNatLogarithm )) || return 0
+  (( constantLevels[name] == 0 )) || reject "wrong natural operation"
+  make_node "$tagConstant" "$name" 0
+  if (( known == knownNatAdd || known == knownNatSubtract || known == knownNatMultiply || known == knownNatPower || known == knownNatEqual || known == knownNatAtMost )); then
+    certify_recursion "$known" "$result"
+  fi
+  return 0
+}

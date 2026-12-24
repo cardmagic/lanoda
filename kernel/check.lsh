@@ -1,0 +1,1422 @@
+# typed: strong
+const constantAxiom: number = 1
+const constantDefinition: number = 2
+const constantTheorem: number = 3
+const constantOpaque: number = 4
+const constantQuotient: number = 5
+const constantInductive: number = 6
+const constantConstructor: number = 7
+const constantRecursor: number = 8
+const knownNat: number = 1
+const knownNatZero: number = 2
+const knownNatSuccessor: number = 3
+const knownNatAdd: number = 4
+const knownNatSubtract: number = 5
+const knownNatMultiply: number = 6
+const knownNatDivide: number = 7
+const knownNatRemainder: number = 8
+const knownNatGcd: number = 9
+const knownNatEqual: number = 10
+const knownNatAtMost: number = 11
+const knownNatAnd: number = 12
+const knownNatOr: number = 13
+const knownNatXor: number = 14
+const knownNatShiftLeft: number = 15
+const knownNatShiftRight: number = 16
+const knownNatPower: number = 17
+const knownNatLogarithm: number = 18
+const knownBool: number = 20
+const knownBoolTrue: number = 21
+const knownBoolFalse: number = 22
+const knownString: number = 23
+const knownStringOfList: number = 24
+const knownList: number = 25
+const knownListNil: number = 26
+const knownListCons: number = 27
+const knownChar: number = 28
+const knownCharOfNat: number = 29
+const knownQuot: number = 30
+const knownQuotMake: number = 31
+const knownQuotLift: number = 32
+const knownQuotInduction: number = 33
+const knownEq: number = 34
+const knownEqReflexive: number = 35
+const knownIff: number = 36
+const knownIffIntroduction: number = 37
+const knownNonempty: number = 38
+const knownNonemptyIntroduction: number = 39
+const knownPropositionExtensionality: number = 40
+const knownClassical: number = 41
+const knownChoice: number = 42
+const knownQuotSound: number = 43
+const knownTarget: number = 44
+const knownNatPredecessor: number = 45
+const knownZetaTarget: number = 46
+const knownHalfTarget: number = 47
+const knownFunctionTarget: number = 48
+const knownPrimitiveTarget: number = 49
+const knownSorry: number = 50
+const maximumPower: number = 16777216
+const unfoldMask: number = 65535
+const failureMask: number = 1048575
+
+declare -gi currentDeclaration=0 currentStage=0 cacheCount=0 propositionSort=0 failureEpoch=0 leftTerm=0 rightTerm=0
+declare -ga knownName nameKnown constantJob constantKind constantStage constantType constantLevels constantValue constantHeight
+declare -ga inductiveReflexive inductiveNested inductiveIndices inductiveParameters inductiveConstructorStart inductiveConstructorCount inductiveRecursive constructorList
+declare -ga constructorInductive constructorIndex constructorParameters constructorFields
+declare -ga recursorParameters recursorIndices recursorMotives recursorMinors recursorSingleton recursorRuleStart recursorRuleCount recursorFamily
+declare -ga ruleConstructor ruleFields ruleValue
+declare -ga inferChecked inferPlain reducedCore reducedCheap reducedFull equalParent cacheTouched
+declare -ga unfoldName unfoldLevels unfoldStamp unfoldResult failureLeft failureRight failureStamp
+declare -ga activeLevel textStart textLength textBytes
+
+function remember(term: number): boolean {
+  if (( inferChecked[term] == 0 && inferPlain[term] == 0 && reducedCore[term] == 0 && reducedCheap[term] == 0 && reducedFull[term] == 0 && equalParent[term] == 0 )); then
+    (( cacheTouched[cacheCount] = term, cacheCount += 1 ))
+  fi
+  return 0
+}
+
+function visible(name: number): boolean {
+  local job: number = "$((constantJob[name]))"
+  (( job != 0 && (job < currentDeclaration || (job == currentDeclaration && constantStage[name] <= currentStage)) )) && return 0
+  return 1
+}
+
+function has_known(name: number, known: number): boolean {
+  (( nameKnown[name] == known )) && return 0
+  return 1
+}
+
+function known_constant(known: number): boolean {
+  (( knownName[known] != 0 )) || reject "required constant is missing"
+  visible "$((knownName[known]))" || reject "required constant is not checked yet"
+  make_node "$tagConstant" "$((knownName[known]))" 0
+  return 0
+}
+
+function scope_level(level: number): boolean {
+  (( levelOpen[level] == 0 )) && return 0
+  if (( levelTag[level] == levelParameter )); then
+    (( activeLevel[levelLeft[level]] == currentDeclaration )) || reject "unbound universe parameter"
+    return 0
+  fi
+  scope_level "$((levelLeft[level]))"
+  if (( levelTag[level] != levelSuccessor )); then
+    scope_level "$((levelRight[level]))"
+  fi
+  return 0
+}
+
+function constant_type(name: number, levels: number): boolean {
+  visible "$name" || reject "unknown constant"
+  if (( constantLevels[name] == 0 )); then
+    (( levels == 0 )) || reject "wrong universe count"
+    (( result = constantType[name] ))
+    return 0
+  fi
+  instantiate_universes "$((constantType[name]))" "$((constantLevels[name]))" "$levels"
+  return 0
+}
+
+function constant_value(name: number, levels: number): boolean {
+  if (( constantLevels[name] == 0 )); then
+    (( levels == 0 )) || reject "wrong universe count"
+    (( result = constantValue[name] ))
+    return 0
+  fi
+  local slot: number = "$(((name * 31 + levels) & unfoldMask))"
+  if (( unfoldStamp[slot] == failureEpoch && unfoldName[slot] == name && unfoldLevels[slot] == levels )); then
+    (( result = unfoldResult[slot] ))
+    return 0
+  fi
+  instantiate_universes "$((constantValue[name]))" "$((constantLevels[name]))" "$levels"
+  (( unfoldStamp[slot] = failureEpoch, unfoldName[slot] = name, unfoldLevels[slot] = levels, unfoldResult[slot] = result ))
+  return 0
+}
+
+function rebuild(head: number, base: number): boolean {
+  (( result = head ))
+  while (( stackTop > base )); do
+    (( stackTop -= 1 ))
+    make_node "$tagApply" "$result" "$((stack[stackTop]))"
+  done
+  return 0
+}
+
+function contract(head: number, base: number): boolean {
+  local body: number = "$head"
+  local count: number = 0
+  while (( (nodeTag[body] & 15) == tagLambda && stackTop - count > base )); do
+    (( body = nodeRight[body], count += 1 ))
+  done
+  instantiate "$body" "$((stackTop - count))" "$count"
+  (( stackTop -= count ))
+  return 0
+}
+
+function unwind(term: number): boolean {
+  while (( (nodeTag[term] & 15) == tagApply )); do
+    (( stack[stackTop] = nodeRight[term], stackTop += 1, term = nodeLeft[term] ))
+  done
+  (( result = term ))
+  return 0
+}
+
+function head_of(term: number): boolean {
+  while (( (nodeTag[term] & 15) == tagApply )); do
+    (( term = nodeLeft[term] ))
+  done
+  (( result = term ))
+  return 0
+}
+
+function argument_count(term: number): boolean {
+  (( result = 0 ))
+  while (( (nodeTag[term] & 15) == tagApply )); do
+    (( term = nodeLeft[term], result += 1 ))
+  done
+  return 0
+}
+
+function natural_constructor(literal: number): boolean {
+  local value: number = "$((nodeLeft[literal]))"
+  if (( naturalSize[value] == 0 )); then
+    known_constant "$knownNatZero"
+    return 0
+  fi
+  small_natural 1
+  natural_subtract "$value" "$result"
+  make_node "$tagNatural" "$result" 0
+  (( value = result ))
+  known_constant "$knownNatSuccessor"
+  make_node "$tagApply" "$result" "$value"
+  return 0
+}
+
+function string_character(position: number): boolean {
+  local first: number = "$((textBytes[position]))"
+  if (( first < 128 )); then
+    (( result = first ))
+  elif (( first < 224 )); then
+    (( result = ((first & 31) << 6) | (textBytes[position + 1] & 63) ))
+  elif (( first < 240 )); then
+    (( result = ((first & 15) << 12) | ((textBytes[position + 1] & 63) << 6) | (textBytes[position + 2] & 63) ))
+  else
+    (( result = ((first & 7) << 18) | ((textBytes[position + 1] & 63) << 12) | ((textBytes[position + 2] & 63) << 6) | (textBytes[position + 3] & 63) ))
+  fi
+  return 0
+}
+
+function string_constructor(literal: number): boolean {
+  local start: number = "$((textStart[nodeLeft[literal]]))"
+  local position: number = "$((start + textLength[nodeLeft[literal]]))"
+  local levels: number = 0
+  local character: number = 0
+  local maker: number = 0
+  local cell: number = 0
+  local list: number = 0
+  local letter: number = 0
+  known_constant "$knownChar"
+  (( character = result ))
+  known_constant "$knownCharOfNat"
+  (( maker = result ))
+  make_pair "$zeroLevel" 0
+  (( levels = result ))
+  make_node "$tagConstant" "$((knownName[knownListNil]))" "$levels"
+  make_node "$tagApply" "$result" "$character"
+  (( list = result ))
+  make_node "$tagConstant" "$((knownName[knownListCons]))" "$levels"
+  make_node "$tagApply" "$result" "$character"
+  (( cell = result ))
+  while (( position > start )); do
+    (( position -= 1 ))
+    if (( (textBytes[position] & 192) != 128 )); then
+      string_character "$position"
+      small_natural "$result"
+      make_node "$tagNatural" "$result" 0
+      make_node "$tagApply" "$maker" "$result"
+      (( letter = result ))
+      make_node "$tagApply" "$cell" "$letter"
+      make_node "$tagApply" "$result" "$list"
+      (( list = result ))
+    fi
+  done
+  known_constant "$knownStringOfList"
+  make_node "$tagApply" "$result" "$list"
+  return 0
+}
+
+function string_witness(character: number): boolean {
+  make_pair "$zeroLevel" 0
+  make_node "$tagConstant" "$((knownName[knownListNil]))" "$result"
+  make_node "$tagApply" "$result" "$character"
+  local list: number = "$result"
+  known_constant "$knownStringOfList"
+  make_node "$tagApply" "$result" "$list"
+  return 0
+}
+
+function string_type(term: number): boolean {
+  local expected: number = 0
+  local character: number = 0
+  local levels: number = 0
+  (( currentDeclaration > 0 )) || reject "string literal outside a declaration"
+  known_constant "$knownString"
+  (( expected = result ))
+  known_constant "$knownChar"
+  (( character = result ))
+  make_pair "$zeroLevel" 0
+  (( levels = result ))
+  (( knownName[knownList] != 0 && knownName[knownListNil] != 0 && knownName[knownListCons] != 0 )) || reject "string literal requires List"
+  (( constantKind[knownName[knownList]] == constantInductive && constantKind[knownName[knownListNil]] == constantConstructor && constantKind[knownName[knownListCons]] == constantConstructor )) || reject "string literal requires List"
+  make_node "$tagConstant" "$((knownName[knownList]))" "$levels"
+  make_node "$tagApply" "$result" "$character"
+  make_node "$tagForall" "$result" "$expected"
+  (( levels = result ))
+  known_constant "$knownStringOfList"
+  constant_type "$((knownName[knownStringOfList]))" 0
+  (( result == levels )) || reject "wrong String.ofList type"
+  if (( knownName[knownCharOfNat] == 0 )); then
+    string_witness "$character"
+  else
+    known_constant "$knownNat"
+    make_node "$tagForall" "$result" "$character"
+    (( levels = result ))
+    known_constant "$knownCharOfNat"
+    constant_type "$((knownName[knownCharOfNat]))" 0
+    (( result == levels )) || reject "wrong Char.ofNat type"
+    string_constructor "$term"
+  fi
+  infer "$result" 1
+  (( result == expected )) || reject "wrong string literal type"
+  return 0
+}
+
+function natural_value(term: number): boolean {
+  reduce_full "$term"
+  if (( (nodeTag[result] & 15) == tagNatural )); then
+    (( result = nodeLeft[result] ))
+    return 0
+  fi
+  if (( (nodeTag[result] & 15) == tagConstant && nameKnown[nodeLeft[result]] == knownNatZero )); then
+    small_natural 0
+    return 0
+  fi
+  return 1
+}
+
+function boolean_result(truth: number): boolean {
+  known_constant "$((truth == 1 ? knownBoolTrue : knownBoolFalse))"
+  return 0
+}
+
+function binary_natural(operation: number, left: number, right: number): boolean {
+  if (( operation == knownNatEqual )); then
+    boolean_result "$((left == right))"
+    return 0
+  fi
+  if (( operation == knownNatAtMost )); then
+    natural_compare "$left" "$right"
+    boolean_result "$((result <= 0))"
+    return 0
+  fi
+  if (( operation == knownNatAdd )); then
+    natural_add "$left" "$right"
+  elif (( operation == knownNatSubtract )); then
+    natural_subtract "$left" "$right"
+  elif (( operation == knownNatMultiply )); then
+    natural_multiply "$left" "$right"
+  elif (( operation == knownNatDivide )); then
+    natural_divide "$left" "$right"
+  elif (( operation == knownNatRemainder )); then
+    natural_remainder "$left" "$right"
+  elif (( operation == knownNatGcd )); then
+    natural_common_divisor "$left" "$right"
+  elif (( operation == knownNatAnd )); then
+    natural_bitwise 0 "$left" "$right"
+  elif (( operation == knownNatOr )); then
+    natural_bitwise 1 "$left" "$right"
+  elif (( operation == knownNatXor )); then
+    natural_bitwise 2 "$left" "$right"
+  else
+    natural_small_value "$right" || return 1
+    (( result <= maximumPower )) || return 1
+    if (( operation == knownNatPower )); then
+      natural_power "$left" "$result"
+    else
+      local exponent: number = "$result"
+      small_natural 2
+      natural_power "$result" "$exponent"
+      if (( operation == knownNatShiftLeft )); then
+        natural_multiply "$left" "$result"
+      elif (( operation == knownNatShiftRight )); then
+        natural_divide "$left" "$result"
+      else
+        reject "unknown natural operation"
+      fi
+    fi
+  fi
+  make_node "$tagNatural" "$result" 0
+  return 0
+}
+
+function accelerated(operation: number): boolean {
+  (( operation == knownNatAdd || operation == knownNatSubtract || operation == knownNatMultiply || operation == knownNatPower || operation == knownNatEqual || operation == knownNatAtMost )) && return 0
+  return 1
+}
+
+function reduce_natural(term: number): boolean {
+  (( (nodeTag[term] & 15) == tagApply && nodeFree[term] == 0 )) || return 1
+  local function: number = "$((nodeLeft[term]))"
+  local name: number = 0
+  local operation: number = 0
+  local left: number = 0
+  if (( (nodeTag[function] & 15) == tagConstant )); then
+    (( name = nodeLeft[function], operation = nameKnown[name] ))
+    if (( operation != knownNatSuccessor )); then
+      (( operation == knownNatLogarithm && constantKind[name] == constantDefinition && constantJob[name] < currentDeclaration )) || return 1
+      accelerated "$operation" || return 1
+    fi
+    visible "$name" || return 1
+    natural_value "$((nodeRight[term]))" || return 1
+    (( left = result ))
+    if (( operation == knownNatLogarithm )); then
+      natural_bit_length "$left"
+      small_natural "$((result > 0 ? result - 1 : 0))"
+    else
+      small_natural 1
+      natural_add "$left" "$result"
+    fi
+    make_node "$tagNatural" "$result" 0
+    return 0
+  fi
+  (( (nodeTag[function] & 15) == tagApply )) || return 1
+  local head: number = "$((nodeLeft[function]))"
+  (( (nodeTag[head] & 15) == tagConstant )) || return 1
+  (( name = nodeLeft[head], operation = nameKnown[name] ))
+  accelerated "$operation" || return 1
+  (( constantKind[name] == constantDefinition && constantJob[name] != 0 && constantJob[name] < currentDeclaration )) || return 1
+  natural_value "$((nodeRight[function]))" || return 1
+  (( left = result ))
+  natural_value "$((nodeRight[term]))" || return 1
+  binary_natural "$operation" "$left" "$result" && return 0
+  return 1
+}
+
+function family_of_recursor(name: number): boolean {
+  (( result = recursorFamily[name] ))
+  (( result != 0 )) && return 0
+  local term: number = "$((constantType[name]))"
+  local skip: number = "$((recursorParameters[name] + recursorMotives[name] + recursorMinors[name] + recursorIndices[name]))"
+  while (( skip > 0 )); do
+    (( (nodeTag[term] & 15) == tagForall )) || reject "invalid recursor telescope"
+    (( term = nodeRight[term], skip -= 1 ))
+  done
+  (( (nodeTag[term] & 15) == tagForall )) || reject "invalid recursor major"
+  head_of "$((nodeLeft[term]))"
+  (( (nodeTag[result] & 15) == tagConstant )) || reject "invalid recursor family"
+  (( result = nodeLeft[result], recursorFamily[name] = result ))
+  return 0
+}
+
+function structure_like(family: number): boolean {
+  (( constantKind[family] == constantInductive && inductiveConstructorCount[family] == 1 && inductiveIndices[family] == 0 && inductiveRecursive[family] == 0 )) && return 0
+  return 1
+}
+
+function apply_type_parameters(constructor: number, type: number, count: number): boolean {
+  local base: number = "$stackTop"
+  local position: number = 0
+  local term: number = 0
+  unwind "$type"
+  make_node "$tagConstant" "$constructor" "$((nodeRight[result]))"
+  (( term = result, position = stackTop ))
+  while (( count > 0 )); do
+    (( position > base )) || reject "missing family parameter"
+    (( position -= 1, count -= 1 ))
+    make_node "$tagApply" "$term" "$((stack[position]))"
+    (( term = result ))
+  done
+  (( stackTop = base, result = term ))
+  return 0
+}
+
+function singleton_major(name: number, major: number): boolean {
+  family_of_recursor "$name"
+  local family: number = "$result"
+  local type: number = 0
+  local candidate: number = 0
+  infer "$major" 0
+  reduce_full "$result"
+  (( type = result ))
+  head_of "$type"
+  (( (nodeTag[result] & 15) == tagConstant && nodeLeft[result] == family )) || return 1
+  apply_type_parameters "$((constructorList[inductiveConstructorStart[family]]))" "$type" "$((inductiveParameters[family]))"
+  (( candidate = result ))
+  infer "$candidate" 0
+  equal "$type" "$result" || return 1
+  (( result = candidate ))
+  return 0
+}
+
+function is_constructor_application(term: number): boolean {
+  head_of "$term"
+  (( (nodeTag[result] & 15) == tagConstant && constantKind[nodeLeft[result]] == constantConstructor )) && return 0
+  return 1
+}
+
+function structure_major(name: number, major: number): boolean {
+  is_constructor_application "$major" && return 1
+  family_of_recursor "$name"
+  local family: number = "$result"
+  local type: number = 0
+  local constructor: number = 0
+  local index: number = 0
+  local term: number = 0
+  structure_like "$family" || return 1
+  infer "$major" 0
+  reduce_full "$result"
+  (( type = result ))
+  head_of "$type"
+  (( (nodeTag[result] & 15) == tagConstant && nodeLeft[result] == family )) || return 1
+  infer "$type" 0
+  reduce_full "$result"
+  (( result != propositionSort )) || return 1
+  (( constructor = constructorList[inductiveConstructorStart[family]] ))
+  apply_type_parameters "$constructor" "$type" "$((inductiveParameters[family]))"
+  (( term = result ))
+  for (( index = 0; index < constructorFields[constructor]; index++ )); do
+    make_projection "$family" "$index" "$major"
+    make_node "$tagApply" "$term" "$result"
+    (( term = result ))
+  done
+  (( result = term ))
+  return 0
+}
+
+function reduce_quotient(name: number, base: number): boolean {
+  local known: number = "$((nameKnown[name]))"
+  local position: number = 0
+  local major: number = 0
+  if (( known == knownQuotLift )); then
+    (( position = 5 ))
+  elif (( known == knownQuotInduction )); then
+    (( position = 4 ))
+  else
+    return 1
+  fi
+  (( stackTop - base > position )) || return 1
+  reduce_full "$((stack[stackTop - 1 - position]))"
+  (( major = result ))
+  argument_count "$major"
+  (( result == 3 )) || return 1
+  head_of "$major"
+  (( (nodeTag[result] & 15) == tagConstant && nodeLeft[result] == knownName[knownQuotMake] )) || return 1
+  (( result = stack[stackTop - 4], stackTop -= position + 1, stack[stackTop] = nodeRight[major], stackTop += 1 ))
+  return 0
+}
+
+function reduce_recursor(head: number, base: number): boolean {
+  local name: number = "$((nodeLeft[head]))"
+  local kind: number = "$((constantKind[name]))"
+  if (( kind == constantQuotient )); then
+    reduce_quotient "$name" "$base" && return 0
+    return 1
+  fi
+  (( kind == constantRecursor )) || return 1
+  visible "$name" || return 1
+  local keep: number = "$((recursorParameters[name] + recursorMotives[name] + recursorMinors[name]))"
+  local position: number = "$((keep + recursorIndices[name]))"
+  (( stackTop - base > position )) || return 1
+  local major: number = "$((stack[stackTop - 1 - position]))"
+  if (( recursorSingleton[name] == 1 )); then
+    if singleton_major "$name" "$major"; then
+      (( major = result ))
+    fi
+  fi
+  reduce_full "$major"
+  (( major = result ))
+  if (( (nodeTag[major] & 15) == tagNatural )); then
+    natural_constructor "$major"
+    (( major = result ))
+  elif (( (nodeTag[major] & 15) == tagString )); then
+    string_constructor "$major"
+    reduce_full "$result"
+    (( major = result ))
+  elif structure_major "$name" "$major"; then
+    (( major = result ))
+  fi
+  head_of "$major"
+  (( (nodeTag[result] & 15) == tagConstant && constantKind[nodeLeft[result]] == constantConstructor )) || return 1
+  local constructor: number = "$((nodeLeft[result]))"
+  family_of_recursor "$name"
+  (( constructorInductive[constructor] == result )) || return 1
+  local rule: number = "$((recursorRuleStart[name] + constructorIndex[constructor]))"
+  (( constructorIndex[constructor] < recursorRuleCount[name] && ruleConstructor[rule] == constructor )) || reject "recursor rule mismatch"
+  local fields: number = "$((ruleFields[rule]))"
+  argument_count "$major"
+  (( result >= fields )) || return 1
+  instantiate_universes "$((ruleValue[rule]))" "$((constantLevels[name]))" "$((nodeRight[head]))"
+  local value: number = "$result"
+  local bottom: number = "$((stackTop - 1 - position))"
+  local scratch: number = "$((stackTop + fields))"
+  local index: number = 0
+  for (( index = 0; index < keep; index++ )); do
+    (( stack[scratch + index] = stack[stackTop - keep + index] ))
+  done
+  for (( index = 0; index < fields; index++ )); do
+    (( stack[bottom + index] = nodeRight[major], major = nodeLeft[major] ))
+  done
+  for (( index = 0; index < keep; index++ )); do
+    (( stack[bottom + fields + index] = stack[scratch + index] ))
+  done
+  (( stackTop = bottom + fields + keep, result = value ))
+  return 0
+}
+
+function reduce_projection(head: number, cheap: number): boolean {
+  local pair: number = "$((nodeRight[head]))"
+  local record: number = 0
+  if (( cheap == 1 )); then
+    reduce_core "$((nodeLeft[head]))" 1
+  else
+    reduce_full "$((nodeLeft[head]))"
+  fi
+  if (( (nodeTag[result] & 15) == tagString )); then
+    string_constructor "$result"
+    reduce_full "$result"
+  fi
+  (( record = result ))
+  head_of "$record"
+  (( (nodeTag[result] & 15) == tagConstant )) || return 1
+  local constructor: number = "$((nodeLeft[result]))"
+  (( constantKind[constructor] == constantConstructor && constructorInductive[constructor] == pairFirst[pair] )) || return 1
+  argument_count "$record"
+  local skip: number = "$((result - 1 - constructorParameters[constructor] - pairSecond[pair]))"
+  (( skip >= 0 )) || return 1
+  while (( skip > 0 )); do
+    (( record = nodeLeft[record], skip -= 1 ))
+  done
+  (( result = nodeRight[record] ))
+  return 0
+}
+
+function reduce_core(term: number, cheap: number): boolean {
+  local head: number = "$term"
+  local tag: number = "$((nodeTag[term] & 15))"
+  local base: number = "$stackTop"
+  local running: number = 1
+  if (( tag != tagApply && tag != tagLet && tag != tagProjection )); then
+    (( result = term ))
+    return 0
+  fi
+  (( result = cheap == 1 ? reducedCheap[term] : reducedCore[term] ))
+  (( result != 0 )) && return 0
+  while (( running == 1 )); do
+    spend
+    unwind "$head"
+    (( head = result, tag = nodeTag[head] & 15, running = 0 ))
+    if (( tag == tagLambda )); then
+      if (( stackTop > base )); then
+        contract "$head" "$base"
+        (( head = result, running = 1 ))
+      fi
+    elif (( tag == tagLet )); then
+      push "$((pairFirst[nodeRight[head]]))"
+      instantiate "$((pairSecond[nodeRight[head]]))" "$((stackTop - 1))" 1
+      (( stackTop -= 1, head = result, running = 1 ))
+    elif (( tag == tagProjection )); then
+      if reduce_projection "$head" "$cheap"; then
+        (( head = result, running = 1 ))
+      fi
+    elif (( tag == tagConstant )); then
+      if reduce_recursor "$head" "$base"; then
+        (( head = result, running = 1 ))
+      fi
+    fi
+  done
+  rebuild "$head" "$base"
+  (( head = result ))
+  remember "$term"
+  if (( cheap == 1 )); then
+    (( reducedCheap[term] = head ))
+  else
+    (( reducedCore[term] = head ))
+  fi
+  (( result = head ))
+  return 0
+}
+
+function unfoldable(term: number): boolean {
+  head_of "$term"
+  (( (nodeTag[result] & 15) == tagConstant )) || return 1
+  local name: number = "$((nodeLeft[result]))"
+  (( constantKind[name] == constantDefinition || constantKind[name] == constantTheorem )) || return 1
+  visible "$name" || return 1
+  (( result = name ))
+  return 0
+}
+
+function unfold(term: number): boolean {
+  local base: number = "$stackTop"
+  unwind "$term"
+  constant_value "$((nodeLeft[result]))" "$((nodeRight[result]))"
+  contract "$result" "$base"
+  rebuild "$result" "$base"
+  return 0
+}
+
+function reduce_full(term: number): boolean {
+  local tag: number = "$((nodeTag[term] & 15))"
+  local current: number = "$term"
+  if (( tag != tagApply && tag != tagLet && tag != tagProjection && tag != tagConstant )); then
+    (( result = term ))
+    return 0
+  fi
+  (( result = reducedFull[term] ))
+  (( result != 0 )) && return 0
+  while (( 1 )); do
+    spend
+    reduce_core "$current" 0
+    (( current = result ))
+    if reduce_natural "$current"; then
+      (( current = result ))
+      break
+    fi
+    unfoldable "$current" || break
+    unfold "$current"
+    (( current = result ))
+  done
+  remember "$term"
+  (( reducedFull[term] = current, result = current ))
+  return 0
+}
+
+function expect_forall(type: number): boolean {
+  if (( (nodeTag[type] & 15) != tagForall )); then
+    reduce_full "$type"
+    (( type = result ))
+  fi
+  (( (nodeTag[type] & 15) == tagForall )) || reject "application of a non-function"
+  (( result = type ))
+  return 0
+}
+
+function infer_apply(term: number, checked: number): boolean {
+  local base: number = "$stackTop"
+  local head: number = "$term"
+  local type: number = 0
+  local pending: number = 0
+  local position: number = 0
+  local argument: number = 0
+  local domain: number = 0
+  while (( (nodeTag[head] & 15) == tagApply && (head == term || (checked == 1 ? inferChecked[head] : inferPlain[head]) == 0) )); do
+    (( stack[stackTop] = nodeRight[head], stackTop += 1, head = nodeLeft[head] ))
+  done
+  infer "$head" "$checked"
+  (( type = result, position = stackTop ))
+  while (( position > base )); do
+    (( position -= 1 ))
+    if (( (nodeTag[type] & 15) != tagForall )); then
+      instantiate "$type" "$((position + 1))" "$pending"
+      expect_forall "$result"
+      (( type = result, pending = 0 ))
+    fi
+    if (( checked == 1 )); then
+      (( argument = stack[position] ))
+      infer "$argument" 1
+      (( argument = result ))
+      instantiate "$((nodeLeft[type]))" "$((position + 1))" "$pending"
+      (( domain = result ))
+      if (( argument != domain )); then
+        equal "$argument" "$domain" || reject "argument type mismatch"
+      fi
+    fi
+    (( type = nodeRight[type], pending += 1 ))
+  done
+  instantiate "$type" "$base" "$pending"
+  (( stackTop = base ))
+  return 0
+}
+
+function infer_sort(term: number, checked: number): boolean {
+  infer "$term" "$checked"
+  if (( (nodeTag[result] & 15) != tagSort )); then
+    reduce_full "$result"
+  fi
+  (( (nodeTag[result] & 15) == tagSort )) || reject "expected a type"
+  (( result = nodeLeft[result] ))
+  return 0
+}
+
+function infer_lambda(term: number, checked: number): boolean {
+  local base: number = "$stackTop"
+  local first: number = "$((nodeFree[term]))"
+  local body: number = "$term"
+  local count: number = 0
+  local type: number = 0
+  while (( (nodeTag[body] & 15) == tagLambda )); do
+    instantiate_telescope "$((nodeLeft[body]))" "$base" "$count"
+    (( type = result ))
+    if (( checked == 1 )); then
+      infer_sort "$type" 1
+    fi
+    make_node "$tagFree" "$((first + count))" "$type"
+    push "$result"
+    (( body = nodeRight[body], count += 1 ))
+  done
+  instantiate_telescope "$body" "$base" "$count"
+  infer "$result" "$checked"
+  bind_telescope "$tagForall" "$result" "$base" "$count"
+  (( stackTop = base ))
+  return 0
+}
+
+function infer_forall(term: number, checked: number): boolean {
+  local base: number = "$stackTop"
+  local first: number = "$((nodeFree[term]))"
+  local body: number = "$term"
+  local count: number = 0
+  local type: number = 0
+  local level: number = 0
+  while (( (nodeTag[body] & 15) == tagForall )); do
+    instantiate_telescope "$((nodeLeft[body]))" "$base" "$count"
+    (( type = result ))
+    make_node "$tagFree" "$((first + count))" "$type"
+    push "$result"
+    (( body = nodeRight[body], count += 1 ))
+  done
+  local index: number = 0
+  if (( checked == 1 )); then
+    for (( index = 0; index < count; index++ )); do
+      infer_sort "$((nodeRight[stack[base + index]]))" 1
+    done
+  fi
+  instantiate_telescope "$body" "$base" "$count"
+  infer_sort "$result" "$checked"
+  (( level = result, index = count ))
+  while (( index > 0 )); do
+    (( index -= 1 ))
+    infer_sort "$((nodeRight[stack[base + index]]))" 0
+    level_impredicative "$result" "$level"
+    (( level = result ))
+  done
+  (( stackTop = base ))
+  make_node "$tagSort" "$level" 0
+  return 0
+}
+
+function infer_let(term: number, checked: number): boolean {
+  local pair: number = "$((nodeRight[term]))"
+  local value: number = "$((pairFirst[pair]))"
+  local body: number = "$((pairSecond[pair]))"
+  if (( checked == 1 )); then
+    infer_sort "$((nodeLeft[term]))" 1
+    infer "$value" 1
+    if (( result != nodeLeft[term] )); then
+      equal "$result" "$((nodeLeft[term]))" || reject "let value type mismatch"
+    fi
+  fi
+  push "$value"
+  instantiate "$body" "$((stackTop - 1))" 1
+  (( stackTop -= 1 ))
+  infer "$result" "$checked"
+  return 0
+}
+
+function is_proposition(type: number): boolean {
+  infer "$type" 0
+  if (( (nodeTag[result] & 15) != tagSort )); then
+    reduce_full "$result"
+  fi
+  (( result == propositionSort )) && return 0
+  (( (nodeTag[result] & 15) == tagSort )) || return 1
+  equal_levels "$((nodeLeft[result]))" "$zeroLevel" && return 0
+  return 1
+}
+
+function infer_projection(term: number, checked: number): boolean {
+  local record: number = "$((nodeLeft[term]))"
+  local family: number = "$((pairFirst[nodeRight[term]]))"
+  local field: number = "$((pairSecond[nodeRight[term]]))"
+  local base: number = "$stackTop"
+  local type: number = 0
+  local proposition: number = 0
+  local index: number = 0
+  local head: number = 0
+  infer "$record" "$checked"
+  reduce_full "$result"
+  (( type = result ))
+  unwind "$type"
+  (( head = result ))
+  visible "$family" || reject "projection of an unknown family"
+  (( (nodeTag[head] & 15) == tagConstant && nodeLeft[head] == family && constantKind[family] == constantInductive )) || reject "projection of another family"
+  (( inductiveConstructorCount[family] == 1 && inductiveIndices[family] == 0 && stackTop - base == inductiveParameters[family] )) || reject "projection of a non-structure"
+  local constructor: number = "$((constructorList[inductiveConstructorStart[family]]))"
+  (( field < constructorFields[constructor] )) || reject "projection index out of bounds"
+  if is_proposition "$type"; then
+    (( proposition = 1 ))
+  fi
+  constant_type "$constructor" "$((nodeRight[head]))"
+  (( type = result ))
+  for (( index = 0; index < inductiveParameters[family]; index++ )); do
+    (( (nodeTag[type] & 15) == tagForall )) || reject "invalid constructor telescope"
+    (( type = nodeRight[type] ))
+  done
+  instantiate "$type" "$base" "$((inductiveParameters[family]))"
+  (( type = result, stackTop = base ))
+  if (( proposition == 0 )); then
+    for (( index = 0; index < field; index++ )); do
+      (( (nodeTag[type] & 15) == tagForall )) || reject "invalid constructor telescope"
+      make_projection "$family" "$index" "$record"
+      push "$result"
+      (( type = nodeRight[type] ))
+    done
+    (( (nodeTag[type] & 15) == tagForall )) || reject "invalid constructor telescope"
+    instantiate_telescope "$((nodeLeft[type]))" "$base" "$field"
+    (( stackTop = base ))
+    return 0
+  fi
+  for (( index = 0; index < field; index++ )); do
+    (( (nodeTag[type] & 15) == tagForall )) || reject "invalid constructor telescope"
+    if (( nodeBound[nodeRight[type]] > 0 )); then
+      is_proposition "$((nodeLeft[type]))" || reject "dependent data projection from a proposition"
+    fi
+    make_projection "$family" "$index" "$record"
+    push "$result"
+    instantiate "$((nodeRight[type]))" "$((stackTop - 1))" 1
+    (( stackTop -= 1, type = result ))
+  done
+  (( (nodeTag[type] & 15) == tagForall )) || reject "invalid constructor telescope"
+  is_proposition "$((nodeLeft[type]))" || reject "data projection from a proposition"
+  (( result = nodeLeft[type] ))
+  return 0
+}
+
+function infer(term: number, checked: number): boolean {
+  local tag: number = "$((nodeTag[term] & 15))"
+  local level: number = 0
+  if (( tag == tagFree )); then
+    (( result = nodeRight[term] ))
+    return 0
+  fi
+  (( result = inferChecked[term] ))
+  (( result != 0 )) && return 0
+  if (( checked == 0 )); then
+    (( result = inferPlain[term] ))
+    (( result != 0 )) && return 0
+  fi
+  spend
+  (( nodeBound[term] == 0 )) || reject "unbound variable"
+  if (( tag == tagApply )); then
+    infer_apply "$term" "$checked"
+  elif (( tag == tagConstant )); then
+    (( level = nodeRight[term] ))
+    while (( level != 0 )); do
+      scope_level "$((pairFirst[level]))"
+      (( level = pairSecond[level] ))
+    done
+    constant_type "$((nodeLeft[term]))" "$((nodeRight[term]))"
+  elif (( tag == tagLambda )); then
+    infer_lambda "$term" "$checked"
+  elif (( tag == tagForall )); then
+    infer_forall "$term" "$checked"
+  elif (( tag == tagSort )); then
+    scope_level "$((nodeLeft[term]))"
+    level_successor "$((nodeLeft[term]))"
+    make_node "$tagSort" "$result" 0
+  elif (( tag == tagProjection )); then
+    infer_projection "$term" "$checked"
+  elif (( tag == tagLet )); then
+    infer_let "$term" "$checked"
+  elif (( tag == tagNatural )); then
+    known_constant "$knownNat"
+    (( constantKind[knownName[knownNat]] == constantInductive )) || reject "natural literal requires Nat"
+  elif (( tag == tagString )); then
+    string_type "$term"
+  else
+    reject "unexpected expression"
+  fi
+  remember "$term"
+  if (( checked == 1 )); then
+    (( inferChecked[term] = result ))
+  else
+    (( inferPlain[term] = result ))
+  fi
+  return 0
+}
+
+function find_representative(term: number): boolean {
+  local next: number = "$((equalParent[term]))"
+  while (( next != 0 )); do
+    if (( equalParent[next] != 0 )); then
+      (( equalParent[term] = equalParent[next] ))
+    fi
+    (( term = next, next = equalParent[term] ))
+  done
+  (( result = term ))
+  return 0
+}
+
+function record_equal(left: number, right: number): boolean {
+  find_representative "$left"
+  (( left = result ))
+  find_representative "$right"
+  (( right = result ))
+  if (( left < right )); then
+    remember "$right"
+    (( equalParent[right] = left ))
+  elif (( right < left )); then
+    remember "$left"
+    (( equalParent[left] = right ))
+  fi
+  return 0
+}
+
+function failed_before(left: number, right: number): boolean {
+  local low: number = "$((left < right ? left : right))"
+  local high: number = "$((left < right ? right : left))"
+  local slot: number = "$((((low * 6364136223846793005 + high * 2862933555777941757) >> 23) & failureMask))"
+  (( failureStamp[slot] == failureEpoch && failureLeft[slot] == low && failureRight[slot] == high )) && return 0
+  return 1
+}
+
+function record_failure(left: number, right: number): boolean {
+  local low: number = "$((left < right ? left : right))"
+  local high: number = "$((left < right ? right : left))"
+  local slot: number = "$((((low * 6364136223846793005 + high * 2862933555777941757) >> 23) & failureMask))"
+  (( failureStamp[slot] = failureEpoch, failureLeft[slot] = low, failureRight[slot] = high ))
+  return 0
+}
+
+function equal_binders(left: number, right: number): boolean {
+  local base: number = "$stackTop"
+  local tag: number = "$((nodeTag[left] & 15))"
+  local first: number = "$((nodeFree[left] > nodeFree[right] ? nodeFree[left] : nodeFree[right]))"
+  local count: number = 0
+  local domain: number = 0
+  while (( (nodeTag[left] & 15) == tag && (nodeTag[right] & 15) == tag )); do
+    (( domain = 0 ))
+    if (( nodeLeft[left] != nodeLeft[right] )); then
+      instantiate_telescope "$((nodeLeft[left]))" "$base" "$count"
+      (( domain = result ))
+      instantiate_telescope "$((nodeLeft[right]))" "$base" "$count"
+      if ! equal "$domain" "$result"; then
+        (( stackTop = base ))
+        return 1
+      fi
+    fi
+    if (( nodeBound[nodeRight[left]] == 0 && nodeBound[nodeRight[right]] == 0 )); then
+      push "$propositionSort"
+    else
+      if (( domain == 0 )); then
+        instantiate_telescope "$((nodeLeft[left]))" "$base" "$count"
+        (( domain = result ))
+      fi
+      make_node "$tagFree" "$((first + count))" "$domain"
+      push "$result"
+    fi
+    (( left = nodeRight[left], right = nodeRight[right], count += 1 ))
+  done
+  instantiate_telescope "$left" "$base" "$count"
+  (( left = result ))
+  instantiate_telescope "$right" "$base" "$count"
+  (( right = result, stackTop = base ))
+  equal "$left" "$right" && return 0
+  return 1
+}
+
+function quick_equal(left: number, right: number): boolean {
+  local leftTag: number = "$((nodeTag[left] & 15))"
+  local rightTag: number = "$((nodeTag[right] & 15))"
+  (( result = 0 ))
+  if (( left == right )); then
+    (( result = 1 ))
+    return 0
+  fi
+  if (( leftTag == rightTag )); then
+    if (( leftTag == tagLambda || leftTag == tagForall )); then
+      if equal_binders "$left" "$right"; then
+        (( result = 1 ))
+      else
+        (( result = 2 ))
+      fi
+      return 0
+    fi
+    if (( leftTag == tagSort )); then
+      if equal_levels "$((nodeLeft[left]))" "$((nodeLeft[right]))"; then
+        (( result = 1 ))
+      else
+        (( result = 2 ))
+      fi
+      return 0
+    fi
+    if (( leftTag == tagNatural )); then
+      (( result = 2 ))
+      return 0
+    fi
+    if (( leftTag == tagString )); then
+      (( result = 2 ))
+      return 0
+    fi
+  fi
+  if (( equalParent[left] != 0 || equalParent[right] != 0 )); then
+    find_representative "$left"
+    (( leftTag = result ))
+    find_representative "$right"
+    (( result = leftTag == result ? 1 : 0 ))
+  fi
+  return 0
+}
+
+function equal_arguments(left: number, right: number): boolean {
+  local base: number = "$stackTop"
+  local count: number = 0
+  local index: number = 0
+  while (( (nodeTag[left] & 15) == tagApply && (nodeTag[right] & 15) == tagApply )); do
+    if (( nodeRight[left] != nodeRight[right] )); then
+      (( stack[stackTop] = nodeRight[left], stack[stackTop + 1] = nodeRight[right], stackTop += 2 ))
+    fi
+    (( left = nodeLeft[left], right = nodeLeft[right] ))
+    (( left == right )) && break
+  done
+  if (( left != right && ((nodeTag[left] & 15) == tagApply || (nodeTag[right] & 15) == tagApply) )); then
+    (( stackTop = base ))
+    return 1
+  fi
+  (( count = (stackTop - base) / 2, index = count ))
+  while (( index > 0 )); do
+    (( index -= 1 ))
+    if ! equal "$((stack[base + 2 * index]))" "$((stack[base + 2 * index + 1]))"; then
+      (( stackTop = base ))
+      return 1
+    fi
+  done
+  (( stackTop = base ))
+  return 0
+}
+
+function same_spine_length(left: number, right: number): boolean {
+  while (( left != right && (nodeTag[left] & 15) == tagApply && (nodeTag[right] & 15) == tagApply )); do
+    (( left = nodeLeft[left], right = nodeLeft[right] ))
+  done
+  (( left == right )) && return 0
+  (( (nodeTag[left] & 15) != tagApply && (nodeTag[right] & 15) != tagApply )) && return 0
+  return 1
+}
+
+function equal_applications(left: number, right: number): boolean {
+  (( (nodeTag[left] & 15) == tagApply && (nodeTag[right] & 15) == tagApply )) || return 1
+  same_spine_length "$left" "$right" || return 1
+  head_of "$left"
+  local head: number = "$result"
+  head_of "$right"
+  equal "$head" "$result" || return 1
+  equal_arguments "$left" "$right" && return 0
+  return 1
+}
+
+function natural_predecessor(term: number): boolean {
+  local tag: number = "$((nodeTag[term] & 15))"
+  if (( tag == tagNatural )); then
+    (( naturalSize[nodeLeft[term]] != 0 )) || return 1
+    natural_constructor "$term"
+    (( result = nodeRight[result] ))
+    return 0
+  fi
+  if (( tag == tagApply && (nodeTag[nodeLeft[term]] & 15) == tagConstant && nameKnown[nodeLeft[nodeLeft[term]]] == knownNatSuccessor )); then
+    (( result = nodeRight[term] ))
+    return 0
+  fi
+  return 1
+}
+
+function is_natural_zero(term: number): boolean {
+  if (( (nodeTag[term] & 15) == tagNatural )); then
+    (( naturalSize[nodeLeft[term]] == 0 )) && return 0
+    return 1
+  fi
+  (( (nodeTag[term] & 15) == tagConstant && nameKnown[nodeLeft[term]] == knownNatZero )) && return 0
+  return 1
+}
+
+function offset_equal(left: number, right: number): boolean {
+  local smaller: number = 0
+  if is_natural_zero "$left"; then
+    if is_natural_zero "$right"; then
+      (( result = 1 ))
+      return 0
+    fi
+  fi
+  if natural_predecessor "$left"; then
+    (( smaller = result ))
+    if natural_predecessor "$right"; then
+      if equal "$smaller" "$result"; then
+        (( result = 1 ))
+      else
+        (( result = 2 ))
+      fi
+      return 0
+    fi
+  fi
+  (( result = 0 ))
+  return 0
+}
+
+function unfold_projection_head(term: number): boolean {
+  head_of "$term"
+  (( (nodeTag[result] & 15) == tagProjection )) || return 1
+  reduce_core "$term" 0
+  (( result != term )) && return 0
+  return 1
+}
+
+function unfold_cheap(term: number): boolean {
+  unfold "$term"
+  reduce_core "$result" 1
+  return 0
+}
+
+function delta_step(left: number, right: number): boolean {
+  local leftName: number = 0
+  local rightName: number = 0
+  if unfoldable "$left"; then
+    (( leftName = result ))
+  fi
+  if unfoldable "$right"; then
+    (( rightName = result ))
+  fi
+  if (( leftName == 0 && rightName == 0 )); then
+    (( leftTerm = left, rightTerm = right, result = 3 ))
+    return 0
+  fi
+  local difference: number = 0
+  if (( leftName != 0 && rightName == 0 )); then
+    if unfold_projection_head "$right"; then
+      (( right = result ))
+    else
+      (( difference = 1 ))
+    fi
+  elif (( leftName == 0 )); then
+    if unfold_projection_head "$left"; then
+      (( left = result ))
+    else
+      (( difference = 2 ))
+    fi
+  else
+    (( difference = constantHeight[leftName] > constantHeight[rightName] ? 1 : (constantHeight[leftName] < constantHeight[rightName] ? 2 : 3) ))
+    if (( difference == 3 && leftName == rightName && (nodeTag[left] & 15) == tagApply && (nodeTag[right] & 15) == tagApply )); then
+      if ! failed_before "$left" "$right"; then
+        head_of "$left"
+        local head: number = "$result"
+        head_of "$right"
+        if equal_level_lists "$((nodeRight[head]))" "$((nodeRight[result]))"; then
+          if same_spine_length "$left" "$right"; then
+            if equal_arguments "$left" "$right"; then
+              (( result = 1 ))
+              return 0
+            fi
+          fi
+        fi
+        record_failure "$left" "$right"
+      fi
+    fi
+  fi
+  if (( difference & 1 )); then
+    unfold_cheap "$left"
+    (( left = result ))
+  fi
+  if (( difference & 2 )); then
+    unfold_cheap "$right"
+    (( right = result ))
+  fi
+  quick_equal "$left" "$right"
+  (( leftTerm = left, rightTerm = right ))
+  return 0
+}
+
+function delta_equal(left: number, right: number): boolean {
+  while (( 1 )); do
+    spend
+    offset_equal "$left" "$right"
+    (( result != 0 )) && return 0
+    if (( nodeFree[left] == 0 && nodeFree[right] == 0 )); then
+      if reduce_natural "$left"; then
+        if equal "$result" "$right"; then
+          (( result = 1 ))
+        else
+          (( result = 2 ))
+        fi
+        return 0
+      fi
+      if reduce_natural "$right"; then
+        if equal "$left" "$result"; then
+          (( result = 1 ))
+        else
+          (( result = 2 ))
+        fi
+        return 0
+      fi
+    fi
+    delta_step "$left" "$right"
+    if (( result == 3 )); then
+      (( result = 0 ))
+      return 0
+    fi
+    (( result != 0 )) && return 0
+    (( left = leftTerm, right = rightTerm ))
+  done
+  return 1
+}
+
+function proof_equal(left: number, right: number): boolean {
+  local type: number = 0
+  infer "$left" 0
+  (( type = result ))
+  if ! is_proposition "$type"; then
+    (( result = 0 ))
+    return 0
+  fi
+  infer "$right" 0
+  if equal "$type" "$result"; then
+    (( result = 1 ))
+  else
+    (( result = 2 ))
+  fi
+  return 0
+}
+
+function eta_equal(left: number, right: number): boolean {
+  (( (nodeTag[left] & 15) == tagLambda && (nodeTag[right] & 15) != tagLambda )) || return 1
+  infer "$right" 0
+  reduce_full "$result"
+  (( (nodeTag[result] & 15) == tagForall )) || return 1
+  local domain: number = "$((nodeLeft[result]))"
+  make_node "$tagVariable" 0 0
+  make_node "$tagApply" "$right" "$result"
+  make_node "$tagLambda" "$domain" "$result"
+  equal "$left" "$result" && return 0
+  return 1
+}
+
+function structure_eta_equal(left: number, right: number): boolean {
+  is_constructor_application "$right" || return 1
+  local constructor: number = "$((nodeLeft[result]))"
+  local family: number = "$((constructorInductive[constructor]))"
+  local index: number = 0
+  local type: number = 0
+  local verdict: number = 0
+  structure_like "$family" || return 1
+  argument_count "$right"
+  (( result == constructorParameters[constructor] + constructorFields[constructor] )) || return 1
+  infer "$left" 0
+  (( type = result ))
+  infer "$right" 0
+  equal "$type" "$result" || return 1
+  (( index = constructorFields[constructor] ))
+  while (( index > 0 )); do
+    (( index -= 1 ))
+    make_projection "$family" "$index" "$left"
+    equal "$result" "$((nodeRight[right]))" || return 1
+    (( right = nodeLeft[right] ))
+  done
+  return 0
+}
+
+function unit_equal(left: number, right: number): boolean {
+  local type: number = 0
+  infer "$left" 0
+  reduce_full "$result"
+  (( type = result ))
+  head_of "$type"
+  (( (nodeTag[result] & 15) == tagConstant )) || return 1
+  local family: number = "$((nodeLeft[result]))"
+  structure_like "$family" || return 1
+  (( constructorFields[constructorList[inductiveConstructorStart[family]]] == 0 )) || return 1
+  infer "$right" 0
+  equal "$type" "$result" && return 0
+  return 1
+}
+
+function string_equal(left: number, right: number): boolean {
+  (( (nodeTag[left] & 15) == tagString && (nodeTag[right] & 15) == tagApply )) || return 1
+  (( (nodeTag[nodeLeft[right]] & 15) == tagConstant && nameKnown[nodeLeft[nodeLeft[right]]] == knownStringOfList )) || return 1
+  string_constructor "$left"
+  equal "$result" "$right" && return 0
+  return 1
+}
+
+function same_projection(left: number, right: number): boolean {
+  (( (nodeTag[left] & 15) == tagProjection && (nodeTag[right] & 15) == tagProjection && nodeRight[left] == nodeRight[right] )) || return 1
+  equal "$((nodeLeft[left]))" "$((nodeLeft[right]))" && return 0
+  return 1
+}
+
+function is_true(term: number): boolean {
+  (( (nodeTag[term] & 15) == tagConstant && nameKnown[nodeLeft[term]] == knownBoolTrue )) && return 0
+  return 1
+}
+
+function decide_equal(left: number, right: number): boolean {
+  local reducedLeft: number = 0
+  local reducedRight: number = 0
+  if (( nodeFree[left] == 0 && nodeFree[right] == 0 )); then
+    if is_true "$right"; then
+      reduce_full "$left"
+      is_true "$result" && return 0
+    elif is_true "$left"; then
+      reduce_full "$right"
+      is_true "$result" && return 0
+    fi
+  fi
+  reduce_core "$left" 1
+  (( reducedLeft = result ))
+  reduce_core "$right" 1
+  (( reducedRight = result ))
+  if (( reducedLeft != left || reducedRight != right )); then
+    quick_equal "$reducedLeft" "$reducedRight"
+    (( result == 1 )) && return 0
+    (( result == 2 )) && return 1
+  fi
+  proof_equal "$reducedLeft" "$reducedRight"
+  (( result == 1 )) && return 0
+  (( result == 2 )) && return 1
+  delta_equal "$reducedLeft" "$reducedRight"
+  (( result == 1 )) && return 0
+  (( result == 2 )) && return 1
+  (( left = leftTerm, right = rightTerm ))
+  if (( (nodeTag[left] & 15) == tagConstant && (nodeTag[right] & 15) == tagConstant && nodeLeft[left] == nodeLeft[right] )); then
+    equal_level_lists "$((nodeRight[left]))" "$((nodeRight[right]))" && return 0
+  fi
+  same_projection "$left" "$right" && return 0
+  reduce_core "$left" 0
+  (( reducedLeft = result ))
+  reduce_core "$right" 0
+  (( reducedRight = result ))
+  if (( reducedLeft != left || reducedRight != right )); then
+    equal "$reducedLeft" "$reducedRight" && return 0
+    return 1
+  fi
+  equal_applications "$left" "$right" && return 0
+  eta_equal "$left" "$right" && return 0
+  eta_equal "$right" "$left" && return 0
+  structure_eta_equal "$left" "$right" && return 0
+  structure_eta_equal "$right" "$left" && return 0
+  string_equal "$left" "$right" && return 0
+  string_equal "$right" "$left" && return 0
+  unit_equal "$left" "$right" && return 0
+  return 1
+}
+
+function equal(left: number, right: number): boolean {
+  spend
+  quick_equal "$left" "$right"
+  (( result == 1 )) && return 0
+  (( result == 2 )) && return 1
+  if decide_equal "$left" "$right"; then
+    record_equal "$left" "$right"
+    return 0
+  fi
+  return 1
+}

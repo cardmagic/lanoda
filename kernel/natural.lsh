@@ -1,0 +1,320 @@
+# typed: strong
+
+function trim_work(): boolean {
+  while (( workSize > 0 && work[workSize - 1] == 0 )); do
+    (( workSize -= 1 ))
+  done
+  return 0
+}
+
+function hash_work(): boolean {
+  local hash: number = "$workSize"
+  local index: number = 0
+  for (( index = 0; index < workSize; index++ )); do
+    (( hash = hash * 6364136223846793005 + work[index] + 1 ))
+  done
+  (( result = (hash ^ (hash >> 33)) & naturalMask ))
+  return 0
+}
+
+function intern_work(): boolean {
+  local index: number = 0
+  trim_work
+  hash_work
+  local slot: number = "$result"
+  local candidate: number = "$((naturalHead[slot]))"
+  while (( candidate != 0 )); do
+    if (( naturalSize[candidate] == workSize )); then
+      (( index = 0 ))
+      while (( index < workSize && limbs[naturalStart[candidate] + index] == work[index] )); do
+        (( index += 1 ))
+      done
+      if (( index == workSize )); then
+        (( result = candidate ))
+        return 0
+      fi
+    fi
+    (( candidate = naturalNext[candidate] ))
+  done
+  (( naturalStart[naturalCount] = limbCount, naturalSize[naturalCount] = workSize ))
+  for (( index = 0; index < workSize; index++ )); do
+    (( limbs[limbCount] = work[index], limbCount += 1 ))
+  done
+  (( naturalNext[naturalCount] = naturalHead[slot], naturalHead[slot] = naturalCount ))
+  (( result = naturalCount, naturalCount += 1 ))
+  return 0
+}
+
+function load_work(natural: number): boolean {
+  local index: number = 0
+  (( workSize = naturalSize[natural] ))
+  for (( index = 0; index < workSize; index++ )); do
+    (( work[index] = limbs[naturalStart[natural] + index] ))
+  done
+  return 0
+}
+
+function release_naturals(): boolean {
+  while (( naturalCount > naturalBase )); do
+    load_work "$((naturalCount - 1))"
+    hash_work
+    (( naturalCount -= 1, naturalHead[result] = naturalNext[naturalCount], limbCount = naturalStart[naturalCount] ))
+  done
+  return 0
+}
+
+function small_natural(value: number): boolean {
+  (( workSize = 0 ))
+  while (( value > 0 )); do
+    (( work[workSize] = value & limbMask, value = value >> limbBits, workSize += 1 ))
+  done
+  intern_work
+  return 0
+}
+
+function natural_small_value(natural: number): boolean {
+  (( naturalSize[natural] <= 1 )) || return 1
+  (( result = naturalSize[natural] == 0 ? 0 : limbs[naturalStart[natural]] ))
+  return 0
+}
+
+function natural_limb(natural: number, index: number): boolean {
+  (( result = index < naturalSize[natural] ? limbs[naturalStart[natural] + index] : 0 ))
+  return 0
+}
+
+function natural_compare(left: number, right: number): boolean {
+  local index: number = "$((naturalSize[left]))"
+  if (( naturalSize[left] != naturalSize[right] )); then
+    (( result = naturalSize[left] < naturalSize[right] ? -1 : 1 ))
+    return 0
+  fi
+  while (( index > 0 )); do
+    (( index -= 1 ))
+    if (( limbs[naturalStart[left] + index] != limbs[naturalStart[right] + index] )); then
+      (( result = limbs[naturalStart[left] + index] < limbs[naturalStart[right] + index] ? -1 : 1 ))
+      return 0
+    fi
+  done
+  (( result = 0 ))
+  return 0
+}
+
+function natural_add(left: number, right: number): boolean {
+  local size: number = "$((naturalSize[left] > naturalSize[right] ? naturalSize[left] : naturalSize[right]))"
+  local index: number = 0
+  local carry: number = 0
+  for (( index = 0; index < size; index++ )); do
+    natural_limb "$left" "$index"
+    (( carry += result ))
+    natural_limb "$right" "$index"
+    (( carry += result, work[index] = carry & limbMask, carry = carry >> limbBits ))
+  done
+  (( work[size] = carry, workSize = size + 1 ))
+  intern_work
+  return 0
+}
+
+function natural_subtract(left: number, right: number): boolean {
+  local size: number = "$((naturalSize[left]))"
+  local index: number = 0
+  local borrow: number = 0
+  natural_compare "$left" "$right"
+  if (( result <= 0 )); then
+    small_natural 0
+    return 0
+  fi
+  for (( index = 0; index < size; index++ )); do
+    natural_limb "$right" "$index"
+    (( borrow = limbs[naturalStart[left] + index] - result - borrow ))
+    (( work[index] = borrow & limbMask, borrow = borrow < 0 ? 1 : 0 ))
+  done
+  (( workSize = size ))
+  intern_work
+  return 0
+}
+
+function natural_multiply(left: number, right: number): boolean {
+  local leftSize: number = "$((naturalSize[left]))"
+  local rightSize: number = "$((naturalSize[right]))"
+  local outer: number = 0
+  local inner: number = 0
+  local carry: number = 0
+  local digit: number = 0
+  (( workSize = leftSize + rightSize ))
+  for (( outer = 0; outer < workSize; outer++ )); do
+    (( work[outer] = 0 ))
+  done
+  for (( outer = 0; outer < leftSize; outer++ )); do
+    (( carry = 0, digit = limbs[naturalStart[left] + outer], fuel -= 1 + (rightSize >> 6) ))
+    (( fuel >= 0 )) || reject "fuel exhausted"
+    for (( inner = 0; inner < rightSize; inner++ )); do
+      (( carry += work[outer + inner] + digit * limbs[naturalStart[right] + inner] ))
+      (( work[outer + inner] = carry & limbMask, carry = carry >> limbBits ))
+    done
+    (( work[outer + rightSize] = carry ))
+  done
+  intern_work
+  return 0
+}
+
+function natural_power(base: number, exponent: number): boolean {
+  local value: number = 0
+  local square: number = "$base"
+  small_natural 1
+  (( value = result ))
+  while (( exponent > 0 )); do
+    if (( exponent & 1 )); then
+      natural_multiply "$value" "$square"
+      (( value = result ))
+    fi
+    (( exponent = exponent >> 1 ))
+    if (( exponent > 0 )); then
+      natural_multiply "$square" "$square"
+      (( square = result ))
+    fi
+  done
+  (( result = value ))
+  return 0
+}
+
+function divide_small(left: number, digit: number): boolean {
+  local size: number = "$((naturalSize[left]))"
+  local index: number = "$size"
+  local rest: number = 0
+  while (( index > 0 )); do
+    (( index -= 1, rest = (rest << limbBits) + limbs[naturalStart[left] + index] ))
+    (( quotient[index] = rest / digit, rest = rest % digit ))
+  done
+  (( quotientSize = size, work[0] = rest, workSize = 1 ))
+  return 0
+}
+
+function divide_step(position: number, size: number): boolean {
+  local top: number = "$(((dividend[position + size] << limbBits) + dividend[position + size - 1]))"
+  local guess: number = "$((top / divisor[size - 1]))"
+  local rest: number = "$((top % divisor[size - 1]))"
+  local index: number = 0
+  local borrow: number = 0
+  local carry: number = 0
+  while (( rest <= limbMask && (guess > limbMask || guess * divisor[size - 2] > (rest << limbBits) + dividend[position + size - 2]) )); do
+    (( guess -= 1, rest += divisor[size - 1] ))
+  done
+  for (( index = 0; index < size; index++ )); do
+    (( carry += guess * divisor[index], borrow = dividend[position + index] - (carry & limbMask) - borrow ))
+    (( dividend[position + index] = borrow & limbMask, borrow = borrow < 0 ? 1 : 0, carry = carry >> limbBits ))
+  done
+  (( borrow = dividend[position + size] - carry - borrow, dividend[position + size] = borrow & limbMask ))
+  if (( borrow < 0 )); then
+    (( guess -= 1, carry = 0 ))
+    for (( index = 0; index < size; index++ )); do
+      (( carry += dividend[position + index] + divisor[index] ))
+      (( dividend[position + index] = carry & limbMask, carry = carry >> limbBits ))
+    done
+    (( dividend[position + size] = (dividend[position + size] + carry) & limbMask ))
+  fi
+  (( quotient[position] = guess ))
+  return 0
+}
+
+function divide_large(left: number, right: number): boolean {
+  local size: number = "$((naturalSize[right]))"
+  local length: number = "$((naturalSize[left]))"
+  local top: number = "$((limbs[naturalStart[right] + size - 1]))"
+  local shift: number = 0
+  local index: number = 0
+  local carry: number = 0
+  while (( top < 536870912 )); do
+    (( top = top << 1, shift += 1 ))
+  done
+  for (( index = 0; index < size; index++ )); do
+    (( carry += limbs[naturalStart[right] + index] << shift, divisor[index] = carry & limbMask, carry = carry >> limbBits ))
+  done
+  (( carry = 0 ))
+  for (( index = 0; index < length; index++ )); do
+    (( carry += limbs[naturalStart[left] + index] << shift, dividend[index] = carry & limbMask, carry = carry >> limbBits ))
+  done
+  (( dividend[length] = carry, quotientSize = length - size + 1, index = quotientSize ))
+  while (( index > 0 )); do
+    (( index -= 1, fuel -= 1 ))
+    (( fuel >= 0 )) || reject "fuel exhausted"
+    divide_step "$index" "$size"
+  done
+  (( workSize = size, carry = 0, index = size ))
+  while (( index > 0 )); do
+    (( index -= 1, carry = (carry << limbBits) + dividend[index] ))
+    (( work[index] = carry >> shift, carry = carry & ((1 << shift) - 1) ))
+  done
+  return 0
+}
+
+function natural_divide(left: number, right: number): boolean {
+  local rest: number = 0
+  local index: number = 0
+  (( quotientSize = 0 ))
+  if (( naturalSize[right] == 0 )); then
+    load_work "$left"
+  else
+    natural_compare "$left" "$right"
+    if (( result < 0 )); then
+      load_work "$left"
+    elif (( naturalSize[right] == 1 )); then
+      divide_small "$left" "$((limbs[naturalStart[right]]))"
+    else
+      divide_large "$left" "$right"
+    fi
+  fi
+  intern_work
+  (( rest = result, workSize = quotientSize ))
+  for (( index = 0; index < quotientSize; index++ )); do
+    (( work[index] = quotient[index] ))
+  done
+  intern_work
+  (( quotientSize = rest ))
+  return 0
+}
+
+function natural_remainder(left: number, right: number): boolean {
+  natural_divide "$left" "$right"
+  (( result = quotientSize ))
+  return 0
+}
+
+function natural_common_divisor(left: number, right: number): boolean {
+  local next: number = 0
+  while (( naturalSize[left] != 0 )); do
+    natural_remainder "$right" "$left"
+    (( next = result, right = left, left = next ))
+  done
+  (( result = right ))
+  return 0
+}
+
+function natural_bitwise(operation: number, left: number, right: number): boolean {
+  local size: number = "$((naturalSize[left] > naturalSize[right] ? naturalSize[left] : naturalSize[right]))"
+  local index: number = 0
+  local digit: number = 0
+  for (( index = 0; index < size; index++ )); do
+    natural_limb "$left" "$index"
+    (( digit = result ))
+    natural_limb "$right" "$index"
+    (( work[index] = operation == 0 ? digit & result : (operation == 1 ? digit | result : digit ^ result) ))
+  done
+  (( workSize = size ))
+  intern_work
+  return 0
+}
+
+function natural_bit_length(natural: number): boolean {
+  local size: number = "$((naturalSize[natural]))"
+  local top: number = 0
+  local bits: number = 0
+  if (( size > 0 )); then
+    (( top = limbs[naturalStart[natural] + size - 1], bits = (size - 1) * limbBits ))
+    while (( top > 0 )); do
+      (( top = top >> 1, bits += 1 ))
+    done
+  fi
+  (( result = bits ))
+  return 0
+}

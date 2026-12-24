@@ -1,0 +1,658 @@
+# typed: strong
+const tagVariable: number = 1
+const tagSort: number = 2
+const tagConstant: number = 3
+const tagApply: number = 4
+const tagLambda: number = 5
+const tagForall: number = 6
+const tagLet: number = 7
+const tagProjection: number = 8
+const tagNatural: number = 9
+const tagString: number = 10
+const tagFree: number = 11
+const levelZero: number = 1
+const levelSuccessor: number = 2
+const levelMaximum: number = 3
+const levelImpredicative: number = 4
+const levelParameter: number = 5
+const zeroLevel: number = 1
+const permanentMask: number = 268435455
+const temporaryMask: number = 4194303
+const pairMask: number = 1048575
+const levelMask: number = 1048575
+const naturalMask: number = 65535
+const walkMask: number = 1048575
+const comparisonMask: number = 1048575
+const limbBits: number = 30
+const limbMask: number = 1073741823
+
+declare -gi result=0 fuel=0 loading=1
+declare -gi nodeCount=1 temporaryBase=0 pairCount=1 pairBase=0 levelCount=1
+declare -gi naturalCount=1 naturalBase=0 limbCount=0 limbBase=0 workSize=0 quotientSize=0
+declare -gi stackTop=0 walkEpoch=0 walkBase=0 walkCount=0 walkReversed=0 walkLevel=0
+declare -gi oneLevel=0
+declare -ga nodeTag nodeLeft nodeRight nodeBound nodeFree permanentTable temporaryHead temporaryNext
+declare -ga pairFirst pairSecond pairNext pairHead
+declare -ga levelTag levelLeft levelRight levelNext levelHead levelOpen levelValue
+declare -ga comparisonLeft comparisonRight comparisonVerdict
+declare -ga naturalStart naturalSize naturalNext naturalHead limbs work dividend divisor quotient
+declare -ga stack walkKey walkOffset walkStamp walkResult
+
+function spend(): boolean {
+  (( fuel -= 1 ))
+  (( fuel >= 0 )) || reject "fuel exhausted"
+  return 0
+}
+
+function make_pair(left: number, right: number): boolean {
+  local hash: number = "$((left * 6364136223846793005 + right * 2862933555777941757))"
+  (( hash = (hash ^ (hash >> 31)) & pairMask ))
+  local candidate: number = "$((pairHead[hash]))"
+  while (( candidate != 0 )); do
+    if (( pairFirst[candidate] == left && pairSecond[candidate] == right )); then
+      (( result = candidate ))
+      return 0
+    fi
+    (( candidate = pairNext[candidate] ))
+  done
+  (( pairFirst[pairCount] = left, pairSecond[pairCount] = right ))
+  (( pairNext[pairCount] = pairHead[hash], pairHead[hash] = pairCount ))
+  (( result = pairCount, pairCount += 1 ))
+  return 0
+}
+
+function release_pairs(): boolean {
+  local hash: number = 0
+  while (( pairCount > pairBase )); do
+    (( pairCount -= 1 ))
+    (( hash = pairFirst[pairCount] * 6364136223846793005 + pairSecond[pairCount] * 2862933555777941757 ))
+    (( hash = (hash ^ (hash >> 31)) & pairMask ))
+    (( pairHead[hash] = pairNext[pairCount] ))
+  done
+  return 0
+}
+
+function make_level(tag: number, left: number, right: number): boolean {
+  local hash: number = "$((left * 6364136223846793005 + right * 2862933555777941757 + tag * 3202034522624059733))"
+  (( hash = (hash ^ (hash >> 31)) & levelMask ))
+  local candidate: number = "$((levelHead[hash]))"
+  while (( candidate != 0 )); do
+    if (( levelTag[candidate] == tag && levelLeft[candidate] == left && levelRight[candidate] == right )); then
+      (( result = candidate ))
+      return 0
+    fi
+    (( candidate = levelNext[candidate] ))
+  done
+  local open: number = 0
+  if (( tag == levelParameter )); then
+    (( open = 1 ))
+  elif (( tag == levelSuccessor )); then
+    (( open = levelOpen[left] ))
+  elif (( tag == levelMaximum || tag == levelImpredicative )); then
+    (( open = levelOpen[left] | levelOpen[right] ))
+  fi
+  (( levelTag[levelCount] = tag, levelLeft[levelCount] = left, levelRight[levelCount] = right, levelOpen[levelCount] = open ))
+  (( levelNext[levelCount] = levelHead[hash], levelHead[hash] = levelCount ))
+  (( result = levelCount, levelCount += 1 ))
+  return 0
+}
+
+function level_successor(level: number): boolean {
+  make_level "$levelSuccessor" "$level" 0
+  return 0
+}
+
+function level_maximum(left: number, right: number): boolean {
+  if (( left == right || right == zeroLevel )); then
+    (( result = left ))
+    return 0
+  fi
+  if (( left == zeroLevel )); then
+    (( result = right ))
+    return 0
+  fi
+  make_level "$levelMaximum" "$left" "$right"
+  return 0
+}
+
+function level_impredicative(left: number, right: number): boolean {
+  if (( right == zeroLevel || left == zeroLevel || left == right )); then
+    (( result = right ))
+    return 0
+  fi
+  if (( levelTag[right] == levelSuccessor )); then
+    level_maximum "$left" "$right"
+    return 0
+  fi
+  make_level "$levelImpredicative" "$left" "$right"
+  return 0
+}
+
+function instantiate_level(level: number): boolean {
+  if (( levelOpen[level] == 0 )); then
+    (( result = level ))
+    return 0
+  fi
+  local tag: number = "$((levelTag[level]))"
+  if (( tag == levelParameter )); then
+    (( result = levelValue[levelLeft[level]] ))
+    if (( result == 0 )); then
+      (( result = level ))
+    fi
+    return 0
+  fi
+  instantiate_level "$((levelLeft[level]))"
+  local left: number = "$result"
+  if (( tag == levelSuccessor )); then
+    level_successor "$left"
+    return 0
+  fi
+  instantiate_level "$((levelRight[level]))"
+  if (( tag == levelMaximum )); then
+    level_maximum "$left" "$result"
+    return 0
+  fi
+  level_impredicative "$left" "$result"
+  return 0
+}
+
+function open_impredicative(level: number): boolean {
+  local tag: number = "$((levelTag[level]))"
+  if (( tag == levelImpredicative )); then
+    if (( levelTag[levelRight[level]] == levelParameter )); then
+      (( result = levelLeft[levelRight[level]] ))
+      return 0
+    fi
+    open_impredicative "$((levelRight[level]))" && return 0
+    open_impredicative "$((levelLeft[level]))" && return 0
+    return 1
+  fi
+  if (( tag == levelSuccessor )); then
+    open_impredicative "$((levelLeft[level]))" && return 0
+    return 1
+  fi
+  if (( tag == levelMaximum )); then
+    open_impredicative "$((levelLeft[level]))" && return 0
+    open_impredicative "$((levelRight[level]))" && return 0
+  fi
+  return 1
+}
+
+function split_level(name: number, left: number, right: number, difference: number): boolean {
+  local saved: number = "$((levelValue[name]))"
+  local shiftedLeft: number = 0
+  local shiftedRight: number = 0
+  (( levelValue[name] = zeroLevel ))
+  instantiate_level "$left"
+  (( shiftedLeft = result ))
+  instantiate_level "$right"
+  (( shiftedRight = result, levelValue[name] = saved ))
+  level_at_most "$shiftedLeft" "$shiftedRight" "$difference" || return 1
+  make_level "$levelParameter" "$name" 0
+  level_successor "$result"
+  (( levelValue[name] = result ))
+  instantiate_level "$left"
+  (( shiftedLeft = result ))
+  instantiate_level "$right"
+  (( shiftedRight = result, levelValue[name] = saved ))
+  level_at_most "$shiftedLeft" "$shiftedRight" "$difference" || return 1
+  return 0
+}
+
+function distribute_level(level: number): boolean {
+  local outer: number = "$((levelLeft[level]))"
+  local inner: number = "$((levelRight[level]))"
+  local first: number = 0
+  if (( levelTag[inner] == levelMaximum )); then
+    level_impredicative "$outer" "$((levelLeft[inner]))"
+    (( first = result ))
+    level_impredicative "$outer" "$((levelRight[inner]))"
+    level_maximum "$first" "$result"
+    return 0
+  fi
+  (( levelTag[inner] == levelImpredicative )) || reject "unexpected universe shape"
+  level_impredicative "$outer" "$((levelRight[inner]))"
+  (( first = result ))
+  level_maximum "$first" "$inner"
+  return 0
+}
+
+function level_at_most(left: number, right: number, difference: number): boolean {
+  local leftTag: number = "$((levelTag[left]))"
+  local rightTag: number = "$((levelTag[right]))"
+  spend
+  if (( difference >= 0 && (left == right || left == zeroLevel) )); then
+    return 0
+  fi
+  if (( leftTag == levelSuccessor && rightTag == levelSuccessor )); then
+    level_at_most "$((levelLeft[left]))" "$((levelLeft[right]))" "$difference" && return 0
+    return 1
+  fi
+  if (( leftTag == levelSuccessor )); then
+    level_at_most "$((levelLeft[left]))" "$right" "$((difference - 1))" && return 0
+    return 1
+  fi
+  if (( leftTag == levelMaximum )); then
+    level_at_most "$((levelLeft[left]))" "$right" "$difference" || return 1
+    level_at_most "$((levelRight[left]))" "$right" "$difference" && return 0
+    return 1
+  fi
+  if (( rightTag == levelSuccessor )); then
+    level_at_most "$left" "$((levelLeft[right]))" "$((difference + 1))" && return 0
+    return 1
+  fi
+  if (( leftTag == levelImpredicative )); then
+    if (( levelTag[levelRight[left]] == levelParameter )); then
+      split_level "$((levelLeft[levelRight[left]]))" "$left" "$right" "$difference" && return 0
+      return 1
+    fi
+    distribute_level "$left"
+    level_at_most "$result" "$right" "$difference" && return 0
+    return 1
+  fi
+  if (( rightTag == levelImpredicative )); then
+    if (( levelTag[levelRight[right]] == levelParameter )); then
+      split_level "$((levelLeft[levelRight[right]]))" "$left" "$right" "$difference" && return 0
+      return 1
+    fi
+    distribute_level "$right"
+    level_at_most "$left" "$result" "$difference" && return 0
+    return 1
+  fi
+  if (( rightTag == levelMaximum )); then
+    if open_impredicative "$right"; then
+      split_level "$result" "$left" "$right" "$difference" && return 0
+      return 1
+    fi
+    level_at_most "$left" "$((levelLeft[right]))" "$difference" && return 0
+    level_at_most "$left" "$((levelRight[right]))" "$difference" && return 0
+  fi
+  return 1
+}
+
+function equal_levels(left: number, right: number): boolean {
+  (( left == right )) && return 0
+  local slot: number = "$((((left * 6364136223846793005 + right) >> 7) & comparisonMask))"
+  if (( comparisonLeft[slot] == left && comparisonRight[slot] == right )); then
+    (( comparisonVerdict[slot] == 1 )) && return 0
+    return 1
+  fi
+  local verdict: number = 0
+  if level_at_most "$left" "$right" 0; then
+    if level_at_most "$right" "$left" 0; then
+      (( verdict = 1 ))
+    fi
+  fi
+  (( comparisonLeft[slot] = left, comparisonRight[slot] = right, comparisonVerdict[slot] = verdict ))
+  (( verdict == 1 )) && return 0
+  return 1
+}
+
+function level_never_zero(level: number): boolean {
+  level_at_most "$oneLevel" "$level" 0 && return 0
+  return 1
+}
+
+function equal_level_lists(left: number, right: number): boolean {
+  while (( left != right )); do
+    (( left == 0 || right == 0 )) && return 1
+    equal_levels "$((pairFirst[left]))" "$((pairFirst[right]))" || return 1
+    (( left = pairSecond[left], right = pairSecond[right] ))
+  done
+  return 0
+}
+
+function list_length(list: number): boolean {
+  local length: number = 0
+  while (( list != 0 )); do
+    (( length += 1, list = pairSecond[list] ))
+  done
+  (( result = length ))
+  return 0
+}
+
+function list_open(list: number): boolean {
+  while (( list != 0 )); do
+    (( levelOpen[pairFirst[list]] != 0 )) && return 0
+    (( list = pairSecond[list] ))
+  done
+  return 1
+}
+
+function note_node(node: number, tag: number, left: number, right: number): boolean {
+  local bound: number = 0
+  local free: number = 0
+  local open: number = 0
+  local value: number = 0
+  local body: number = 0
+  if (( tag == tagApply )); then
+    (( bound = nodeBound[left] > nodeBound[right] ? nodeBound[left] : nodeBound[right] ))
+    (( free = nodeFree[left] > nodeFree[right] ? nodeFree[left] : nodeFree[right] ))
+    (( open = (nodeTag[left] | nodeTag[right]) & 16 ))
+  elif (( tag == tagLambda || tag == tagForall )); then
+    (( bound = nodeBound[right] > 0 ? nodeBound[right] - 1 : 0 ))
+    (( bound = nodeBound[left] > bound ? nodeBound[left] : bound ))
+    (( free = nodeFree[left] > nodeFree[right] ? nodeFree[left] : nodeFree[right] ))
+    (( open = (nodeTag[left] | nodeTag[right]) & 16 ))
+  elif (( tag == tagLet )); then
+    (( value = pairFirst[right], body = pairSecond[right] ))
+    (( bound = nodeBound[body] > 0 ? nodeBound[body] - 1 : 0 ))
+    (( bound = nodeBound[left] > bound ? nodeBound[left] : bound ))
+    (( bound = nodeBound[value] > bound ? nodeBound[value] : bound ))
+    (( free = nodeFree[left] > nodeFree[body] ? nodeFree[left] : nodeFree[body] ))
+    (( free = nodeFree[value] > free ? nodeFree[value] : free ))
+    (( open = (nodeTag[left] | nodeTag[value] | nodeTag[body]) & 16 ))
+  elif (( tag == tagProjection )); then
+    (( bound = nodeBound[left], free = nodeFree[left], open = nodeTag[left] & 16 ))
+  elif (( tag == tagVariable )); then
+    (( bound = left + 1 ))
+  elif (( tag == tagFree )); then
+    (( free = left + 1, open = nodeTag[right] & 16 ))
+  elif (( tag == tagSort )); then
+    (( open = levelOpen[left] * 16 ))
+  elif (( tag == tagConstant )); then
+    if list_open "$right"; then
+      (( open = 16 ))
+    fi
+  fi
+  (( nodeTag[node] = tag + open, nodeLeft[node] = left, nodeRight[node] = right, nodeBound[node] = bound ))
+  if (( free != 0 )); then
+    (( nodeFree[node] = free ))
+  fi
+  return 0
+}
+
+function make_node(tag: number, left: number, right: number): boolean {
+  local hash: number = "$((left * 6364136223846793005 + right * 2862933555777941757 + tag * 3202034522624059733))"
+  (( hash = (hash ^ (hash >> 32)) * 2685821657736338717 ))
+  (( hash = hash ^ (hash >> 29) ))
+  local slot: number = "$((hash & permanentMask))"
+  local candidate: number = 0
+  if (( loading == 1 || ((tag < tagApply || tag > tagForall || right < temporaryBase) && (tag < tagApply || tag > tagProjection || left < temporaryBase) && tag != tagFree) )); then
+    (( candidate = permanentTable[slot] ))
+    while (( candidate != 0 )); do
+      if (( nodeLeft[candidate] == left && nodeRight[candidate] == right && (nodeTag[candidate] & 15) == tag )); then
+        (( result = candidate ))
+        return 0
+      fi
+      (( slot = (slot + 1) & permanentMask, candidate = permanentTable[slot] ))
+    done
+  fi
+  if (( loading == 1 )); then
+    (( permanentTable[slot] = nodeCount ))
+  else
+    (( slot = hash & temporaryMask, candidate = temporaryHead[slot] ))
+    while (( candidate != 0 )); do
+      if (( nodeLeft[candidate] == left && nodeRight[candidate] == right && (nodeTag[candidate] & 15) == tag )); then
+        (( result = candidate ))
+        return 0
+      fi
+      (( candidate = temporaryNext[candidate - temporaryBase] ))
+    done
+    (( temporaryNext[nodeCount - temporaryBase] = temporaryHead[slot], temporaryHead[slot] = nodeCount ))
+  fi
+  note_node "$nodeCount" "$tag" "$left" "$right"
+  (( result = nodeCount, nodeCount += 1 ))
+  return 0
+}
+
+function release_nodes(): boolean {
+  local hash: number = 0
+  while (( nodeCount > temporaryBase )); do
+    (( nodeCount -= 1 ))
+    (( hash = nodeLeft[nodeCount] * 6364136223846793005 + nodeRight[nodeCount] * 2862933555777941757 + (nodeTag[nodeCount] & 15) * 3202034522624059733 ))
+    (( hash = (hash ^ (hash >> 32)) * 2685821657736338717 ))
+    (( hash = (hash ^ (hash >> 29)) & temporaryMask ))
+    (( temporaryHead[hash] = temporaryNext[nodeCount - temporaryBase], nodeFree[nodeCount] = 0 ))
+  done
+  return 0
+}
+
+function make_let(domain: number, value: number, body: number): boolean {
+  make_pair "$value" "$body"
+  make_node "$tagLet" "$domain" "$result"
+  return 0
+}
+
+function make_projection(family: number, field: number, record: number): boolean {
+  make_pair "$family" "$field"
+  make_node "$tagProjection" "$record" "$result"
+  return 0
+}
+
+function push(value: number): boolean {
+  (( stack[stackTop] = value, stackTop += 1 ))
+  return 0
+}
+
+function instantiate_children(term: number, offset: number): boolean {
+  local tag: number = "$((nodeTag[term] & 15))"
+  local left: number = "$((nodeLeft[term]))"
+  local right: number = "$((nodeRight[term]))"
+  local value: number = 0
+  if (( tag == tagApply )); then
+    instantiate_walk "$left" "$offset"
+    (( left = result ))
+    instantiate_walk "$right" "$offset"
+    make_node "$tagApply" "$left" "$result"
+    return 0
+  fi
+  if (( tag == tagLambda || tag == tagForall )); then
+    instantiate_walk "$left" "$offset"
+    (( left = result ))
+    instantiate_walk "$right" "$((offset + 1))"
+    make_node "$tag" "$left" "$result"
+    return 0
+  fi
+  if (( tag == tagLet )); then
+    instantiate_walk "$left" "$offset"
+    (( left = result ))
+    instantiate_walk "$((pairFirst[right]))" "$offset"
+    (( value = result ))
+    instantiate_walk "$((pairSecond[right]))" "$((offset + 1))"
+    make_let "$left" "$value" "$result"
+    return 0
+  fi
+  (( tag == tagProjection )) || reject "unexpected open term"
+  instantiate_walk "$left" "$offset"
+  make_node "$tagProjection" "$result" "$right"
+  return 0
+}
+
+function instantiate_walk(term: number, offset: number): boolean {
+  if (( nodeBound[term] <= offset )); then
+    (( result = term ))
+    return 0
+  fi
+  local index: number = 0
+  if (( (nodeTag[term] & 15) == tagVariable )); then
+    (( index = nodeLeft[term] - offset ))
+    if (( index >= walkCount )); then
+      make_node "$tagVariable" "$((nodeLeft[term] - walkCount))" 0
+      return 0
+    fi
+    (( result = walkReversed == 1 ? stack[walkBase + walkCount - 1 - index] : stack[walkBase + index] ))
+    (( nodeBound[result] == 0 )) || reject "open substitution"
+    return 0
+  fi
+  local slot: number = "$(((term * 5 + offset * 40503) & walkMask))"
+  if (( walkStamp[slot] == walkEpoch && walkKey[slot] == term && walkOffset[slot] == offset )); then
+    (( result = walkResult[slot] ))
+    return 0
+  fi
+  instantiate_children "$term" "$offset"
+  (( walkStamp[slot] = walkEpoch, walkKey[slot] = term, walkOffset[slot] = offset, walkResult[slot] = result ))
+  return 0
+}
+
+function instantiate(term: number, base: number, count: number): boolean {
+  if (( nodeBound[term] == 0 || count == 0 )); then
+    (( result = term ))
+    return 0
+  fi
+  (( walkEpoch += 1, walkBase = base, walkCount = count, walkReversed = 0 ))
+  instantiate_walk "$term" 0
+  return 0
+}
+
+function instantiate_telescope(term: number, base: number, count: number): boolean {
+  if (( nodeBound[term] == 0 || count == 0 )); then
+    (( result = term ))
+    return 0
+  fi
+  (( walkEpoch += 1, walkBase = base, walkCount = count, walkReversed = 1 ))
+  instantiate_walk "$term" 0
+  return 0
+}
+
+function abstract_walk(term: number, offset: number): boolean {
+  if (( nodeFree[term] <= walkLevel )); then
+    (( result = term ))
+    return 0
+  fi
+  local tag: number = "$((nodeTag[term] & 15))"
+  local left: number = "$((nodeLeft[term]))"
+  local right: number = "$((nodeRight[term]))"
+  local value: number = 0
+  if (( tag == tagFree )); then
+    (( left < walkLevel + walkCount && stack[walkBase + left - walkLevel] == term )) || reject "foreign free variable"
+    make_node "$tagVariable" "$((offset + walkCount - 1 - (left - walkLevel)))" 0
+    return 0
+  fi
+  local slot: number = "$(((term * 5 + offset * 40503) & walkMask))"
+  if (( walkStamp[slot] == walkEpoch && walkKey[slot] == term && walkOffset[slot] == offset )); then
+    (( result = walkResult[slot] ))
+    return 0
+  fi
+  if (( tag == tagApply )); then
+    abstract_walk "$left" "$offset"
+    (( left = result ))
+    abstract_walk "$right" "$offset"
+    make_node "$tagApply" "$left" "$result"
+  elif (( tag == tagLambda || tag == tagForall )); then
+    abstract_walk "$left" "$offset"
+    (( left = result ))
+    abstract_walk "$right" "$((offset + 1))"
+    make_node "$tag" "$left" "$result"
+  elif (( tag == tagLet )); then
+    abstract_walk "$left" "$offset"
+    (( left = result ))
+    abstract_walk "$((pairFirst[right]))" "$offset"
+    (( value = result ))
+    abstract_walk "$((pairSecond[right]))" "$((offset + 1))"
+    make_let "$left" "$value" "$result"
+  elif (( tag == tagProjection )); then
+    abstract_walk "$left" "$offset"
+    make_node "$tagProjection" "$result" "$right"
+  else
+    reject "unexpected free term"
+  fi
+  (( walkStamp[slot] = walkEpoch, walkKey[slot] = term, walkOffset[slot] = offset, walkResult[slot] = result ))
+  return 0
+}
+
+function abstract(term: number, base: number, count: number): boolean {
+  if (( nodeFree[term] == 0 || count == 0 )); then
+    (( result = term ))
+    return 0
+  fi
+  (( nodeBound[term] == 0 )) || reject "open abstraction"
+  (( walkEpoch += 1, walkBase = base, walkCount = count, walkLevel = nodeLeft[stack[base]] ))
+  abstract_walk "$term" 0
+  return 0
+}
+
+function bind_telescope(tag: number, body: number, base: number, count: number): boolean {
+  local index: number = "$count"
+  local bound: number = 0
+  abstract "$body" "$base" "$count"
+  (( bound = result ))
+  while (( index > 0 )); do
+    (( index -= 1 ))
+    abstract "$((nodeRight[stack[base + index]]))" "$base" "$index"
+    make_node "$tag" "$result" "$bound"
+    (( bound = result ))
+  done
+  (( result = bound ))
+  return 0
+}
+
+function instantiate_level_list(list: number): boolean {
+  if (( list == 0 )); then
+    (( result = 0 ))
+    return 0
+  fi
+  instantiate_level_list "$((pairSecond[list]))"
+  local tail: number = "$result"
+  instantiate_level "$((pairFirst[list]))"
+  make_pair "$result" "$tail"
+  return 0
+}
+
+function universe_walk(term: number): boolean {
+  if (( nodeTag[term] < 16 )); then
+    (( result = term ))
+    return 0
+  fi
+  local tag: number = "$((nodeTag[term] & 15))"
+  local left: number = "$((nodeLeft[term]))"
+  local right: number = "$((nodeRight[term]))"
+  local value: number = 0
+  if (( tag == tagSort )); then
+    instantiate_level "$left"
+    make_node "$tagSort" "$result" 0
+    return 0
+  fi
+  if (( tag == tagConstant )); then
+    instantiate_level_list "$right"
+    make_node "$tagConstant" "$left" "$result"
+    return 0
+  fi
+  local slot: number = "$(((term * 5) & walkMask))"
+  if (( walkStamp[slot] == walkEpoch && walkKey[slot] == term )); then
+    (( result = walkResult[slot] ))
+    return 0
+  fi
+  if (( tag == tagApply || tag == tagLambda || tag == tagForall )); then
+    universe_walk "$left"
+    (( left = result ))
+    universe_walk "$right"
+    make_node "$tag" "$left" "$result"
+  elif (( tag == tagLet )); then
+    universe_walk "$left"
+    (( left = result ))
+    universe_walk "$((pairFirst[right]))"
+    (( value = result ))
+    universe_walk "$((pairSecond[right]))"
+    make_let "$left" "$value" "$result"
+  elif (( tag == tagProjection )); then
+    universe_walk "$left"
+    make_node "$tagProjection" "$result" "$right"
+  else
+    reject "unexpected universe term"
+  fi
+  (( walkStamp[slot] = walkEpoch, walkKey[slot] = term, walkOffset[slot] = 0, walkResult[slot] = result ))
+  return 0
+}
+
+function instantiate_universes(term: number, names: number, levels: number): boolean {
+  if (( nodeTag[term] < 16 || names == 0 )); then
+    (( result = term ))
+    return 0
+  fi
+  local name: number = "$names"
+  local level: number = "$levels"
+  while (( name != 0 )); do
+    (( level != 0 )) || reject "wrong universe count"
+    (( levelValue[pairFirst[name]] = pairFirst[level] ))
+    (( name = pairSecond[name], level = pairSecond[level] ))
+  done
+  (( level == 0 )) || reject "wrong universe count"
+  (( walkEpoch += 1 ))
+  universe_walk "$term"
+  (( name = names ))
+  while (( name != 0 )); do
+    (( levelValue[pairFirst[name]] = 0, name = pairSecond[name] ))
+  done
+  return 0
+}
