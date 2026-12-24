@@ -621,6 +621,24 @@ function agree(first: number, second: number): boolean {
   return 0
 }
 
+function reserved_kind(known: number): boolean {
+  (( result = 0 ))
+  if (( known == knownNat || known == knownBool || known == knownString || known == knownList || known == knownChar || known == knownEq || known == knownIff || known == knownNonempty || known == knownNatOrder )); then
+    (( result = constantInductive ))
+  elif (( known == knownNatZero || known == knownNatSuccessor || known == knownBoolTrue || known == knownBoolFalse || known == knownListNil || known == knownListCons || known == knownEqReflexive || known == knownIffIntroduction || known == knownNonemptyIntroduction || known == knownNatOrderReflexive || known == knownNatOrderStep )); then
+    (( result = constantConstructor ))
+  elif (( (known >= knownNatAdd && known <= knownNatPower) || known == knownNatPredecessor )); then
+    (( result = constantDefinition ))
+  elif (( known >= knownQuot && known <= knownQuotInduction )); then
+    (( result = constantQuotient ))
+  elif (( known == knownPropositionExtensionality || known == knownChoice || known == knownQuotSound || known == knownSorry )); then
+    (( result = constantAxiom ))
+  elif (( known == knownTarget || (known >= knownZetaTarget && known <= knownPrimitiveTarget) || (known >= knownRemainderBound && known <= knownDivisorStep) )); then
+    (( result = constantTheorem ))
+  fi
+  return 0
+}
+
 function store_constant(name: number, kind: number, stage: number, levels: number, type: number): boolean {
   if (( comparing == 1 )); then
     if (( kind == constantAxiom && nameKnown[name] == knownSorry && constantJob[name] == 0 )); then
@@ -635,6 +653,10 @@ function store_constant(name: number, kind: number, stage: number, levels: numbe
     return 0
   fi
   (( constantJob[name] == 0 )) || reject "repeated declaration"
+  if (( nameKnown[name] != 0 )); then
+    reserved_kind "$((nameKnown[name]))"
+    (( result == 0 || result == kind )) || reject "reserved name has another kind"
+  fi
   (( nodeBound[type] == 0 )) || reject "declaration type has an unbound variable"
   (( constantJob[name] = declarationCount, constantKind[name] = kind, constantStage[name] = stage, constantLevels[name] = levels, constantType[name] = type ))
   return 0

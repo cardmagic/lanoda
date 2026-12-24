@@ -2,8 +2,8 @@
 """Mutate genuine Lean exports and compare the kernel with a reference checker.
 
 Each mutant changes one field of one record. The kernel must never accept a
-mutant that the reference rejects. The reference verdict is only a test
-oracle. The kernel does not read it.
+mutant that the second reference rejects. The reference verdicts are only test
+oracles. The kernel does not read them.
 """
 import argparse
 import collections
@@ -89,10 +89,19 @@ def run_reference(reference, path):
     return done.returncode == 0
 
 
+def run_second(second, path):
+    try:
+        done = subprocess.run([second, str(path)], capture_output=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        return False
+    return done.returncode == 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kernel", required=True)
     parser.add_argument("--reference", required=True)
+    parser.add_argument("--second", required=True, help="second reference that checks each accepted mutant")
     parser.add_argument("--count", type=int, default=200)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--jobs", type=int, default=8)
@@ -116,18 +125,19 @@ def main():
             path.write_text("\n".join(lines) + "\n", encoding="utf-8")
             accepted, reason, status = run_kernel(options.kernel, path)
             reference = run_reference(options.reference, path)
+            confirmed = not accepted or run_second(options.second, path)
             label = f"{source.name} line {line} {field}: {before} -> {after}"
-            if options.keep and accepted and reference is False:
+            if options.keep and not confirmed:
                 options.keep.mkdir(parents=True, exist_ok=True)
                 (options.keep / f"mutant-{options.seed}-{number}.ndjson").write_bytes(path.read_bytes())
-            return accepted, reference, reason, status, label
+            return accepted, reference, reason, status, label, confirmed
 
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
-        for accepted, reference, reason, status, label in pool.map(attempt, range(options.count)):
+        for accepted, reference, reason, status, label, confirmed in pool.map(attempt, range(options.count)):
             tally[(accepted, reference)] += 1
             if not accepted:
                 reasons[reason.split(" (")[0]] += 1
-            if accepted and reference is False:
+            if not confirmed:
                 unsound.append(label)
             if status not in (0, 1, 2):
                 unsound.append(f"{label}: abnormal status {status}")

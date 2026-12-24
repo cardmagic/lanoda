@@ -522,7 +522,7 @@ function reduce_quotient(name: number, base: number): boolean {
   argument_count "$major"
   (( result == 3 )) || return 1
   head_of "$major"
-  (( (nodeTag[result] & 15) == tagConstant && nodeLeft[result] == knownName[knownQuotMake] )) || return 1
+  (( (nodeTag[result] & 15) == tagConstant && nodeLeft[result] == knownName[knownQuotMake] && constantKind[nodeLeft[result]] == constantQuotient )) || return 1
   (( result = stack[stackTop - 4], stackTop -= position + 1, stack[stackTop] = nodeRight[major], stackTop += 1 ))
   return 0
 }
@@ -534,8 +534,7 @@ function reduce_recursor(head: number, base: number): boolean {
     reduce_quotient "$name" "$base" && return 0
     return 1
   fi
-  (( kind == constantRecursor )) || return 1
-  visible "$name" || return 1
+  (( kind == constantRecursor && constantJob[name] != 0 && constantJob[name] < currentDeclaration )) || return 1
   local keep: number = "$((recursorParameters[name] + recursorMotives[name] + recursorMinors[name]))"
   local position: number = "$((keep + recursorIndices[name]))"
   (( stackTop - base > position )) || return 1
@@ -1391,7 +1390,7 @@ function equal_records(left: number, right: number, pair: number): boolean {
 }
 
 function is_true(term: number): boolean {
-  (( (nodeTag[term] & 15) == tagConstant && nameKnown[nodeLeft[term]] == knownBoolTrue )) && return 0
+  (( (nodeTag[term] & 15) == tagConstant && nameKnown[nodeLeft[term]] == knownBoolTrue && constantKind[nodeLeft[term]] == constantConstructor && nodeRight[term] == 0 )) && return 0
   return 1
 }
 

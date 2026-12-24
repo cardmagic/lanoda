@@ -480,6 +480,47 @@ def check_primitives(suite):
         suite.expect(f"Nat.{target} with another statement", case, "wrong natural certificate")
 
 
+def mutual_order():
+    export = before("Nat.mod_lt")
+    kept = [line for line in export.lines if '"inductive"' in line]
+    order = export.name("Nat.le")
+    line = next(entry for entry in kept if f'"name":{order},' in entry)
+    group = json.loads(line)
+    dummy, maker = export.name("Dummy"), export.name("Dummy.mk")
+    self = export.constant("Dummy")
+    body = group["inductive"]
+    body["ctors"].append({"cidx": 0, "induct": dummy, "isUnsafe": False, "levelParams": [], "name": maker, "numFields": 0, "numParams": 1, "type": self})
+    family = dict(body["types"][0], name=dummy, ctors=[maker], numIndices=0, type=export.sort(1))
+    body["types"].insert(0, family)
+    for entry in body["types"] + body["recs"]:
+        entry["all"] = [dummy, order]
+    position = export.lines.index(line)
+    late = [entry for entry in export.lines[position + 1:] if '"in":' in entry or '"il":' in entry or '"ie":' in entry]
+    export.lines = export.lines[:position] + late + [dump(group)]
+    return export
+
+
+def check_primitive_shapes(suite):
+    for label, message in (
+        ("fake-quot-false", "reserved name has another kind"),
+        ("fake-quot-ind-false", "reserved name has another kind"),
+        ("fake-quot-sound-false", "reserved name has another kind"),
+        ("mutual-nat-false", "primitive family is in a mutual group"),
+        ("mutual-iff-false", "primitive family is in a mutual group"),
+    ):
+        path = ROOT / "fixtures" / f"unsound-{label}.ndjson"
+        suite.expect(label, path.read_text(encoding="utf-8"), message)
+    suite.expect("Nat.le in a mutual group", mutual_order(), "primitive family is in a mutual group")
+    for name, message in (("Bool.true", "reserved name has another kind"), ("Nat.zero", "reserved name has another kind")):
+        export = Export()
+        kind, proposition = export.sort(1), export.sort(0)
+        truth = export.arrow(proposition, export.arrow(export.variable(0), export.variable(1)))
+        export.raw({"opaque": {"all": [export.name(name)], "isUnsafe": False, "levelParams": export.parameters("u"), "name": export.name(name), "type": kind, "value": truth}})
+        first, second = export.constant(name, 0), export.constant(name, 1)
+        export.definition("same", export.arrow(first, second), export.function(first, export.variable(0)))
+        suite.expect(f"opaque {name} with two universes", export, message)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kernel", required=True)
@@ -491,6 +532,7 @@ def main():
     check_declarations(suite)
     check_inductives(suite)
     check_primitives(suite)
+    check_primitive_shapes(suite)
     check_naturals(suite, options.naturals)
     check_levels(suite, options.levels)
     for failure in suite.failures:

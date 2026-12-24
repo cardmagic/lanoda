@@ -86,17 +86,18 @@ function check_value(name: number, kind: number): boolean {
   return 0
 }
 
-function check_group(name: number): boolean {
+function check_group(): boolean {
   local start: number = "$((declarationStart[currentDeclaration]))"
   local types: number = "$((declarationTypes[currentDeclaration]))"
   local index: number = 0
   local count: number = 0
   for (( index = 0; index < types; index++ )); do
+    (( types == 1 || nameKnown[constructorList[start + index]] == 0 )) || reject "primitive family is in a mutual group"
     (( count += inductiveConstructorCount[constructorList[start + index]] ))
   done
   (( count == declarationConstructors[currentDeclaration] )) || reject "unlisted constructor"
   check_inductive "$start" "$types" "$((declarationRecursors[currentDeclaration]))"
-  pin_inductive "$name"
+  pin_inductive "$((constructorList[start]))"
   return 0
 }
 
@@ -106,7 +107,7 @@ function check_declaration(): boolean {
   (( fuel = fuelLimit, currentStage = 0, failureEpoch = currentDeclaration ))
   activate_levels "$((constantLevels[name]))"
   if (( kind == constantInductive )); then
-    check_group "$name"
+    check_group
   elif (( kind == constantAxiom )); then
     infer_sort "$((constantType[name]))" 1
     check_axiom "$name"

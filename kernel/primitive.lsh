@@ -220,7 +220,14 @@ function choice_type(level: number): boolean {
   return 0
 }
 
+function require_quotient(known: number): boolean {
+  local name: number = "$((knownName[known]))"
+  (( name != 0 && constantKind[name] == constantQuotient && constantJob[name] < currentDeclaration )) || reject "quotient constant is not checked yet"
+  return 0
+}
+
 function quotient_term(known: number, levels: number, carrier: number): boolean {
+  require_quotient "$known"
   known_term "$known" "$levels"
   apply_variable "$result" "$carrier"
   apply_variable "$result" "$((carrier - 1))"
@@ -361,8 +368,8 @@ function check_axiom(name: number): boolean {
     choice_type "$result"
   elif (( known == knownQuotSound )); then
     only_parameter "$((constantLevels[name]))"
-    known_constant "$knownQuotLift"
-    known_constant "$knownQuotInduction"
+    require_quotient "$knownQuotLift"
+    require_quotient "$knownQuotInduction"
     only_parameter "$((constantLevels[name]))"
     sound_type "$result"
   else
