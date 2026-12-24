@@ -60,7 +60,7 @@ const knownDivisionIdentity: number = 55
 const knownDivisionByZero: number = 56
 const knownDivisorZero: number = 57
 const knownDivisorStep: number = 58
-const abbreviationHeight: number = 4294967295
+const abbreviationHeight: number = 4294967298
 const touchedLimit: number = 8000000
 const maximumPower: number = 16777216
 const unfoldMask: number = 65535
@@ -228,8 +228,10 @@ function string_constructor(literal: number): boolean {
   local letter: number = 0
   known_constant "$knownChar"
   (( character = result ))
-  known_constant "$knownCharOfNat"
-  (( maker = result ))
+  if (( position > start )); then
+    known_constant "$knownCharOfNat"
+    (( maker = result ))
+  fi
   make_pair "$zeroLevel" 0
   (( levels = result ))
   make_node "$tagConstant" "$((knownName[knownListNil]))" "$levels"

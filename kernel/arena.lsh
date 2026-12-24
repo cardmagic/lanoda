@@ -217,6 +217,25 @@ function distribute_level(level: number): boolean {
   return 0
 }
 
+function spread_level(level: number): boolean {
+  local tag: number = "$((levelTag[level]))"
+  local left: number = 0
+  (( result = level ))
+  if (( tag == levelSuccessor )); then
+    spread_level "$((levelLeft[level]))"
+    level_successor "$result"
+  elif (( tag == levelMaximum )); then
+    spread_level "$((levelLeft[level]))"
+    (( left = result ))
+    spread_level "$((levelRight[level]))"
+    level_maximum "$left" "$result"
+  elif (( tag == levelImpredicative && levelTag[levelRight[level]] != levelParameter )); then
+    distribute_level "$level"
+    spread_level "$result"
+  fi
+  return 0
+}
+
 function level_at_most(left: number, right: number, difference: number): boolean {
   local leftTag: number = "$((levelTag[left]))"
   local rightTag: number = "$((levelTag[right]))"
@@ -262,6 +281,11 @@ function level_at_most(left: number, right: number, difference: number): boolean
   if (( rightTag == levelMaximum )); then
     if open_impredicative "$right"; then
       split_level "$result" "$left" "$right" "$difference" && return 0
+      return 1
+    fi
+    spread_level "$right"
+    if (( result != right )); then
+      level_at_most "$left" "$result" "$difference" && return 0
       return 1
     fi
     level_at_most "$left" "$((levelLeft[right]))" "$difference" && return 0
@@ -380,6 +404,7 @@ function make_node(tag: number, left: number, right: number): boolean {
     done
   fi
   if (( loading == 1 )); then
+    (( nodeCount < permanentMask )) || reject "too many expressions"
     (( permanentTable[slot] = nodeCount ))
   else
     (( slot = hash & temporaryMask, candidate = temporaryHead[slot] ))

@@ -25,7 +25,7 @@ function read_natural(): boolean {
   local index: number = 0
   local carry: number = 0
   local size: number = 0
-  while (( lineBytes[cursor] >= 48 && lineBytes[cursor] <= 57 )); do
+  while (( cursor < lineLength && lineBytes[cursor] >= 48 && lineBytes[cursor] <= 57 )); do
     (( carry = lineBytes[cursor] - 48, cursor += 1 ))
     for (( index = 0; index < size; index++ )); do
       (( carry += work[index] * 10, work[index] = carry & limbMask, carry = carry >> limbBits ))
@@ -72,6 +72,7 @@ function read_hexadecimal(): boolean {
   local value: number = 0
   local digit: number = 0
   for (( index = 0; index < 4; index++ )); do
+    (( cursor < lineLength )) || reject "invalid escape"
     (( digit = lineBytes[cursor], cursor += 1 ))
     if (( digit >= 48 && digit <= 57 )); then
       (( value = value * 16 + digit - 48 ))
@@ -88,9 +89,10 @@ function read_hexadecimal(): boolean {
 }
 
 function read_escape(): boolean {
-  local byte: number = "$((lineBytes[cursor]))"
+  local byte: number = 0
   local high: number = 0
-  (( cursor += 1 ))
+  (( cursor < lineLength )) || reject "invalid escape"
+  (( byte = lineBytes[cursor], cursor += 1 ))
   if (( byte == 34 || byte == 92 || byte == 47 )); then
     put_text "$byte"
   elif (( byte == 110 )); then
@@ -107,7 +109,7 @@ function read_escape(): boolean {
     read_hexadecimal
     (( high = result ))
     if (( high >= 55296 && high < 56320 )); then
-      (( lineBytes[cursor] == 92 && lineBytes[cursor + 1] == 117 )) || reject "invalid surrogate"
+      (( cursor + 1 < lineLength && lineBytes[cursor] == 92 && lineBytes[cursor + 1] == 117 )) || reject "invalid surrogate"
       (( cursor += 2 ))
       read_hexadecimal
       (( result >= 56320 && result < 57344 )) || reject "invalid surrogate"
@@ -157,7 +159,7 @@ function read_text(): boolean {
   local length: number = 0
   local byte: number = 0
   expect_text '"'
-  while (( lineBytes[cursor] != 34 )); do
+  while (( cursor < lineLength && lineBytes[cursor] != 34 )); do
     (( byte = lineBytes[cursor], cursor += 1 ))
     if (( byte == 92 )); then
       read_escape
@@ -166,6 +168,7 @@ function read_text(): boolean {
       (( textBytes[textEnd] = byte, textEnd += 1 ))
     fi
   done
+  (( cursor < lineLength )) || reject "unterminated text"
   (( cursor += 1, length = textEnd - start ))
   check_encoding "$start" "$textEnd"
   for (( index = start; index < textEnd; index++ )); do
@@ -759,7 +762,7 @@ function load_theorem(): boolean {
 
 function read_height(): boolean {
   if at_text '"abbrev"'; then
-    (( result = 4294967295 ))
+    (( result = abbreviationHeight ))
   elif at_text '"opaque"'; then
     (( result = 1 ))
   else
@@ -1013,6 +1016,7 @@ function load_recursor(position: number): boolean {
     agree "$((recursorMinors[name]))" "$minors"
     agree "$((recursorMotives[name]))" "$motives"
     agree "$((recursorParameters[name]))" "$parameters"
+    push "$name"
     return 0
   fi
   (( ruleCount += rules, recursorRuleStart[name] = start, recursorRuleCount[name] = rules, recursorSingleton[name] = singleton ))
@@ -1093,6 +1097,7 @@ function load_family(): boolean {
       mention_constant "$((pairFirst[constructors]))"
       (( count += 1, constructors = pairSecond[constructors] ))
     done
+    push "$name"
     return 0
   fi
   (( inductiveIndices[name] = indices, inductiveParameters[name] = parameters, inductiveRecursive[name] = recursive, inductiveReflexive[name] = reflexive, inductiveNested[name] = nested, inductiveConstructorStart[name] = listCount ))
@@ -1101,6 +1106,16 @@ function load_family(): boolean {
   done
   (( inductiveConstructorCount[name] = count ))
   push "$name"
+  return 0
+}
+
+function compare_group(base: number, types: number, recursors: number): boolean {
+  local job: number = "$((constantJob[stack[base]]))"
+  local index: number = 0
+  (( declarationTypes[job] == types && declarationRecursors[job] == recursors )) || reject "challenge inductive group differs"
+  for (( index = 0; index < types + recursors; index++ )); do
+    (( constantJob[stack[base + index]] == job )) || reject "challenge inductive group differs"
+  done
   return 0
 }
 
@@ -1136,13 +1151,17 @@ function load_inductive(): boolean {
   done
   expect_text ']}}'
   finish_line
-  (( comparing == 1 )) && return 0
   (( types = stackTop - base - recursors ))
   for (( index = types - 1; index >= 0; index-- )); do
     make_pair "$((stack[base + recursors + index]))" "$members"
     (( members = result ))
   done
   (( members == groupAll )) || reject "inductive group list mismatch"
+  if (( comparing == 1 )); then
+    compare_group "$base" "$types" "$recursors"
+    (( stackTop = base ))
+    return 0
+  fi
   (( declarationStart[declarationCount] = listCount, declarationTypes[declarationCount] = types, declarationRecursors[declarationCount] = recursors ))
   name_declaration "$((stack[base + recursors]))"
   for (( index = 0; index < types; index++ )); do
@@ -1198,7 +1217,7 @@ function load_export(): boolean {
   (( lineNumber = 0, exportNameCount = 1, exportLevelCount = 1, exportNodeCount = 0, exportLevel[0] = zeroLevel, loading = 1 ))
   next_line || reject "empty export"
   expect_text '{"meta":{"exporter":{"name":"lean4export","version":"'
-  while (( lineBytes[cursor] != 34 )); do
+  while (( cursor < lineLength && lineBytes[cursor] != 34 )); do
     (( cursor += 1 ))
   done
   expect_text '"},"format":{"version":"3.1.0"},"lean":{'

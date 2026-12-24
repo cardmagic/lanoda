@@ -24,7 +24,7 @@ def compare(kernel, path):
     interpreted = run([ROOT / "scripts/interpret-kernel.sh", path])
     if compiled[0] == 0 or interpreted[0] == 0:
         return compiled == interpreted, compiled, interpreted
-    return compiled[2] == interpreted[2] and bool(compiled[2]), compiled, interpreted
+    return compiled[0] == interpreted[0] and compiled[2] == interpreted[2] and bool(compiled[2]), compiled, interpreted
 
 
 def main():

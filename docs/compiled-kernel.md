@@ -32,7 +32,8 @@ The interpreter is useful for small exports only.
 
 ## Rules for acceptance
 
-The program returns status 0 and prints `Verification is COMPLETE` only if
+Status 1 is a rejection. Status 2 is a usage error or a stopped or faulty
+worker. The program returns status 0 and prints `Verification is COMPLETE` only if
 each declaration in the export passes. All other results are failures. This
 includes exhausted fuel, a stopped worker, a partial range and a value that is
 too large for its array.
@@ -43,13 +44,15 @@ too large for its array.
 - The kernel derives each recursor type and each recursor rule. It compares
   them with the export. It does not trust the exported rules.
 - Each primitive name, for example `Quot.mk` or `Nat.zero`, is reserved for one
-  kind of declaration. A primitive family cannot be part of a mutual group.
+  kind of declaration. A reserved constructor must belong to the family in its
+  name. A primitive family cannot be part of a mutual group.
 - A declaration can use only constants from earlier records. The kernel can
   thus check declarations in parallel with the result of a sequential check.
 - With a challenge file, each challenge constant must have the same kind,
   universe parameters and type in the solution. Each challenge definition must
-  have the same value. The challenge must declare each constant that it uses,
-  and it must not repeat a declaration. All five target statements must be
+  have the same value. Each inductive group must have the same members. The
+  challenge must declare each constant that it uses, and it must not repeat a
+  declaration. All five target statements must be
   present. `sorryAx` is the only challenge constant that can be absent from
   the solution.
 
@@ -136,6 +139,11 @@ was less strict than Lean or accepted a damaged challenge. The kernel now
 refuses all four. `fixtures/invalid-*.ndjson` and the challenge cases in
 `scripts/test-kernel-adversary.py` test them.
 
+A review with a third model found no invalid export that the kernel accepts as
+a proof of False. It found valid Lean exports that the kernel refused, an
+incomplete comparison of damaged challenges, and weak tests. The kernel now
+agrees with Lean on the exports in `fixtures/KernelFamilies.lean`.
+
 ## Limits
 
 - The kernel refuses unsafe and partial declarations.
@@ -149,6 +157,8 @@ refuses all four. `fixtures/invalid-*.ndjson` and the challenge cases in
 - The kernel joins nested families that are equal by conversion, for example
   `List T` and `List (id T)`. Lean keeps them separate, so the kernel refuses
   such an export.
+- A primitive name with a JSON escape, for example `N\u0061t`, is not reserved.
+  The kernel does not use it as a primitive.
 - Fuel does not limit all work. Some invalid inputs can run for minutes.
 - Native `div`, `mod` and `gcd` start after their theorems in the export.
 - `land`, `lor`, `xor` and `log2` have no native arithmetic. They reduce by

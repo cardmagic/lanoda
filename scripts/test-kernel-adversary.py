@@ -184,11 +184,39 @@ def rewrite_level(source, term):
     parts = tuple(rewrite_level(source, part) for part in term[1:])
     if term[0] == "max" and source.random() < 0.5:
         return ("max", parts[1], parts[0])
+    if term[0] == "imax" and isinstance(parts[1], tuple) and parts[1][0] == "max" and source.random() < 0.6:
+        return ("max", ("imax", parts[0], parts[1][1]), ("imax", parts[0], parts[1][2]))
     if term[0] == "imax" and source.random() < 0.4:
         return ("max", parts[1], ("imax", parts[0], parts[1]))
     if term[0] == "succ" and isinstance(parts[0], tuple) and parts[0][0] == "max":
         return ("max", ("succ", parts[0][1]), ("succ", parts[0][2]))
     return (term[0], *parts)
+
+
+def check_empty_text(suite):
+    case = Export("string-literals.ndjson")
+    text = case.constant("String")
+    letters = case.apply(case.constant("List.nil", 0), case.constant("Char"))
+    empty = case.apply(case.constant("String.ofList"), letters)
+    literal = case.node({"strVal": ""})
+    equation = case.apply(case.constant("Eq", 1), text, literal, empty)
+    case.theorem("emptyText", equation, case.apply(case.constant("Eq.refl", 1), text, literal))
+    suite.expect("empty text without Char.ofNat", case)
+
+
+def expect_levels(suite, left, right, same):
+    export = Export()
+    export.definition("sample", export.sort(("succ", left)), export.sort(right), levels="uvw")
+    suite.expect(f"levels {left} and {right}", export, None if same else "declaration type mismatch")
+
+
+def check_nested_levels(suite):
+    wide = ("max", ("imax", ("succ", "u"), ("max", "u", "v")), 1)
+    expect_levels(suite, ("max", ("succ", "u"), "v"), wide, True)
+    expect_levels(suite, wide, ("max", ("succ", "u"), "v"), True)
+    expect_levels(suite, wide, ("max", ("succ", "u"), ("succ", "v")), False)
+    deep = ("max", ("imax", "u", ("imax", "v", ("max", "u", "w"))), 1)
+    expect_levels(suite, deep, ("max", ("max", ("imax", "u", "w"), "u"), ("max", ("imax", "v", ("max", "u", "w")), 1)), True)
 
 
 def check_levels(suite, count):
@@ -200,9 +228,7 @@ def check_levels(suite, count):
         right = rewrite_level(source, left) if number % 2 else random_level(source, 3)
         same = all(evaluate(left, values) == evaluate(right, values) for values in assignments)
         equal += same
-        export = Export()
-        export.definition("sample", export.sort(("succ", left)), export.sort(right), levels="uvw")
-        suite.expect(f"levels {left} and {right}", export, None if same else "declaration type mismatch")
+        expect_levels(suite, left, right, same)
     if not count // 5 < equal < count - count // 5:
         suite.failures.append(f"universe samples are not balanced: {equal} of {count}")
 
@@ -326,10 +352,7 @@ def check_declarations(suite):
     for name in ("propext", "Classical.choice", "Quot.sound"):
         case = fresh()
         case.axiom(name, falsity)
-        suite.expect(f"{name} with another statement", case, "")
-        case = fresh()
-        case.axiom(name, falsity, levels="u")
-        suite.expect(f"{name} with another statement and a universe", case, "")
+        suite.expect(f"{name} without its dependencies", case, "required constant is missing" if name == "propext" else "wrong primitive universes")
     case = fresh()
     case.definition("sample", case.sort(("succ", "u")), case.sort("u"))
     suite.expect("undeclared universe", case, "unbound universe parameter")
@@ -359,7 +382,7 @@ def check_declarations(suite):
     case = fresh()
     case.definition("Nat", kind, truth)
     case.definition("sample", case.constant("Nat"), case.natural(3))
-    suite.expect("literal with a defined Nat", case, "")
+    suite.expect("literal with a defined Nat", case, "reserved name has another kind")
     case = fresh()
     case.definition("sample", kind, truth, safety="unsafe")
     suite.expect("unsafe definition", case, "not canonical")
@@ -376,6 +399,15 @@ def check_declarations(suite):
     suite.expect("empty file line", valid + "\n", "")
     suite.expect("trailing text", valid + "{}\n", "unsupported record")
     suite.expect("truncated record", valid[:-9], "")
+    for label, record, message in (
+        ("natural literal", '{"ie":1,"natVal":"12', "not canonical"),
+        ("text", '{"in":2,"str":{"pre":0,"str":"abc', "unterminated text"),
+        ("escape", '{"in":2,"str":{"pre":0,"str":"abc\\', "invalid escape"),
+        ("hexadecimal escape", '{"in":2,"str":{"pre":0,"str":"\\u12', "invalid escape"),
+        ("surrogate", '{"in":2,"str":{"pre":0,"str":"\\uD800\\', "invalid surrogate"),
+    ):
+        suite.expect(f"truncated {label}", "\n".join([META, '{"in":1,"str":{"pre":0,"str":"a"}}', '{"ie":0,"sort":0}', record]), message)
+    suite.expect("truncated header", META[:57], "export record is not canonical")
     suite.expect("spaces in a record", valid.replace('"thm":{', '"thm": {'), "unsupported record")
     suite.expect("carriage return", valid.replace("\n", "\r\n"), "")
     suite.expect("invalid text encoding", valid.encode().replace(b"identity", b"identit\xff"), "invalid text encoding")
@@ -462,6 +494,47 @@ def before(target):
     raise SystemExit(f"{target} is not in the fixture")
 
 
+def axiom_export(fixture, change):
+    lines = (ROOT / "fixtures" / fixture).read_text(encoding="utf-8").splitlines()
+    position = next(index for index, line in enumerate(lines) if line.startswith('{"axiom"'))
+    export = Export()
+    export.lines = lines[:position]
+    for line in lines[1:position]:
+        export.absorb(json.loads(line))
+    record = json.loads(lines[position])
+    change(export, record["axiom"])
+    export.raw(record)
+    return export
+
+
+def set_false(export, axiom):
+    proposition = export.sort(0)
+    axiom["type"] = export.arrow(proposition, export.variable(0))
+
+
+def add_premise(export, axiom):
+    axiom["type"] = export.arrow(export.sort(0), axiom["type"])
+
+
+def add_universe(export, axiom):
+    axiom["levelParams"] = [*axiom["levelParams"], export.name("extra")]
+
+
+def check_axioms(suite):
+    for name, fixture in (("propext", "audit-usePropext.ndjson"), ("Classical.choice", "audit-choiceWitness.ndjson"), ("Quot.sound", "audit-quotientSound.ndjson")):
+        suite.expect(f"{name} with its exact type", axiom_export(fixture, lambda export, axiom: None))
+        suite.expect(f"{name} states False", axiom_export(fixture, set_false), "wrong primitive signature")
+        suite.expect(f"{name} with one more premise", axiom_export(fixture, add_premise), "wrong primitive signature")
+        suite.expect(f"{name} with one more universe", axiom_export(fixture, add_universe), "universe")
+
+
+def check_heights(suite):
+    for height in (0, 4294967293, 4294967294, 4294967295):
+        export = Export()
+        export.definition("sample", export.sort(1), export.sort(0), hints={"regular": height})
+        suite.expect(f"definition height {height}", export)
+
+
 def check_primitives(suite):
     for target in ("add", "mul", "sub", "pow", "shiftLeft", "shiftRight"):
         case = before(f"Nat.{target}")
@@ -502,6 +575,21 @@ def statement_export(targets, statement="identity", declared=True):
     return export
 
 
+def change_group(source, change):
+    lines = source.splitlines()
+    position = next(index for index, line in enumerate(lines) if line.startswith('{"inductive"'))
+    group = json.loads(lines[position])
+    names = [json.loads(line)["in"] for line in lines[1:position] if '"in":' in line]
+    change(group["inductive"], names[-1])
+    lines[position] = dump(group)
+    return "\n".join(lines) + "\n"
+
+
+def extend_group(body, name):
+    for entry in body["types"] + body["recs"]:
+        entry["all"].append(name)
+
+
 def check_challenges(suite):
     solution = statement_export(TARGETS)
     suite.expect("equal challenge", solution, challenge=[statement_export(TARGETS)])
@@ -519,6 +607,8 @@ def check_challenges(suite):
     placeholder.axiom("sorryAx", placeholder.sort(0))
     suite.expect("challenge with a repeated placeholder", solution, "repeated challenge declaration", [placeholder])
     source = (ROOT / "fixtures/hidden-index.ndjson").read_text(encoding="utf-8")
+    suite.expect("challenge without a recursor", source, "challenge inductive group differs", [change_group(source, lambda body, name: body["recs"].pop())])
+    suite.expect("challenge with another group list", source, "inductive group list mismatch", [change_group(source, extend_group)])
     suite.expect("challenge with a family only", source, "challenge does not contain every target", [source])
     lines = source.splitlines()
     position = next(index for index, line in enumerate(lines) if line.startswith('{"inductive"') and len(json.loads(line)["inductive"]["ctors"]) > 0)
@@ -526,6 +616,58 @@ def check_challenges(suite):
     group["inductive"]["ctors"].pop()
     lines[position] = dump(group)
     suite.expect("challenge without a constructor type", source, "challenge uses a constant that it does not declare", ["\n".join(lines) + "\n"])
+
+
+def family_export(fixture, family, change):
+    lines = (ROOT / "fixtures" / fixture).read_text(encoding="utf-8").splitlines()
+    names = {json.loads(line)["in"]: json.loads(line)["str"]["str"] for line in lines[1:] if '"str":{"pre":0' in line}
+    position = next(index for index, line in enumerate(lines) if line.startswith('{"inductive"') and names.get(json.loads(line)["inductive"]["types"][0]["name"]) == family)
+    export = Export()
+    export.lines = lines[:position]
+    for line in lines[1:position]:
+        export.absorb(json.loads(line))
+    record = json.loads(lines[position])
+    change(export, record["inductive"])
+    export.raw(record)
+    return export
+
+
+def loop_rule(export, body):
+    recursor = body["recs"][0]
+    first, second = export.constant("TwoProofs.first"), export.constant("TwoProofs.second")
+    motive = export.arrow(export.constant("TwoProofs"), export.sort(0))
+    call = export.apply(export.constant("TwoProofs.rec"), export.variable(2), export.variable(1), export.variable(0), first)
+    minors = export.function(export.apply(export.variable(0), first), export.function(export.apply(export.variable(1), second), call))
+    recursor["rules"][0]["rhs"] = export.function(motive, minors)
+
+
+def hide_major(export, body):
+    recursor = body["recs"][0]
+    family, first, second = (export.constant(name) for name in ("TwoProofs", "TwoProofs.first", "TwoProofs.second"))
+    hidden = export.apply(export.function(export.sort(0), export.variable(0)), family)
+    result = export.arrow(hidden, export.apply(export.variable(3), export.variable(0)))
+    minors = export.arrow(export.apply(export.variable(0), first), export.arrow(export.apply(export.variable(1), second), result))
+    recursor["type"] = export.arrow(export.arrow(family, export.sort(0)), minors)
+
+
+def claim_constructor(export, body):
+    name = export.name("Nat.zero")
+    body["ctors"][0]["name"] = body["types"][0]["ctors"][0] = body["recs"][0]["rules"][0]["ctor"] = name
+
+
+def forge_nested(export, body):
+    body["types"][0].update(isRec=True, isReflexive=True, numNested=1)
+
+
+def check_families(suite):
+    keep = lambda export, body: None
+    suite.expect("two proofs", family_export("family-two-proofs.ndjson", "TwoProofs", keep))
+    suite.expect("rule that calls its recursor", family_export("family-two-proofs.ndjson", "TwoProofs", loop_rule), "recursor rule mismatch")
+    suite.expect("recursor with a hidden major", family_export("family-two-proofs.ndjson", "TwoProofs", hide_major), "invalid recursor family")
+    suite.expect("reserved constructor of another family", family_export("family-two-proofs.ndjson", "TwoProofs", claim_constructor), "reserved constructor of another family")
+    suite.expect("dead occurrence as a nested family", family_export("family-hidden-data.ndjson", "HiddenData", forge_nested), "nested count mismatch")
+    for fixture in ("hidden-sort", "hidden-data", "nested-mutual-odd", "nested-mutual-box", "nested-producer", "hidden-arrow"):
+        suite.expect(fixture, (ROOT / f"fixtures/family-{fixture}.ndjson").read_text(encoding="utf-8"))
 
 
 def check_group_scopes(suite):
@@ -590,8 +732,13 @@ def main():
     check_inductives(suite)
     check_primitives(suite)
     check_primitive_shapes(suite)
+    check_axioms(suite)
+    check_heights(suite)
     check_challenges(suite)
     check_group_scopes(suite)
+    check_families(suite)
+    check_nested_levels(suite)
+    check_empty_text(suite)
     check_naturals(suite, options.naturals)
     check_levels(suite, options.levels)
     for failure in suite.failures:

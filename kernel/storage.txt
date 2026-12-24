@@ -47,7 +47,7 @@ constantCompared u8 26
 constantType u32 26
 constantLevels u32 26
 constantValue u32 26
-constantHeight u32 26
+constantHeight i64 26
 inductiveIndices u32 26
 inductiveParameters u32 26
 inductiveConstructorStart u32 26

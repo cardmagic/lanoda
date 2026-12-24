@@ -65,6 +65,30 @@ function family_prefix(term: number, count: number): boolean {
   return 0
 }
 
+function register_group(name: number, prefix: number): boolean {
+  local job: number = "$((constantJob[name]))"
+  local base: number = "$stackTop"
+  local count: number = "$((inductiveParameters[name]))"
+  local index: number = "$count"
+  local levels: number = 0
+  local member: number = 0
+  while (( index > 0 )); do
+    (( index -= 1, stack[base + index] = nodeRight[prefix], prefix = nodeLeft[prefix] ))
+  done
+  (( levels = nodeRight[prefix], stackTop = base + count ))
+  for (( index = 0; index < declarationTypes[job]; index++ )); do
+    (( member = constructorList[declarationStart[job] + index] ))
+    make_node "$tagConstant" "$member" "$levels"
+    apply_stack "$result" "$base" "$count"
+    if (( member == name )); then
+      (( matchedFamily = familyCount ))
+    fi
+    (( familyHead[familyCount] = result, familyName[familyCount] = member, familyCount += 1 ))
+  done
+  (( stackTop = base ))
+  return 0
+}
+
 function match_family(term: number): boolean {
   local index: number = 0
   local prefix: number = 0
@@ -98,11 +122,12 @@ function match_family(term: number): boolean {
   done
   (( constantJob[name] < currentDeclaration )) || return 1
   (( nodeFree[prefix] <= parameterCount )) || return 1
-  (( familyHead[familyCount] = prefix, familyName[familyCount] = name, matchedFamily = familyCount, familyCount += 1 ))
+  register_group "$name" "$prefix"
   return 0
 }
 
 function open_recursive_field(type: number): boolean {
+  local base: number = "$stackTop"
   occurs "$type" || return 1
   reduce_full "$type"
   (( type = result ))
@@ -113,6 +138,10 @@ function open_recursive_field(type: number): boolean {
     instantiate "$((nodeRight[type]))" "$((stackTop - 1))" 1
     reduce_full "$result"
     (( type = result ))
+    if ! occurs "$type"; then
+      (( stackTop = base ))
+      return 1
+    fi
   done
   match_family "$type" || reject "invalid recursive occurrence of the family"
   (( result = type ))
@@ -225,6 +254,7 @@ function check_constructor_header(name: number, position: number, index: number)
   local parameter: number = 0
   local family: number = "$((groupNames[position]))"
   (( constantKind[name] == constantConstructor && constantJob[name] == currentDeclaration && constructorInductive[name] == family )) || reject "constructor of another family"
+  (( nameKnown[name] == 0 || nameParent[name] == family )) || reject "reserved constructor of another family"
   (( constructorIndex[name] == index && constructorParameters[name] == parameterCount && constantLevels[name] == familyUniverses )) || reject "invalid constructor metadata"
   infer_sort "$type" 1
   for (( parameter = 0; parameter < parameterCount; parameter++ )); do
@@ -253,15 +283,15 @@ function check_constructor_fields(name: number, family: number): boolean {
       level_at_most "$result" "$familyLevel" 0 || reject "constructor field universe is too large"
     fi
     (( inner = stackTop ))
-    if open_recursive_field "$((nodeLeft[type]))"; then
-      if (( family < originalCount )); then
-        (( recursiveSeen = 1 ))
-        if (( stackTop > inner )); then
-          (( reflexiveSeen = 1 ))
-        fi
+    if occurs "$((nodeLeft[type]))"; then
+      (( recursiveSeen = 1 ))
+      if (( (nodeTag[nodeLeft[type]] & 15) == tagForall )); then
+        (( reflexiveSeen = 1 ))
       fi
     fi
-    (( stackTop = inner ))
+    if open_recursive_field "$((nodeLeft[type]))"; then
+      (( stackTop = inner ))
+    fi
     push_local "$((nodeLeft[type]))"
     instantiate "$((nodeRight[type]))" "$((stackTop - 1))" 1
     (( type = result, count += 1 ))
@@ -408,6 +438,27 @@ function recursive_value(field: number, levels: number, shared: number): boolean
   return 0
 }
 
+function same_rule(left: number, right: number): boolean {
+  local tag: number = "$((nodeTag[left] & 15))"
+  local body: number = 0
+  (( left == right )) && return 0
+  (( tag == (nodeTag[right] & 15) )) || return 1
+  if (( tag == tagApply )); then
+    same_rule "$((nodeLeft[left]))" "$((nodeLeft[right]))" || return 1
+    same_rule "$((nodeRight[left]))" "$((nodeRight[right]))" || return 1
+    return 0
+  fi
+  (( tag == tagLambda )) || return 1
+  equal "$((nodeLeft[left]))" "$((nodeLeft[right]))" || return 1
+  push_local "$((nodeLeft[left]))"
+  instantiate "$((nodeRight[left]))" "$((stackTop - 1))" 1
+  (( body = result ))
+  instantiate "$((nodeRight[right]))" "$((stackTop - 1))" 1
+  same_rule "$body" "$result" || return 1
+  (( stackTop -= 1 ))
+  return 0
+}
+
 function check_rule(rule: number, name: number, family: number, minor: number, levels: number): boolean {
   local base: number = "$stackTop"
   local shared: number = "$((stackTop - parameterBase))"
@@ -430,7 +481,7 @@ function check_rule(rule: number, name: number, family: number, minor: number, l
     (( value = result ))
     infer "$((ruleValue[rule]))" 1
     infer "$value" 1
-    equal "$value" "$((ruleValue[rule]))" || reject "recursor rule mismatch"
+    same_rule "$value" "$((ruleValue[rule]))" || reject "recursor rule mismatch"
   fi
   return 0
 }
@@ -452,6 +503,8 @@ function check_recursor_type(family: number, minors: number): boolean {
   if (( type != constantType[name] )); then
     equal "$type" "$((constantType[name]))" || reject "recursor type mismatch"
   fi
+  family_of_recursor "$name"
+  (( result == owner )) || reject "recursor major has another family"
   return 0
 }
 

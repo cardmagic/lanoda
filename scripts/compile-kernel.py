@@ -144,7 +144,7 @@ class Expression:
             return f"ld_{token}({index})"
         self.scope.need_scalar(token, False)
         if token in self.scope.unit.constants:
-            return f"INT64_C({self.scope.unit.constants[token]})"
+            return f"(INT64_C({self.scope.unit.constants[token]}))"
         return f"v_{token}"
 
 
@@ -262,7 +262,7 @@ class Body:
         words = split_words(text)
         name, arguments = words[0], words[1:]
         if name in HOST_TEXT:
-            if len(arguments) != 1 or arguments[0][0] not in "\"'":
+            if len(arguments) != 1 or not re.fullmatch(r"\"[^\"]*\"|'[^']*'", arguments[0]):
                 raise Unsupported(f"{name} takes one quoted text")
             quote, literal = arguments[0][0], arguments[0][1:-1]
             if quote == '"' and re.search(r"[$`\\]", literal):
@@ -443,6 +443,8 @@ def read_module(unit, path):
             if match:
                 if match.group(1) in unit.constants:
                     raise Unsupported(f"repeated constant {match.group(1)}")
+                if abs(int(match.group(2))) >= 1 << 63:
+                    raise Unsupported(f"wide constant {match.group(1)}")
                 unit.constants[match.group(1)] = int(match.group(2))
                 continue
             if text.startswith("declare -gi "):
@@ -603,9 +605,9 @@ def read_storage(path):
         if not words:
             continue
         name, width, bits = words[0], words[1], int(words[2])
-        storage[name] = (width, 1 << bits, words[3:] == ["shared"])
-        if width not in WIDTHS or name in storage and len(words) > 4:
+        if width not in WIDTHS or name in storage or words[3:] not in ([], ["shared"]):
             raise SystemExit(f"{path}: invalid storage row {line!r}")
+        storage[name] = (width, 1 << bits, words[3:] == ["shared"])
     return storage
 
 
@@ -623,6 +625,9 @@ def main():
         digest.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
     for path in modules:
         read_module(unit, path)
+    repeated = unit.constants.keys() & (unit.scalars.keys() | unit.arrays.keys())
+    if repeated:
+        raise SystemExit(f"constants with the name of a variable: {sorted(repeated)}")
     code = emit(unit, digest.hexdigest())
     options.output.parent.mkdir(parents=True, exist_ok=True)
     source = options.output.with_suffix(".c")

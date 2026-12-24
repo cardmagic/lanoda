@@ -63,7 +63,7 @@ def only_renames(original, mutant):
     if len(set(before.values())) != len(before) or len(set(after.values())) != len(after):
         return False
     moved = [name for index in before if before[index] != after[index] for name in (before[index], after[index])]
-    return all(name[0][1] not in PRIMITIVE_ROOTS for name in moved)
+    return all(name[0][1] not in PRIMITIVE_ROOTS and not str(name[-1][1]).startswith("rec") for name in moved)
 
 
 def numeric_places(node, path=()):
@@ -110,7 +110,9 @@ def mutate(random_source, lines):
 def run_kernel(kernel, path):
     done = subprocess.run([kernel, "--fuel", "3000000", str(path)], capture_output=True, timeout=300)
     accepted = done.returncode == 0 and b"Verification is COMPLETE" in done.stdout
-    return accepted, (done.stderr.decode(errors="replace").strip().splitlines() or [""])[0], done.returncode
+    messages = done.stderr.decode(errors="replace").strip().splitlines() or [""]
+    stopped = [message for message in messages if "stopped with signal" in message]
+    return accepted, (stopped or messages)[0], done.returncode
 
 
 def run_reference(reference, path):
@@ -179,7 +181,7 @@ def main():
                 print(f"unique new names only: {label}")
             if not confirmed:
                 unsound.append(label)
-            if status not in (0, 1, 2):
+            if status not in (0, 1, 2) or "stopped with signal" in reason:
                 unsound.append(f"{label}: abnormal status {status}")
             if not accepted and reference:
                 print(f"stricter than the reference: {label}: {reason}")

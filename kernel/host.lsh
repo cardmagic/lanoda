@@ -6,6 +6,9 @@ var hostSecondPath: string = ""
 declare -ga hostLines hostBytes
 
 function host_open(path: string): boolean {
+  local size: number = "$(wc -c < "$path")"
+  local printable: number = "$(tr -d '\000' < "$path" | wc -c)"
+  (( size == printable )) || reject "export contains a zero byte"
   mapfile -t hostLines < "$path"
   (( hostLine = 0 ))
   hostPath="$path"

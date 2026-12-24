@@ -160,6 +160,7 @@ static int64_t host_input_digest(void) {
 
 /* Workers are forks of the loaded, read-only image. A worker that stops for
    any reason is replaced only while jobs remain, and its failure is kept. */
+static int worker_fault;
 static int64_t host_run_workers(int64_t count, int64_t (*work)(void)) {
   int64_t failures = 0, live = 0;
   fflush(stdout);
@@ -180,7 +181,9 @@ static int64_t host_run_workers(int64_t count, int64_t (*work)(void)) {
     live--;
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
       failures++;
+      if (WIFSIGNALED(status) || WEXITSTATUS(status) != 1) worker_fault = 1;
       if (WIFSIGNALED(status)) fprintf(stderr, "lanoda: a worker stopped with signal %d\n", WTERMSIG(status));
+      fflush(stderr);
     }
   }
   return failures == 0 ? 0 : 1;
@@ -207,7 +210,8 @@ static int64_t host_next_input(void) {
 }
 static void *enter_kernel(void *unused) {
   (void)unused;
-  leave(kernel_main() == 0 ? 0 : 1);
+  int64_t verdict = kernel_main();
+  leave(worker_fault ? 2 : verdict == 0 ? 0 : 1);
   return NULL;
 }
 static void set_option(const char *name, int64_t value);
