@@ -1,0 +1,44 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+
+var scratch: string = "$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+python3 scripts/compile-kernel.py --output "$scratch/lanoda-kernel"
+export PATH="$scratch:$PATH"
+
+it "accepts genuine Lean exports" do
+  run -0 { lanoda-kernel fixtures/natural-certificates.ndjson }
+  expect "$output" to-contain "Checked 366 of 366 declarations"
+  expect "$output" to-contain "Verification is COMPLETE"
+  run -0 { lanoda-kernel --workers 2 fixtures/hidden-index.ndjson }
+  expect "$output" to-contain "Verification is COMPLETE"
+  run -0 { lanoda-kernel fixtures/family-mutualIdentity.ndjson }
+  run -0 { lanoda-kernel fixtures/nested-nestedElimination.ndjson }
+done
+
+it "rejects invalid Lean exports" do
+  run -1 { lanoda-kernel fixtures/axiom.ndjson }
+  expect "$stderr" to-contain "disallowed axiom"
+  run -1 { lanoda-kernel fixtures/proof-nestedRecheckWrongDomain.ndjson }
+  expect "$stderr" to-contain "argument type mismatch"
+  run -1 { lanoda-kernel fixtures/rec-nonemptyLargeElimination.ndjson }
+  expect "$stderr" to-contain "recursor type mismatch"
+done
+
+it "does not accept exhausted fuel or a partial range" do
+  run -1 { lanoda-kernel --fuel 20 fixtures/hidden-index.ndjson }
+  expect "$stderr" to-contain "fuel exhausted"
+  run -1 { lanoda-kernel --first 2 fixtures/hidden-index.ndjson }
+  expect "$output" to-contain "Verification is INCOMPLETE"
+done
+
+it "gives the same verdict in the interpreter" --timeout 120s do
+  run -0 { python3 scripts/test-kernel-parity.py --kernel "$scratch/lanoda-kernel" fixtures/hidden-index.ndjson fixtures/family-mutualIdentity.ndjson fixtures/broken.ndjson fixtures/proof-nestedRecheckWrongDomain.ndjson }
+  expect "$output" to-contain "2 accepted identically, 2 rejected identically, 0 different"
+done
+
+it "passes the adversarial and compiler tests" --timeout 180s do
+  run -0 { python3 scripts/test-kernel-adversary.py --kernel "$scratch/lanoda-kernel" --levels 200 --naturals 30 }
+  run -0 { python3 scripts/test-compile-kernel.py --count 300 }
+  expect "$output" to-contain "0 failures"
+done

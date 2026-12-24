@@ -1,0 +1,213 @@
+# typed: strong
+const requiredTargets: number = 5
+
+declare -gi workers=1 fuelLimit=100000000 firstDeclaration=1 lastDeclaration=0 trace=0
+declare -ga declarationStatus declarationNodes declarationFuel
+
+function put_name(name: number): boolean {
+  local parent: number = 0
+  local index: number = 0
+  local text: number = 0
+  if (( name == 0 )); then
+    return 0
+  fi
+  (( parent = nameParent[name], text = nameText[name] ))
+  if (( parent != 0 )); then
+    put_name "$parent"
+    put_byte 46
+  fi
+  if (( nameNumeric[name] == 1 )); then
+    put_number "$text"
+    return 0
+  fi
+  for (( index = 0; index < textLength[text]; index++ )); do
+    put_byte "$((textBytes[textStart[text] + index]))"
+  done
+  return 0
+}
+
+function put_number(value: number): boolean {
+  if (( value > 9 )); then
+    put_number "$((value / 10))"
+  fi
+  put_byte "$((48 + value % 10))"
+  return 0
+}
+
+function prepare(): boolean {
+  (( levelCount = 1 ))
+  make_level "$levelZero" 0 0
+  (( result == zeroLevel )) || reject "universe table is not empty"
+  level_successor "$zeroLevel"
+  (( oneLevel = result ))
+  make_node "$tagSort" "$zeroLevel" 0
+  (( propositionSort = result ))
+  small_natural 0
+  return 0
+}
+
+function seal(): boolean {
+  (( temporaryBase = nodeCount, pairBase = pairCount, naturalBase = naturalCount ))
+  return 0
+}
+
+function release(): boolean {
+  release_caches
+  release_nodes
+  release_pairs
+  release_naturals
+  (( stackTop = 0 ))
+  return 0
+}
+
+function activate_levels(names: number): boolean {
+  while (( names != 0 )); do
+    (( activeLevel[pairFirst[names]] != currentDeclaration )) || reject "repeated universe parameter"
+    (( activeLevel[pairFirst[names]] = currentDeclaration, names = pairSecond[names] ))
+  done
+  return 0
+}
+
+function check_value(name: number, kind: number): boolean {
+  infer_sort "$((constantType[name]))" 1
+  if (( kind == constantTheorem )); then
+    equal_levels "$result" "$zeroLevel" || reject "theorem type is not a proposition"
+  fi
+  infer "$((constantValue[name]))" 1
+  if (( result != constantType[name] )); then
+    equal "$result" "$((constantType[name]))" || reject "declaration type mismatch"
+  fi
+  if (( kind == constantDefinition )); then
+    (( currentStage = 1 ))
+    certify_operation "$name"
+  elif (( kind == constantTheorem )); then
+    certify_theorem "$name"
+  fi
+  return 0
+}
+
+function check_group(): boolean {
+  local start: number = "$((declarationStart[currentDeclaration]))"
+  local types: number = "$((declarationTypes[currentDeclaration]))"
+  local index: number = 0
+  local count: number = 0
+  for (( index = 0; index < types; index++ )); do
+    (( types == 1 || nameKnown[constructorList[start + index]] == 0 )) || reject "primitive family is in a mutual group"
+    (( count += inductiveConstructorCount[constructorList[start + index]] ))
+  done
+  (( count == declarationConstructors[currentDeclaration] )) || reject "unlisted constructor"
+  check_inductive "$start" "$types" "$((declarationRecursors[currentDeclaration]))"
+  pin_inductive "$((constructorList[start]))"
+  return 0
+}
+
+function check_declaration(): boolean {
+  local name: number = "$((declName[currentDeclaration]))"
+  local kind: number = "$((declarationKind[currentDeclaration]))"
+  (( fuel = fuelLimit, currentStage = 0, failureEpoch = currentDeclaration ))
+  activate_levels "$((constantLevels[name]))"
+  if (( kind == constantInductive )); then
+    check_group
+  elif (( kind == constantAxiom )); then
+    infer_sort "$((constantType[name]))" 1
+    check_axiom "$name"
+  elif (( kind == constantQuotient )); then
+    infer_sort "$((constantType[name]))" 1
+    check_quotient "$name"
+  else
+    check_value "$name" "$kind"
+  fi
+  (( stackTop == 0 )) || reject "unbalanced work stack"
+  return 0
+}
+
+function work_jobs(): boolean {
+  while next_job; do
+    check_declaration
+    (( declarationNodes[currentDeclaration] = nodeCount - temporaryBase, declarationFuel[currentDeclaration] = fuelLimit - fuel ))
+    release
+    (( declarationStatus[currentDeclaration] = 1 ))
+  done
+  return 0
+}
+
+function report_costs(): boolean {
+  local index: number = 0
+  for (( index = firstDeclaration; index <= lastDeclaration; index++ )); do
+    if (( declarationFuel[index] >= trace )); then
+      echo "Cost $index line $((declarationLine[index])) fuel $((declarationFuel[index])) nodes $((declarationNodes[index]))"
+    fi
+  done
+  return 0
+}
+
+function account(): boolean {
+  local index: number = 0
+  local passed: number = 0
+  local theorems: number = 0
+  local definitions: number = 0
+  local opaques: number = 0
+  local groups: number = 0
+  local quotients: number = 0
+  local axioms: number = 0
+  local kind: number = 0
+  for (( index = 1; index <= declarationCount; index++ )); do
+    (( declarationStatus[index] == 1 )) || continue
+    (( passed += 1, kind = declarationKind[index] ))
+    if (( kind == constantTheorem )); then
+      (( theorems += 1 ))
+      if (( nameKnown[declName[index]] == knownTarget )); then
+        echo "Checked target theorem riemannHypothesis at declaration $index"
+      fi
+    elif (( kind == constantDefinition )); then
+      (( definitions += 1 ))
+    elif (( kind == constantOpaque )); then
+      (( opaques += 1 ))
+    elif (( kind == constantInductive )); then
+      (( groups += 1 ))
+    elif (( kind == constantQuotient )); then
+      (( quotients += 1 ))
+    else
+      (( axioms += 1 ))
+      put_name "$((declName[index]))"
+      echo ": permitted axiom assumption"
+    fi
+  done
+  echo "Checked $passed of $declarationCount declarations"
+  echo "Checked $theorems theorems, $definitions definitions, $opaques opaque values, $groups inductive groups, $quotients quotient constants, $axioms axiom assumptions"
+  (( passed == declarationCount )) || return 1
+  return 0
+}
+
+function main(): boolean {
+  local failed: number = 0
+  prepare
+  input_digest
+  load_export
+  echo "Loaded $declarationCount declarations, $((nodeCount - 1)) distinct expressions, $lineNumber records"
+  (( declarationCount > 0 )) || reject "no declarations"
+  if next_input; then
+    input_digest
+    (( targetCount = 0, comparing = 1 ))
+    load_export
+    (( comparing = 0 ))
+    expect_declared_constants
+    (( targetCount == requiredTargets )) || reject "challenge does not contain every target statement"
+    echo "Compared $comparedCount challenge constants, $absentCount placeholder axiom omitted, $targetCount target statements identical"
+  fi
+  seal
+  if (( lastDeclaration == 0 || lastDeclaration > declarationCount )); then
+    (( lastDeclaration = declarationCount ))
+  fi
+  run_workers "$workers" work_jobs || (( failed = 1 ))
+  if (( trace > 0 )); then
+    report_costs
+  fi
+  account || (( failed = 1 ))
+  if (( failed == 1 )); then
+    echo "Verification is INCOMPLETE"
+    return 1
+  fi
+  echo "Verification is COMPLETE"
+  return 0
+}

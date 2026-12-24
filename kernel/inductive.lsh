@@ -1,0 +1,684 @@
+# typed: strong
+declare -gi parameterBase=0 parameterCount=0 familyCount=0 originalCount=0 familyLevel=0 matchedFamily=0 motiveBase=0 minorBase=0 familyUniverses=0 eliminationLevel=0 recursiveSeen=0 reflexiveSeen=0
+declare -ga familyHead familyName recursorName groupNames
+
+function occurs_walk(term: number): boolean {
+  local tag: number = "$((nodeTag[term] & 15))"
+  local slot: number = "$(((term * 5) & walkMask))"
+  local found: number = 0
+  if (( tag == tagConstant )); then
+    (( constantJob[nodeLeft[term]] == currentDeclaration )) && return 0
+    return 1
+  fi
+  (( tag >= tagApply && tag <= tagProjection )) || return 1
+  if (( walkStamp[slot] == walkEpoch && walkKey[slot] == term )); then
+    (( walkResult[slot] == 1 )) && return 0
+    return 1
+  fi
+  if occurs_walk "$((nodeLeft[term]))"; then
+    (( found = 1 ))
+  elif (( tag == tagLet )); then
+    if occurs_walk "$((pairFirst[nodeRight[term]]))"; then
+      (( found = 1 ))
+    elif occurs_walk "$((pairSecond[nodeRight[term]]))"; then
+      (( found = 1 ))
+    fi
+  elif (( tag == tagProjection )); then
+    if (( constantJob[pairFirst[nodeRight[term]]] == currentDeclaration )); then
+      (( found = 1 ))
+    fi
+  elif occurs_walk "$((nodeRight[term]))"; then
+    (( found = 1 ))
+  fi
+  (( walkStamp[slot] = walkEpoch, walkKey[slot] = term, walkOffset[slot] = 0, walkResult[slot] = found ))
+  (( found == 1 )) && return 0
+  return 1
+}
+
+function occurs(term: number): boolean {
+  (( walkEpoch += 1 ))
+  occurs_walk "$term" && return 0
+  return 1
+}
+
+function push_local(type: number): boolean {
+  make_node "$tagFree" "$((stackTop - parameterBase))" "$type"
+  push "$result"
+  return 0
+}
+
+function apply_stack(term: number, base: number, count: number): boolean {
+  local index: number = 0
+  (( result = term ))
+  for (( index = 0; index < count; index++ )); do
+    make_node "$tagApply" "$result" "$((stack[base + index]))"
+  done
+  return 0
+}
+
+function family_prefix(term: number, count: number): boolean {
+  while (( count > 0 )); do
+    (( (nodeTag[term] & 15) == tagApply )) || return 1
+    (( term = nodeLeft[term], count -= 1 ))
+  done
+  (( result = term ))
+  return 0
+}
+
+function register_group(name: number, prefix: number): boolean {
+  local job: number = "$((constantJob[name]))"
+  local base: number = "$stackTop"
+  local count: number = "$((inductiveParameters[name]))"
+  local index: number = "$count"
+  local levels: number = 0
+  local member: number = 0
+  while (( index > 0 )); do
+    (( index -= 1, stack[base + index] = nodeRight[prefix], prefix = nodeLeft[prefix] ))
+  done
+  (( levels = nodeRight[prefix], stackTop = base + count ))
+  for (( index = 0; index < declarationTypes[job]; index++ )); do
+    (( member = constructorList[declarationStart[job] + index] ))
+    make_node "$tagConstant" "$member" "$levels"
+    apply_stack "$result" "$base" "$count"
+    if (( member == name )); then
+      (( matchedFamily = familyCount ))
+    fi
+    (( familyHead[familyCount] = result, familyName[familyCount] = member, familyCount += 1 ))
+  done
+  (( stackTop = base ))
+  return 0
+}
+
+function match_family(term: number): boolean {
+  local index: number = 0
+  local prefix: number = 0
+  local name: number = 0
+  local count: number = 0
+  head_of "$term"
+  (( (nodeTag[result] & 15) == tagConstant )) || return 1
+  (( name = nodeLeft[result], count = inductiveIndices[name] ))
+  (( constantKind[name] == constantInductive )) || return 1
+  family_prefix "$term" "$count" || return 1
+  (( prefix = result ))
+  argument_count "$prefix"
+  (( result == inductiveParameters[name] )) || return 1
+  while (( count > 0 )); do
+    occurs "$((nodeRight[term]))" && reject "recursive occurrence in a family index"
+    (( term = nodeLeft[term], count -= 1 ))
+  done
+  for (( index = 0; index < familyCount; index++ )); do
+    if (( familyHead[index] == prefix )); then
+      (( matchedFamily = index ))
+      return 0
+    fi
+  done
+  for (( index = 0; index < familyCount; index++ )); do
+    if (( familyName[index] == name )); then
+      if equal "$prefix" "$((familyHead[index]))"; then
+        (( matchedFamily = index ))
+        return 0
+      fi
+    fi
+  done
+  (( constantJob[name] < currentDeclaration )) || return 1
+  (( nodeFree[prefix] <= parameterCount )) || return 1
+  register_group "$name" "$prefix"
+  return 0
+}
+
+function open_recursive_field(type: number): boolean {
+  local base: number = "$stackTop"
+  occurs "$type" || return 1
+  reduce_full "$type"
+  (( type = result ))
+  occurs "$type" || return 1
+  while (( (nodeTag[type] & 15) == tagForall )); do
+    occurs "$((nodeLeft[type]))" && reject "non-positive occurrence of the family"
+    push_local "$((nodeLeft[type]))"
+    instantiate "$((nodeRight[type]))" "$((stackTop - 1))" 1
+    reduce_full "$result"
+    (( type = result ))
+    if ! occurs "$type"; then
+      (( stackTop = base ))
+      return 1
+    fi
+  done
+  match_family "$type" || reject "invalid recursive occurrence of the family"
+  (( result = type ))
+  return 0
+}
+
+function peel_parameters(type: number, base: number, count: number): boolean {
+  local index: number = 0
+  for (( index = 0; index < count; index++ )); do
+    (( (nodeTag[type] & 15) == tagForall )) || reject "missing family parameter"
+    (( type = nodeRight[type] ))
+  done
+  instantiate_telescope "$type" "$base" "$count"
+  return 0
+}
+
+function instantiate_family_member(member: number, family: number): boolean {
+  local base: number = "$stackTop"
+  local count: number = "$((inductiveParameters[familyName[family]]))"
+  local term: number = "$((familyHead[family]))"
+  local index: number = "$count"
+  while (( index > 0 )); do
+    (( index -= 1, stack[base + index] = nodeRight[term], term = nodeLeft[term] ))
+  done
+  (( stackTop = base + count ))
+  instantiate_universes "$((constantType[member]))" "$((constantLevels[member]))" "$((nodeRight[term]))"
+  peel_parameters "$result" "$base" "$count"
+  (( stackTop = base ))
+  return 0
+}
+
+function expect_index(type: number): boolean {
+  if (( (nodeTag[type] & 15) != tagForall )); then
+    reduce_full "$type"
+    (( type = result ))
+  fi
+  (( result = type ))
+  (( (nodeTag[type] & 15) == tagForall )) && return 0
+  return 1
+}
+
+function open_indices(family: number): boolean {
+  local count: number = "$((inductiveIndices[familyName[family]]))"
+  local type: number = 0
+  instantiate_family_member "$((familyName[family]))" "$family"
+  (( type = result ))
+  while (( count > 0 )); do
+    expect_index "$type" || reject "missing family index"
+    (( type = result ))
+    push_local "$((nodeLeft[type]))"
+    instantiate "$((nodeRight[type]))" "$((stackTop - 1))" 1
+    (( type = result, count -= 1 ))
+  done
+  (( result = type ))
+  return 0
+}
+
+function open_nested_indices(family: number): boolean {
+  local index: number = "$stackTop"
+  open_indices "$family"
+  occurs "$result" && reject "nested family index contains the family"
+  local type: number = "$result"
+  while (( index < stackTop )); do
+    occurs "$((nodeRight[stack[index]]))" && reject "nested family index contains the family"
+    (( index += 1 ))
+  done
+  (( result = type ))
+  return 0
+}
+
+function check_family_type(position: number): boolean {
+  local name: number = "$((groupNames[position]))"
+  local type: number = "$((constantType[name]))"
+  local base: number = "$stackTop"
+  local index: number = 0
+  (( constantLevels[name] == familyUniverses && inductiveParameters[name] == parameterCount )) || reject "inconsistent inductive group"
+  infer_sort "$type" 1
+  for (( index = 0; index < parameterCount; index++ )); do
+    (( (nodeTag[type] & 15) == tagForall )) || reject "missing family parameter"
+    instantiate_telescope "$((nodeLeft[type]))" "$parameterBase" "$index"
+    if (( position == 0 )); then
+      push_local "$result"
+    else
+      equal "$result" "$((nodeRight[stack[parameterBase + index]]))" || reject "family parameter mismatch"
+    fi
+    (( type = nodeRight[type] ))
+  done
+  instantiate_telescope "$type" "$parameterBase" "$parameterCount"
+  (( type = result, base = stackTop, index = 0 ))
+  while expect_index "$type"; do
+    (( type = result ))
+    push_local "$((nodeLeft[type]))"
+    instantiate "$((nodeRight[type]))" "$((stackTop - 1))" 1
+    (( type = result, index += 1 ))
+  done
+  (( stackTop = base ))
+  (( index == inductiveIndices[name] )) || reject "wrong family index count"
+  reduce_full "$type"
+  (( (nodeTag[result] & 15) == tagSort )) || reject "family result is not a sort"
+  if (( position == 0 )); then
+    (( familyLevel = nodeLeft[result] ))
+  else
+    equal_levels "$familyLevel" "$((nodeLeft[result]))" || reject "family universes differ"
+  fi
+  return 0
+}
+
+function check_constructor_header(name: number, position: number, index: number): boolean {
+  local type: number = "$((constantType[name]))"
+  local parameter: number = 0
+  local family: number = "$((groupNames[position]))"
+  (( constantKind[name] == constantConstructor && constantJob[name] == currentDeclaration && constructorInductive[name] == family )) || reject "constructor of another family"
+  (( nameKnown[name] == 0 || nameParent[name] == family )) || reject "reserved constructor of another family"
+  (( constructorIndex[name] == index && constructorParameters[name] == parameterCount && constantLevels[name] == familyUniverses )) || reject "invalid constructor metadata"
+  infer_sort "$type" 1
+  for (( parameter = 0; parameter < parameterCount; parameter++ )); do
+    (( (nodeTag[type] & 15) == tagForall )) || reject "missing constructor parameter"
+    instantiate_telescope "$((nodeLeft[type]))" "$parameterBase" "$parameter"
+    equal "$result" "$((nodeRight[stack[parameterBase + parameter]]))" || reject "constructor parameter mismatch"
+    (( type = nodeRight[type] ))
+  done
+  return 0
+}
+
+function check_constructor_fields(name: number, family: number): boolean {
+  local base: number = "$stackTop"
+  local inner: number = 0
+  local type: number = 0
+  local count: number = 0
+  local proposition: number = 0
+  if equal_levels "$familyLevel" "$zeroLevel"; then
+    (( proposition = 1 ))
+  fi
+  instantiate_family_member "$name" "$family"
+  (( type = result ))
+  while (( (nodeTag[type] & 15) == tagForall )); do
+    infer_sort "$((nodeLeft[type]))" 1
+    if (( proposition == 0 )); then
+      level_at_most "$result" "$familyLevel" 0 || reject "constructor field universe is too large"
+    fi
+    (( inner = stackTop ))
+    if occurs "$((nodeLeft[type]))"; then
+      (( recursiveSeen = 1 ))
+      if (( (nodeTag[nodeLeft[type]] & 15) == tagForall )); then
+        (( reflexiveSeen = 1 ))
+      fi
+    fi
+    if open_recursive_field "$((nodeLeft[type]))"; then
+      (( stackTop = inner ))
+    fi
+    push_local "$((nodeLeft[type]))"
+    instantiate "$((nodeRight[type]))" "$((stackTop - 1))" 1
+    (( type = result, count += 1 ))
+  done
+  (( count == constructorFields[name] )) || reject "wrong constructor field count"
+  match_family "$type" || reject "invalid constructor result"
+  (( matchedFamily == family )) || reject "constructor result has another family"
+  (( stackTop = base ))
+  return 0
+}
+
+function result_has_index(type: number, count: number, local: number): boolean {
+  while (( count > 0 )); do
+    (( nodeRight[type] == local )) && return 0
+    (( type = nodeLeft[type], count -= 1 ))
+  done
+  return 1
+}
+
+function eliminates_to_sorts(): boolean {
+  local family: number = "$((familyName[0]))"
+  local base: number = "$stackTop"
+  local name: number = 0
+  local type: number = 0
+  local index: number = 0
+  local verdict: number = 1
+  level_never_zero "$familyLevel" && return 0
+  (( familyCount == 1 && inductiveConstructorCount[family] <= 1 )) || return 1
+  (( inductiveConstructorCount[family] == 0 )) && return 0
+  (( name = constructorList[inductiveConstructorStart[family]] ))
+  instantiate_family_member "$name" 0
+  (( type = result ))
+  while (( (nodeTag[type] & 15) == tagForall )); do
+    push_local "$((nodeLeft[type]))"
+    instantiate "$((nodeRight[type]))" "$((stackTop - 1))" 1
+    (( type = result ))
+  done
+  for (( index = base; index < stackTop; index++ )); do
+    if ! is_proposition "$((nodeRight[stack[index]]))"; then
+      if ! result_has_index "$type" "$((inductiveIndices[family]))" "$((stack[index]))"; then
+        (( verdict = 0 ))
+      fi
+    fi
+  done
+  (( stackTop = base ))
+  (( verdict == 1 )) && return 0
+  return 1
+}
+
+function apply_indices(term: number, application: number, count: number): boolean {
+  local base: number = "$stackTop"
+  (( result = term ))
+  while (( count > 0 )); do
+    push "$((nodeRight[application]))"
+    (( application = nodeLeft[application], count -= 1 ))
+  done
+  while (( stackTop > base )); do
+    (( stackTop -= 1 ))
+    make_node "$tagApply" "$result" "$((stack[stackTop]))"
+  done
+  return 0
+}
+
+function push_motive(family: number): boolean {
+  local base: number = "$stackTop"
+  open_indices "$family"
+  apply_stack "$((familyHead[family]))" "$base" "$((stackTop - base))"
+  push_local "$result"
+  make_node "$tagSort" "$eliminationLevel" 0
+  bind_telescope "$tagForall" "$result" "$base" "$((stackTop - base))"
+  (( stackTop = base ))
+  push_local "$result"
+  return 0
+}
+
+function open_fields(name: number, family: number): boolean {
+  local type: number = 0
+  instantiate_family_member "$name" "$family"
+  (( type = result ))
+  while (( (nodeTag[type] & 15) == tagForall )); do
+    push_local "$((nodeLeft[type]))"
+    instantiate "$((nodeRight[type]))" "$((stackTop - 1))" 1
+    (( type = result ))
+  done
+  (( result = type ))
+  return 0
+}
+
+function push_hypothesis(field: number): boolean {
+  local base: number = "$stackTop"
+  local application: number = 0
+  local target: number = 0
+  local value: number = 0
+  open_recursive_field "$((nodeRight[field]))" || return 1
+  (( application = result, target = matchedFamily ))
+  apply_stack "$field" "$base" "$((stackTop - base))"
+  (( value = result ))
+  apply_indices "$((stack[motiveBase + target]))" "$application" "$((inductiveIndices[familyName[target]]))"
+  make_node "$tagApply" "$result" "$value"
+  bind_telescope "$tagForall" "$result" "$base" "$((stackTop - base))"
+  (( stackTop = base ))
+  push_local "$result"
+  return 0
+}
+
+function push_minor(name: number, family: number): boolean {
+  local base: number = "$stackTop"
+  local type: number = 0
+  local fields: number = 0
+  local index: number = 0
+  local value: number = 0
+  open_fields "$name" "$family"
+  (( type = result, fields = stackTop - base ))
+  for (( index = 0; index < fields; index++ )); do
+    push_hypothesis "$((stack[base + index]))" || continue
+  done
+  family_prefix "$type" "$((inductiveIndices[familyName[family]]))" || reject "invalid constructor result"
+  apply_type_parameters "$name" "$((familyHead[family]))" "$((inductiveParameters[familyName[family]]))"
+  apply_stack "$result" "$base" "$fields"
+  (( value = result ))
+  apply_indices "$((stack[motiveBase + family]))" "$type" "$((inductiveIndices[familyName[family]]))"
+  make_node "$tagApply" "$result" "$value"
+  bind_telescope "$tagForall" "$result" "$base" "$((stackTop - base))"
+  (( stackTop = base ))
+  push_local "$result"
+  return 0
+}
+
+function recursive_value(field: number, levels: number, shared: number): boolean {
+  local base: number = "$stackTop"
+  local application: number = 0
+  local target: number = 0
+  local value: number = 0
+  open_recursive_field "$((nodeRight[field]))" || return 1
+  (( application = result, target = matchedFamily ))
+  apply_stack "$field" "$base" "$((stackTop - base))"
+  (( value = result ))
+  make_node "$tagConstant" "$((recursorName[target]))" "$levels"
+  apply_stack "$result" "$parameterBase" "$shared"
+  apply_indices "$result" "$application" "$((inductiveIndices[familyName[target]]))"
+  make_node "$tagApply" "$result" "$value"
+  bind_telescope "$tagLambda" "$result" "$base" "$((stackTop - base))"
+  (( stackTop = base ))
+  return 0
+}
+
+function same_rule(left: number, right: number): boolean {
+  local tag: number = "$((nodeTag[left] & 15))"
+  local body: number = 0
+  (( left == right )) && return 0
+  (( tag == (nodeTag[right] & 15) )) || return 1
+  if (( tag == tagApply )); then
+    same_rule "$((nodeLeft[left]))" "$((nodeLeft[right]))" || return 1
+    same_rule "$((nodeRight[left]))" "$((nodeRight[right]))" || return 1
+    return 0
+  fi
+  (( tag == tagLambda )) || return 1
+  equal "$((nodeLeft[left]))" "$((nodeLeft[right]))" || return 1
+  push_local "$((nodeLeft[left]))"
+  instantiate "$((nodeRight[left]))" "$((stackTop - 1))" 1
+  (( body = result ))
+  instantiate "$((nodeRight[right]))" "$((stackTop - 1))" 1
+  same_rule "$body" "$result" || return 1
+  (( stackTop -= 1 ))
+  return 0
+}
+
+function check_rule(rule: number, name: number, family: number, minor: number, levels: number): boolean {
+  local base: number = "$stackTop"
+  local shared: number = "$((stackTop - parameterBase))"
+  local fields: number = 0
+  local index: number = 0
+  local value: number = 0
+  open_fields "$name" "$family"
+  (( fields = stackTop - base ))
+  apply_stack "$((stack[minorBase + minor]))" "$base" "$fields"
+  (( value = result ))
+  for (( index = 0; index < fields; index++ )); do
+    recursive_value "$((stack[base + index]))" "$levels" "$shared" || continue
+    make_node "$tagApply" "$value" "$result"
+    (( value = result ))
+  done
+  bind_telescope "$tagLambda" "$value" "$parameterBase" "$((shared + fields))"
+  (( stackTop = base ))
+  (( ruleConstructor[rule] == name && ruleFields[rule] == fields )) || reject "recursor rule metadata mismatch"
+  if (( ruleValue[rule] != result )); then
+    (( value = result ))
+    infer "$((ruleValue[rule]))" 1
+    infer "$value" 1
+    same_rule "$value" "$((ruleValue[rule]))" || reject "recursor rule mismatch"
+  fi
+  return 0
+}
+
+function check_recursor_type(family: number, minors: number): boolean {
+  local name: number = "$((recursorName[family]))"
+  local owner: number = "$((familyName[family]))"
+  local base: number = "$stackTop"
+  local type: number = 0
+  local count: number = "$((inductiveConstructorCount[owner]))"
+  (( recursorParameters[name] == parameterCount && recursorIndices[name] == inductiveIndices[owner] && recursorMotives[name] == familyCount && recursorMinors[name] == minors && recursorRuleCount[name] == count )) || reject "recursor metadata mismatch"
+  open_indices "$family"
+  apply_stack "$((familyHead[family]))" "$base" "$((stackTop - base))"
+  push_local "$result"
+  apply_stack "$((stack[motiveBase + family]))" "$base" "$((stackTop - base))"
+  bind_telescope "$tagForall" "$result" "$parameterBase" "$((stackTop - parameterBase))"
+  (( type = result, stackTop = base ))
+  infer_sort "$((constantType[name]))" 1
+  if (( type != constantType[name] )); then
+    equal "$type" "$((constantType[name]))" || reject "recursor type mismatch"
+  fi
+  family_of_recursor "$name"
+  (( result == owner )) || reject "recursor major has another family"
+  return 0
+}
+
+function check_recursor_rules(family: number, levels: number, firstMinor: number): boolean {
+  local name: number = "$((recursorName[family]))"
+  local owner: number = "$((familyName[family]))"
+  local index: number = 0
+  local count: number = "$((inductiveConstructorCount[owner]))"
+  for (( index = 0; index < count; index++ )); do
+    check_rule "$((recursorRuleStart[name] + index))" "$((constructorList[inductiveConstructorStart[owner] + index]))" "$family" "$((firstMinor + index))" "$levels"
+  done
+  return 0
+}
+
+function parameter_levels(names: number): boolean {
+  if (( names == 0 )); then
+    (( result = 0 ))
+    return 0
+  fi
+  parameter_levels "$((pairSecond[names]))"
+  local tail: number = "$result"
+  make_level "$levelParameter" "$((pairFirst[names]))" 0
+  make_pair "$result" "$tail"
+  return 0
+}
+
+function check_recursors(large: number): boolean {
+  local first: number = "$((recursorName[0]))"
+  local names: number = "$((constantLevels[first]))"
+  local levels: number = 0
+  local family: number = 0
+  local owner: number = 0
+  local index: number = 0
+  local minors: number = 0
+  local singleton: number = 0
+  local proposition: number = 0
+  if (( large == 1 )); then
+    (( names != 0 )) || reject "recursor universe mismatch"
+    (( pairSecond[names] == familyUniverses && activeLevel[pairFirst[names]] != currentDeclaration )) || reject "recursor universe mismatch"
+    (( activeLevel[pairFirst[names]] = currentDeclaration ))
+    make_level "$levelParameter" "$((pairFirst[names]))" 0
+    (( eliminationLevel = result ))
+  else
+    (( names == familyUniverses )) || reject "recursor universe mismatch"
+    (( eliminationLevel = zeroLevel ))
+  fi
+  parameter_levels "$names"
+  (( levels = result, motiveBase = stackTop ))
+  for (( family = 0; family < familyCount; family++ )); do
+    push_motive "$family"
+  done
+  (( minorBase = stackTop ))
+  for (( family = 0; family < familyCount; family++ )); do
+    (( owner = familyName[family] ))
+    for (( index = 0; index < inductiveConstructorCount[owner]; index++ )); do
+      push_minor "$((constructorList[inductiveConstructorStart[owner] + index]))" "$family"
+    done
+  done
+  (( minors = stackTop - minorBase, owner = familyName[0] ))
+  if (( familyCount == 1 && inductiveConstructorCount[owner] == 1 )); then
+    equal_levels "$familyLevel" "$zeroLevel" && (( proposition = 1 ))
+    if (( proposition == 1 && constructorFields[constructorList[inductiveConstructorStart[owner]]] == 0 )); then
+      (( singleton = 1 ))
+    fi
+  fi
+  for (( family = 0; family < familyCount; family++ )); do
+    (( first = recursorName[family] ))
+    (( constantLevels[first] == names && recursorSingleton[first] == singleton )) || reject "recursor metadata mismatch"
+    check_recursor_type "$family" "$minors"
+  done
+  (( index = 0, currentStage = 3 ))
+  for (( family = 0; family < familyCount; family++ )); do
+    check_recursor_rules "$family" "$levels" "$index"
+    (( index += inductiveConstructorCount[familyName[family]] ))
+  done
+  return 0
+}
+
+function assign_recursor(name: number): boolean {
+  local type: number = "$((constantType[name]))"
+  local count: number = 0
+  while (( (nodeTag[type] & 15) == tagForall )); do
+    (( type = nodeRight[type], count += 1 ))
+  done
+  head_of "$type"
+  (( (nodeTag[result] & 15) == tagVariable && nodeLeft[result] < count )) || reject "invalid recursor result"
+  (( count = count - 1 - nodeLeft[result] - parameterCount ))
+  (( count >= 0 && count < familyCount )) || reject "invalid recursor motive"
+  (( recursorName[count] == 0 )) || reject "repeated recursor motive"
+  (( recursorName[count] = name ))
+  expect_recursor_name "$name" "$count"
+  return 0
+}
+
+function expect_recursor_name(name: number, position: number): boolean {
+  local text: number = "$((nameText[name]))"
+  local start: number = "$((textStart[text]))"
+  local length: number = "$((textLength[text]))"
+  local owner: number = "$((position < originalCount ? groupNames[position] : groupNames[0]))"
+  local suffix: number = "$((position < originalCount ? 0 : position - originalCount + 1))"
+  (( nameNumeric[name] == 0 && nameParent[name] == owner && length >= 3 )) || reject "wrong recursor name"
+  (( textBytes[start] == 114 && textBytes[start + 1] == 101 && textBytes[start + 2] == 99 )) || reject "wrong recursor name"
+  while (( suffix > 0 )); do
+    (( length -= 1 ))
+    (( length > 3 && textBytes[start + length] == 48 + suffix % 10 )) || reject "wrong recursor name"
+    (( suffix = suffix / 10 ))
+  done
+  if (( position >= originalCount )); then
+    (( length == 4 && textBytes[start + 3] == 95 )) || reject "wrong recursor name"
+    return 0
+  fi
+  (( length == 3 )) || reject "wrong recursor name"
+  return 0
+}
+
+function check_inductive(start: number, types: number, recursors: number): boolean {
+  local position: number = 0
+  local index: number = 0
+  local family: number = 0
+  local owner: number = 0
+  local large: number = 0
+  (( types > 0 )) || reject "empty inductive group"
+  for (( position = 0; position < types; position++ )); do
+    (( groupNames[position] = constructorList[start + position] ))
+  done
+  (( parameterBase = stackTop, familyCount = 0, originalCount = types, recursiveSeen = 0, reflexiveSeen = 0, familyUniverses = constantLevels[groupNames[0]], parameterCount = inductiveParameters[groupNames[0]] ))
+  for (( position = 0; position < types; position++ )); do
+    check_family_type "$position"
+  done
+  parameter_levels "$familyUniverses"
+  (( large = result, currentStage = 1 ))
+  for (( position = 0; position < types; position++ )); do
+    make_node "$tagConstant" "$((groupNames[position]))" "$large"
+    apply_stack "$result" "$parameterBase" "$parameterCount"
+    (( familyHead[position] = result, familyName[position] = groupNames[position], familyCount += 1 ))
+  done
+  (( large = 0 ))
+  for (( position = 0; position < types; position++ )); do
+    (( owner = groupNames[position] ))
+    for (( index = 0; index < inductiveConstructorCount[owner]; index++ )); do
+      check_constructor_header "$((constructorList[inductiveConstructorStart[owner] + index]))" "$position" "$index"
+    done
+  done
+  for (( family = 0; family < familyCount; family++ )); do
+    (( owner = familyName[family] ))
+    if (( family >= types )); then
+      open_nested_indices "$family"
+      reduce_full "$result"
+      (( (nodeTag[result] & 15) == tagSort )) || reject "nested family is not a sort"
+      equal_levels "$((nodeLeft[result]))" "$familyLevel" || reject "nested family universe mismatch"
+      (( stackTop = parameterBase + parameterCount ))
+      infer "$((familyHead[family]))" 1
+    fi
+    for (( index = 0; index < inductiveConstructorCount[owner]; index++ )); do
+      check_constructor_fields "$((constructorList[inductiveConstructorStart[owner] + index]))" "$family"
+    done
+  done
+  for (( position = 0; position < types; position++ )); do
+    (( inductiveRecursive[groupNames[position]] == recursiveSeen )) || reject "recursive flag mismatch"
+    (( inductiveReflexive[groupNames[position]] == reflexiveSeen )) || reject "reflexive flag mismatch"
+    (( inductiveNested[groupNames[position]] == familyCount - types )) || reject "nested count mismatch"
+  done
+  (( currentStage = 2 ))
+  (( recursors == familyCount )) || reject "wrong recursor count"
+  for (( position = 0; position < recursors; position++ )); do
+    (( recursorName[position] = 0 ))
+  done
+  for (( position = 0; position < recursors; position++ )); do
+    assign_recursor "$((constructorList[start + types + position]))"
+  done
+  if eliminates_to_sorts; then
+    (( large = 1 ))
+  fi
+  check_recursors "$large"
+  (( stackTop = parameterBase ))
+  return 0
+}

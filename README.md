@@ -1,13 +1,36 @@
 # lanoda
 
-lanoda independently type-checks small Lean 4 NDJSON 3.1.0 exports.
+lanoda independently type-checks Lean 4 NDJSON 3.1.0 exports.
 The checker is written in a strongly typed bash alternative called [Lucash](https://github.com/lucash-org/lucash).
 It runs without Lean, a separate JSON parser or a solver.
 
-The examples cover polymorphic reflexivity, composition of implications,
-natural numerals, small inductive families and quotient computations. The
-checked-in exports are small, reproducible examples. This experimental subset
-cannot check full Mathlib or multi-GB exports.
+The repository has two checkers. The interpreted checker in `src/` is the
+default. Its examples cover polymorphic reflexivity, composition of
+implications, natural numerals, small inductive families and quotient
+computations. It checks small exports only, and it cannot check full Mathlib or
+multi-GB exports. The compiled kernel in `kernel/` checks complete exports.
+
+## Riemann Hypothesis proof export
+
+**Lanoda checked the complete formal proof of the Riemann Hypothesis from
+[grh-lean](https://github.com/lsernau/grh-lean), and accepted it.** The
+[compiled kernel](docs/compiled-kernel.md) did this check on 24 December 2026.
+It read the compact export of commit `72fead10` (Lean 4.35.0, Mathlib
+`56a00585`).
+
+| Item | Result |
+|---|---|
+| Declarations | 204,583 of 204,583 checked |
+| Theorems | 165,589, each with its proof body |
+| Target | `riemannHypothesis`, the Mathlib statement `RiemannHypothesis` |
+| Statements | All 5 target statements are identical to the challenge export |
+| Axioms | Only `propext`, `Classical.choice` and `Quot.sound` |
+
+The authors of `grh-lean` wrote the proof. Lanoda only checked it. The result
+depends on the correctness of the compiled kernel, which is new and has a larger
+trusted base than the interpreted checker. It is not a review of the
+mathematics. The [kernel document](docs/compiled-kernel.md) gives the input
+digests, the command, the trusted base and the known limits.
 
 ## Run without a checkout
 

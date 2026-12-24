@@ -3,8 +3,15 @@
 The goal is independent checking in Lucash of a complete, precisely identified
 Lean export and its intended statements. Lean and other checkers are useful
 oracles for generating fixtures and differential tests, never substitutes for
-Lanoda's verification result. This is a work in progress, not a claim that
-Lanoda verifies the Riemann Hypothesis (RH).
+Lanoda's verification result. The compiled kernel reached this goal for the
+pinned Riemann Hypothesis (RH) export. See the
+[verified export](compiled-kernel.md#verified-export). The interpreted checker
+has not reached it.
+
+The milestones below describe the interpreted checker in `src/`. The
+[compiled kernel](compiled-kernel.md) is a separate implementation for the
+complete export, with a larger trusted base. "Lanoda" means the interpreted
+checker in the sections after the pinned target.
 
 ## Pinned target
 
@@ -14,7 +21,8 @@ commit `72fead10`, Lean 4.35.0, Mathlib `56a00585`. The reported challenge
 includes Mathlib's `RiemannHypothesis` and four additional universally quantified
 zeta/Dirichlet L-function statements. The target is the full statement, not a
 finite-height calculation. The report records only the three standard axioms.
-Lanoda has not independently checked these final proof terms or their statements.
+The compiled kernel checked these proof terms and statements. The interpreted
+checker did not.
 The pinned compact source names the RH target `riemannHypothesis`, whose proof
 is `New.zeta_zeros_on_line New.grh`. A one-target export would still include
 the central GRH proof; the size and verification frontier of that closure

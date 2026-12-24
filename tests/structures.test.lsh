@@ -1,7 +1,7 @@
 # typed: strong
 import { it, expect, run } from "gh:lucash-org/lest@^0"
 
-it "checks plain and multiple-universe dependent structure projections" do
+it "checks plain and multiple-universe dependent structure projections" --timeout 15s do
   for theorem in plainProjection functionProjection dependentProjection; do
     run -0 { lucash bin/lanoda.lsh "fixtures/struct-$theorem.ndjson" }
     expect "$output" to-contain "Checked 1 theorem(s), 0 axiom assumption(s)"

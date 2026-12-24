@@ -1,0 +1,1232 @@
+# typed: strong
+const textMask: number = 1048575
+
+declare -gi lineNumber=0 lineLength=0 cursor=0 declarationCount=0 comparing=0 comparedCount=0 targetCount=0 absentCount=0
+declare -gi groupAll=0 exportNameCount=1 exportLevelCount=1 exportNodeCount=0 nameCount=1 textCount=1 textEnd=0 listCount=1 ruleCount=1
+declare -ga lineBytes exportName exportLevel exportNode nameParent nameText nameNumeric pairName textNext textHead
+declare -ga declarationKind declName declarationLine declarationStart declarationTypes declarationConstructors declarationRecursors
+
+function read_number(): boolean {
+  local start: number = "$cursor"
+  local value: number = 0
+  while (( cursor < lineLength && lineBytes[cursor] >= 48 && lineBytes[cursor] <= 57 )); do
+    (( value = value * 10 + lineBytes[cursor] - 48, cursor += 1 ))
+  done
+  (( cursor > start && cursor - start <= 18 )) || reject "expected a bounded number"
+  if (( lineBytes[start] == 48 && cursor - start > 1 )); then
+    reject "number has a leading zero"
+  fi
+  (( result = value ))
+  return 0
+}
+
+function read_natural(): boolean {
+  local start: number = "$cursor"
+  local index: number = 0
+  local carry: number = 0
+  local size: number = 0
+  while (( cursor < lineLength && lineBytes[cursor] >= 48 && lineBytes[cursor] <= 57 )); do
+    (( carry = lineBytes[cursor] - 48, cursor += 1 ))
+    for (( index = 0; index < size; index++ )); do
+      (( carry += work[index] * 10, work[index] = carry & limbMask, carry = carry >> limbBits ))
+    done
+    if (( carry > 0 )); then
+      (( work[size] = carry, size += 1 ))
+    fi
+  done
+  (( cursor > start )) || reject "expected a natural number"
+  if (( lineBytes[start] == 48 && cursor - start > 1 )); then
+    reject "number has a leading zero"
+  fi
+  (( workSize = size ))
+  intern_work
+  return 0
+}
+
+function put_text(byte: number): boolean {
+  (( textBytes[textEnd] = byte, textEnd += 1 ))
+  return 0
+}
+
+function put_character(code: number): boolean {
+  if (( code < 128 )); then
+    put_text "$code"
+  elif (( code < 2048 )); then
+    put_text "$((192 | (code >> 6)))"
+    put_text "$((128 | (code & 63)))"
+  elif (( code < 65536 )); then
+    put_text "$((224 | (code >> 12)))"
+    put_text "$((128 | ((code >> 6) & 63)))"
+    put_text "$((128 | (code & 63)))"
+  else
+    put_text "$((240 | (code >> 18)))"
+    put_text "$((128 | ((code >> 12) & 63)))"
+    put_text "$((128 | ((code >> 6) & 63)))"
+    put_text "$((128 | (code & 63)))"
+  fi
+  return 0
+}
+
+function read_hexadecimal(): boolean {
+  local index: number = 0
+  local value: number = 0
+  local digit: number = 0
+  for (( index = 0; index < 4; index++ )); do
+    (( cursor < lineLength )) || reject "invalid escape"
+    (( digit = lineBytes[cursor], cursor += 1 ))
+    if (( digit >= 48 && digit <= 57 )); then
+      (( value = value * 16 + digit - 48 ))
+    elif (( digit >= 97 && digit <= 102 )); then
+      (( value = value * 16 + digit - 87 ))
+    elif (( digit >= 65 && digit <= 70 )); then
+      (( value = value * 16 + digit - 55 ))
+    else
+      reject "invalid escape"
+    fi
+  done
+  (( result = value ))
+  return 0
+}
+
+function read_escape(): boolean {
+  local byte: number = 0
+  local high: number = 0
+  (( cursor < lineLength )) || reject "invalid escape"
+  (( byte = lineBytes[cursor], cursor += 1 ))
+  if (( byte == 34 || byte == 92 || byte == 47 )); then
+    put_text "$byte"
+  elif (( byte == 110 )); then
+    put_text 10
+  elif (( byte == 116 )); then
+    put_text 9
+  elif (( byte == 114 )); then
+    put_text 13
+  elif (( byte == 98 )); then
+    put_text 8
+  elif (( byte == 102 )); then
+    put_text 12
+  elif (( byte == 117 )); then
+    read_hexadecimal
+    (( high = result ))
+    if (( high >= 55296 && high < 56320 )); then
+      (( cursor + 1 < lineLength && lineBytes[cursor] == 92 && lineBytes[cursor + 1] == 117 )) || reject "invalid surrogate"
+      (( cursor += 2 ))
+      read_hexadecimal
+      (( result >= 56320 && result < 57344 )) || reject "invalid surrogate"
+      (( high = 65536 + ((high - 55296) << 10) + result - 56320 ))
+    elif (( high >= 56320 && high < 57344 )); then
+      reject "invalid surrogate"
+    fi
+    put_character "$high"
+  else
+    reject "invalid escape"
+  fi
+  return 0
+}
+
+function check_encoding(start: number, stop: number): boolean {
+  local byte: number = 0
+  local more: number = 0
+  local value: number = 0
+  local least: number = 0
+  while (( start < stop )); do
+    (( byte = textBytes[start], start += 1 ))
+    (( byte < 128 )) && continue
+    if (( byte >= 194 && byte < 224 )); then
+      (( more = 1, value = byte & 31, least = 128 ))
+    elif (( byte >= 224 && byte < 240 )); then
+      (( more = 2, value = byte & 15, least = 2048 ))
+    elif (( byte >= 240 && byte < 245 )); then
+      (( more = 3, value = byte & 7, least = 65536 ))
+    else
+      reject "invalid text encoding"
+    fi
+    while (( more > 0 )); do
+      (( start < stop )) || reject "invalid text encoding"
+      (( (textBytes[start] & 192) == 128 )) || reject "invalid text encoding"
+      (( value = (value << 6) | (textBytes[start] & 63), start += 1, more -= 1 ))
+    done
+    (( value >= least && value <= 1114111 && (value < 55296 || value > 57343) )) || reject "invalid text encoding"
+  done
+  return 0
+}
+
+function read_text(): boolean {
+  local start: number = "$textEnd"
+  local hash: number = 0
+  local index: number = 0
+  local candidate: number = 0
+  local length: number = 0
+  local byte: number = 0
+  expect_text '"'
+  while (( cursor < lineLength && lineBytes[cursor] != 34 )); do
+    (( byte = lineBytes[cursor], cursor += 1 ))
+    if (( byte == 92 )); then
+      read_escape
+    else
+      (( byte >= 32 )) || reject "control character in text"
+      (( textBytes[textEnd] = byte, textEnd += 1 ))
+    fi
+  done
+  (( cursor < lineLength )) || reject "unterminated text"
+  (( cursor += 1, length = textEnd - start ))
+  check_encoding "$start" "$textEnd"
+  for (( index = start; index < textEnd; index++ )); do
+    (( hash = hash * 6364136223846793005 + textBytes[index] + 1 ))
+  done
+  (( hash = (hash ^ (hash >> 31)) & textMask, candidate = textHead[hash] ))
+  while (( candidate != 0 )); do
+    if (( textLength[candidate] == length )); then
+      (( index = 0 ))
+      while (( index < length && textBytes[textStart[candidate] + index] == textBytes[start + index] )); do
+        (( index += 1 ))
+      done
+      if (( index == length )); then
+        (( textEnd = start, result = candidate ))
+        return 0
+      fi
+    fi
+    (( candidate = textNext[candidate] ))
+  done
+  (( textStart[textCount] = start, textLength[textCount] = length, textNext[textCount] = textHead[hash], textHead[hash] = textCount ))
+  (( result = textCount, textCount += 1 ))
+  return 0
+}
+
+function classify_root(): boolean {
+  (( result = 0 ))
+  if at_text '"Nat"}}'; then
+    (( result = knownNat ))
+  elif at_text '"Bool"}}'; then
+    (( result = knownBool ))
+  elif at_text '"String"}}'; then
+    (( result = knownString ))
+  elif at_text '"List"}}'; then
+    (( result = knownList ))
+  elif at_text '"Char"}}'; then
+    (( result = knownChar ))
+  elif at_text '"Quot"}}'; then
+    (( result = knownQuot ))
+  elif at_text '"Eq"}}'; then
+    (( result = knownEq ))
+  elif at_text '"Iff"}}'; then
+    (( result = knownIff ))
+  elif at_text '"Nonempty"}}'; then
+    (( result = knownNonempty ))
+  elif at_text '"propext"}}'; then
+    (( result = knownPropositionExtensionality ))
+  elif at_text '"Classical"}}'; then
+    (( result = knownClassical ))
+  elif at_text '"riemannHypothesis"}}'; then
+    (( result = knownTarget ))
+  elif at_text '"riemannZeta_eq_zero_re"}}'; then
+    (( result = knownZetaTarget ))
+  elif at_text '"LFunction_ne_zero_of_half_lt_re"}}'; then
+    (( result = knownHalfTarget ))
+  elif at_text '"LFunction_eq_zero_re"}}'; then
+    (( result = knownFunctionTarget ))
+  elif at_text '"LFunction_eq_zero_re_of_isPrimitive"}}'; then
+    (( result = knownPrimitiveTarget ))
+  elif at_text '"sorryAx"}}'; then
+    (( result = knownSorry ))
+  fi
+  return 0
+}
+
+function classify_natural(): boolean {
+  (( result = 0 ))
+  if at_text '"zero"}}'; then
+    (( result = knownNatZero ))
+  elif at_text '"succ"}}'; then
+    (( result = knownNatSuccessor ))
+  elif at_text '"pred"}}'; then
+    (( result = knownNatPredecessor ))
+  elif at_text '"add"}}'; then
+    (( result = knownNatAdd ))
+  elif at_text '"sub"}}'; then
+    (( result = knownNatSubtract ))
+  elif at_text '"mul"}}'; then
+    (( result = knownNatMultiply ))
+  elif at_text '"div"}}'; then
+    (( result = knownNatDivide ))
+  elif at_text '"mod"}}'; then
+    (( result = knownNatRemainder ))
+  elif at_text '"gcd"}}'; then
+    (( result = knownNatGcd ))
+  elif at_text '"beq"}}'; then
+    (( result = knownNatEqual ))
+  elif at_text '"ble"}}'; then
+    (( result = knownNatAtMost ))
+  elif at_text '"shiftLeft"}}'; then
+    (( result = knownNatShiftLeft ))
+  elif at_text '"shiftRight"}}'; then
+    (( result = knownNatShiftRight ))
+  elif at_text '"pow"}}'; then
+    (( result = knownNatPower ))
+  elif at_text '"le"}}'; then
+    (( result = knownNatOrder ))
+  elif at_text '"mod_lt"}}'; then
+    (( result = knownRemainderBound ))
+  elif at_text '"mod_add_div"}}'; then
+    (( result = knownDivisionIdentity ))
+  elif at_text '"div_zero"}}'; then
+    (( result = knownDivisionByZero ))
+  elif at_text '"gcd_zero_left"}}'; then
+    (( result = knownDivisorZero ))
+  elif at_text '"gcd_rec"}}'; then
+    (( result = knownDivisorStep ))
+  fi
+  return 0
+}
+
+function classify_member(parent: number): boolean {
+  (( result = 0 ))
+  if (( parent == knownBool )); then
+    if at_text '"true"}}'; then
+      (( result = knownBoolTrue ))
+    elif at_text '"false"}}'; then
+      (( result = knownBoolFalse ))
+    fi
+  elif (( parent == knownString )); then
+    if at_text '"ofList"}}'; then
+      (( result = knownStringOfList ))
+    fi
+  elif (( parent == knownList )); then
+    if at_text '"nil"}}'; then
+      (( result = knownListNil ))
+    elif at_text '"cons"}}'; then
+      (( result = knownListCons ))
+    fi
+  elif (( parent == knownChar )); then
+    if at_text '"ofNat"}}'; then
+      (( result = knownCharOfNat ))
+    fi
+  elif (( parent == knownQuot )); then
+    if at_text '"mk"}}'; then
+      (( result = knownQuotMake ))
+    elif at_text '"lift"}}'; then
+      (( result = knownQuotLift ))
+    elif at_text '"ind"}}'; then
+      (( result = knownQuotInduction ))
+    elif at_text '"sound"}}'; then
+      (( result = knownQuotSound ))
+    fi
+  elif (( parent == knownEq )); then
+    if at_text '"refl"}}'; then
+      (( result = knownEqReflexive ))
+    fi
+  elif (( parent == knownNatOrder )); then
+    if at_text '"refl"}}'; then
+      (( result = knownNatOrderReflexive ))
+    elif at_text '"step"}}'; then
+      (( result = knownNatOrderStep ))
+    fi
+  elif (( parent == knownIff )); then
+    if at_text '"intro"}}'; then
+      (( result = knownIffIntroduction ))
+    fi
+  elif (( parent == knownNonempty )); then
+    if at_text '"intro"}}'; then
+      (( result = knownNonemptyIntroduction ))
+    fi
+  elif (( parent == knownClassical )); then
+    if at_text '"choice"}}'; then
+      (( result = knownChoice ))
+    fi
+  fi
+  return 0
+}
+
+function intern_name(parent: number, content: number, numeric: number, known: number): boolean {
+  make_pair "$parent" "$((content * 2 + numeric))"
+  local pair: number = "$result"
+  if (( pairName[pair] == 0 )); then
+    (( pairName[pair] = nameCount, nameParent[nameCount] = parent, nameText[nameCount] = content, nameNumeric[nameCount] = numeric ))
+    if (( known != 0 )); then
+      (( nameKnown[nameCount] = known, knownName[known] = nameCount ))
+    fi
+    (( nameCount += 1 ))
+  fi
+  (( result = pairName[pair] ))
+  return 0
+}
+
+function map_name(): boolean {
+  read_number
+  (( result < exportNameCount )) || reject "unknown name index"
+  (( result = exportName[result] ))
+  return 0
+}
+
+function map_constant_name(): boolean {
+  map_name
+  (( result != 0 )) || reject "anonymous name"
+  return 0
+}
+
+function map_level(): boolean {
+  read_number
+  (( result < exportLevelCount )) || reject "unknown universe index"
+  (( result = exportLevel[result] ))
+  return 0
+}
+
+function map_node(): boolean {
+  read_number
+  (( result < exportNodeCount )) || reject "unknown expression index"
+  (( result = exportNode[result] ))
+  return 0
+}
+
+function finish_line(): boolean {
+  (( cursor == lineLength )) || reject "unexpected text after the record"
+  return 0
+}
+
+function load_name(): boolean {
+  local parent: number = 0
+  local known: number = 0
+  local start: number = 0
+  read_number
+  (( result == exportNameCount )) || reject "name index is not sequential"
+  if at_text ',"str":{"pre":'; then
+    map_name
+    (( parent = result ))
+    expect_text ',"str":'
+    (( start = cursor ))
+    if (( parent == 0 )); then
+      classify_root
+    elif (( nameKnown[parent] == knownNat )); then
+      classify_natural
+    elif (( nameKnown[parent] != 0 )); then
+      classify_member "$((nameKnown[parent]))"
+    else
+      (( result = 0 ))
+    fi
+    (( known = result, cursor = start ))
+    read_text
+    intern_name "$parent" "$result" 0 "$known"
+  else
+    expect_text ',"num":{"i":'
+    read_number
+    (( known = result ))
+    expect_text ',"pre":'
+    map_name
+    intern_name "$result" "$known" 1 0
+  fi
+  (( exportName[exportNameCount] = result, exportNameCount += 1 ))
+  expect_text '}}'
+  finish_line
+  return 0
+}
+
+function load_level(): boolean {
+  local left: number = 0
+  read_number
+  (( result == exportLevelCount )) || reject "universe index is not sequential"
+  if at_text ',"succ":'; then
+    map_level
+    level_successor "$result"
+  elif at_text ',"param":'; then
+    map_constant_name
+    make_level "$levelParameter" "$result" 0
+  elif at_text ',"max":['; then
+    map_level
+    (( left = result ))
+    expect_text ','
+    map_level
+    level_maximum "$left" "$result"
+    (( left = result ))
+    expect_text ']'
+    (( result = left ))
+  else
+    expect_text ',"imax":['
+    map_level
+    (( left = result ))
+    expect_text ','
+    map_level
+    level_impredicative "$left" "$result"
+    (( left = result ))
+    expect_text ']'
+    (( result = left ))
+  fi
+  (( exportLevel[exportLevelCount] = result, exportLevelCount += 1 ))
+  expect_text '}'
+  finish_line
+  return 0
+}
+
+function store_node(node: number): boolean {
+  (( exportNode[exportNodeCount] = node, exportNodeCount += 1 ))
+  return 0
+}
+
+function read_level_list(): boolean {
+  local base: number = "$stackTop"
+  expect_text '['
+  if at_text ']'; then
+    (( result = 0 ))
+    return 0
+  fi
+  map_level
+  push "$result"
+  while at_text ','; do
+    map_level
+    push "$result"
+  done
+  expect_text ']'
+  (( result = 0 ))
+  while (( stackTop > base )); do
+    (( stackTop -= 1 ))
+    make_pair "$((stack[stackTop]))" "$result"
+  done
+  return 0
+}
+
+function read_binder_information(): boolean {
+  expect_text '"binderInfo":"'
+  at_text 'default"' && return 0
+  at_text 'implicit"' && return 0
+  at_text 'instImplicit"' && return 0
+  at_text 'strictImplicit"' && return 0
+  reject "unknown binder information"
+}
+
+function load_binder(tag: number): boolean {
+  local body: number = 0
+  read_binder_information
+  expect_text ',"body":'
+  map_node
+  (( body = result ))
+  expect_text ',"name":'
+  map_name
+  expect_text ',"type":'
+  map_node
+  make_node "$tag" "$result" "$body"
+  expect_text '}'
+  return 0
+}
+
+function finish_leading_node(node: number): boolean {
+  expect_text ',"ie":'
+  read_number
+  (( result == exportNodeCount )) || reject "expression index is not sequential"
+  store_node "$node"
+  expect_text '}'
+  finish_line
+  return 0
+}
+
+function load_application(): boolean {
+  map_node
+  local argument: number = "$result"
+  expect_text ',"fn":'
+  map_node
+  make_node "$tagApply" "$result" "$argument"
+  local node: number = "$result"
+  expect_text '}'
+  finish_leading_node "$node"
+  return 0
+}
+
+function load_indexed_node(): boolean {
+  local field: number = 0
+  local value: number = 0
+  local body: number = 0
+  local record: number = 0
+  read_number
+  (( result == exportNodeCount )) || reject "expression index is not sequential"
+  if at_text ',"lam":{'; then
+    load_binder "$tagLambda"
+  elif at_text ',"sort":'; then
+    map_level
+    make_node "$tagSort" "$result" 0
+  elif at_text ',"proj":{"idx":'; then
+    read_number
+    (( field = result ))
+    expect_text ',"struct":'
+    map_node
+    (( record = result ))
+    expect_text ',"typeName":'
+    map_constant_name
+    mention_constant "$result"
+    make_projection "$result" "$field" "$record"
+    expect_text '}'
+  elif at_text ',"letE":{"body":'; then
+    map_node
+    (( body = result ))
+    expect_text ',"name":'
+    map_name
+    expect_text ',"nondep":'
+    if at_text 'false'; then
+      (( field = 0 ))
+    else
+      expect_text 'true'
+    fi
+    expect_text ',"type":'
+    map_node
+    (( record = result ))
+    expect_text ',"value":'
+    map_node
+    make_let "$record" "$result" "$body"
+    expect_text '}'
+  elif at_text ',"natVal":"'; then
+    read_natural
+    make_node "$tagNatural" "$result" 0
+    expect_text '"'
+  else
+    expect_text ',"strVal":'
+    read_text
+    make_node "$tagString" "$result" 0
+  fi
+  store_node "$result"
+  expect_text '}'
+  finish_line
+  return 0
+}
+
+function mention_constant(name: number): boolean {
+  if (( comparing == 1 && constantCompared[name] == 0 )); then
+    (( constantCompared[name] = 1 ))
+  fi
+  return 0
+}
+
+function record_comparison(name: number): boolean {
+  (( constantCompared[name] != 2 )) || reject "repeated challenge declaration"
+  (( constantCompared[name] = 2 ))
+  return 0
+}
+
+function expect_declared_constants(): boolean {
+  local name: number = 0
+  for (( name = 1; name < nameCount; name++ )); do
+    (( constantCompared[name] != 1 )) || reject "challenge uses a constant that it does not declare"
+  done
+  return 0
+}
+
+function load_constant(): boolean {
+  local name: number = 0
+  map_constant_name
+  (( name = result ))
+  mention_constant "$name"
+  expect_text ',"us":'
+  read_level_list
+  make_node "$tagConstant" "$name" "$result"
+  (( name = result ))
+  expect_text '}'
+  finish_leading_node "$name"
+  return 0
+}
+
+function read_name_list(): boolean {
+  local base: number = "$stackTop"
+  expect_text '['
+  if at_text ']'; then
+    (( result = 0 ))
+    return 0
+  fi
+  map_constant_name
+  push "$result"
+  while at_text ','; do
+    map_constant_name
+    push "$result"
+  done
+  expect_text ']'
+  (( result = 0 ))
+  while (( stackTop > base )); do
+    (( stackTop -= 1 ))
+    make_pair "$((stack[stackTop]))" "$result"
+  done
+  return 0
+}
+
+function agree(first: number, second: number): boolean {
+  (( first == second )) || reject "challenge declaration differs from the solution"
+  return 0
+}
+
+function reserved_kind(known: number): boolean {
+  (( result = 0 ))
+  if (( known == knownNat || known == knownBool || known == knownString || known == knownList || known == knownChar || known == knownEq || known == knownIff || known == knownNonempty || known == knownNatOrder )); then
+    (( result = constantInductive ))
+  elif (( known == knownNatZero || known == knownNatSuccessor || known == knownBoolTrue || known == knownBoolFalse || known == knownListNil || known == knownListCons || known == knownEqReflexive || known == knownIffIntroduction || known == knownNonemptyIntroduction || known == knownNatOrderReflexive || known == knownNatOrderStep )); then
+    (( result = constantConstructor ))
+  elif (( (known >= knownNatAdd && known <= knownNatPower) || known == knownNatPredecessor )); then
+    (( result = constantDefinition ))
+  elif (( known >= knownQuot && known <= knownQuotInduction )); then
+    (( result = constantQuotient ))
+  elif (( known == knownPropositionExtensionality || known == knownChoice || known == knownQuotSound || known == knownSorry )); then
+    (( result = constantAxiom ))
+  elif (( known == knownTarget || (known >= knownZetaTarget && known <= knownPrimitiveTarget) || (known >= knownRemainderBound && known <= knownDivisorStep) )); then
+    (( result = constantTheorem ))
+  fi
+  return 0
+}
+
+function store_constant(name: number, kind: number, stage: number, levels: number, type: number): boolean {
+  if (( comparing == 1 )); then
+    record_comparison "$name"
+    if (( kind == constantAxiom && nameKnown[name] == knownSorry && constantJob[name] == 0 )); then
+      (( absentCount += 1 ))
+      return 1
+    fi
+    (( constantJob[name] != 0 )) || reject "challenge declaration is missing from the solution"
+    agree "$((constantKind[name]))" "$kind"
+    agree "$((constantLevels[name]))" "$levels"
+    agree "$((constantType[name]))" "$type"
+    (( comparedCount += 1 ))
+    return 0
+  fi
+  (( constantJob[name] == 0 )) || reject "repeated declaration"
+  if (( nameKnown[name] != 0 )); then
+    reserved_kind "$((nameKnown[name]))"
+    (( result == 0 || result == kind )) || reject "reserved name has another kind"
+  fi
+  (( nodeBound[type] == 0 )) || reject "declaration type has an unbound variable"
+  (( constantJob[name] = declarationCount, constantKind[name] = kind, constantStage[name] = stage, constantLevels[name] = levels, constantType[name] = type ))
+  return 0
+}
+
+function store_value(name: number, value: number, height: number): boolean {
+  if (( comparing == 1 )); then
+    agree "$((constantValue[name]))" "$value"
+    return 0
+  fi
+  (( nodeBound[value] == 0 )) || reject "declaration value has an unbound variable"
+  (( constantValue[name] = value, constantHeight[name] = height ))
+  return 0
+}
+
+function begin_declaration(kind: number): boolean {
+  (( comparing == 1 )) && return 0
+  (( declarationCount += 1, declarationKind[declarationCount] = kind, declarationLine[declarationCount] = lineNumber ))
+  return 0
+}
+
+function name_declaration(name: number): boolean {
+  if (( comparing == 0 )); then
+    (( declName[declarationCount] = name ))
+  fi
+  return 0
+}
+
+function expect_self_group(name: number, group: number): boolean {
+  (( group != 0 )) || reject "unexpected definition group"
+  (( pairFirst[group] == name && pairSecond[group] == 0 )) || reject "unsupported mutual definition"
+  return 0
+}
+
+function report_target(name: number): boolean {
+  (( nameKnown[name] == knownTarget || (nameKnown[name] >= knownZetaTarget && nameKnown[name] <= knownPrimitiveTarget) )) || return 0
+  (( targetCount += 1 ))
+  if (( comparing == 1 )); then
+    put_name "$name"
+    echo ": challenge statement is identical (type node $((constantType[name])))"
+  fi
+  return 0
+}
+
+function load_theorem(): boolean {
+  local group: number = 0
+  local levels: number = 0
+  local name: number = 0
+  local type: number = 0
+  begin_declaration "$constantTheorem"
+  read_name_list
+  (( group = result ))
+  expect_text ',"levelParams":'
+  read_name_list
+  (( levels = result ))
+  expect_text ',"name":'
+  map_constant_name
+  (( name = result ))
+  expect_text ',"type":'
+  map_node
+  (( type = result ))
+  expect_text ',"value":'
+  map_node
+  local value: number = "$result"
+  expect_text '}}'
+  finish_line
+  expect_self_group "$name" "$group"
+  name_declaration "$name"
+  store_constant "$name" "$constantTheorem" 1 "$levels" "$type"
+  if (( comparing == 0 )); then
+    store_value "$name" "$value" 0
+  fi
+  report_target "$name"
+  return 0
+}
+
+function read_height(): boolean {
+  if at_text '"abbrev"'; then
+    (( result = abbreviationHeight ))
+  elif at_text '"opaque"'; then
+    (( result = 1 ))
+  else
+    expect_text '{"regular":'
+    read_number
+    local height: number = "$((result + 2))"
+    expect_text '}'
+    (( result = height ))
+  fi
+  return 0
+}
+
+function load_definition(): boolean {
+  local group: number = 0
+  local height: number = 0
+  local levels: number = 0
+  local name: number = 0
+  local type: number = 0
+  begin_declaration "$constantDefinition"
+  read_name_list
+  (( group = result ))
+  expect_text ',"hints":'
+  read_height
+  (( height = result ))
+  expect_text ',"levelParams":'
+  read_name_list
+  (( levels = result ))
+  expect_text ',"name":'
+  map_constant_name
+  (( name = result ))
+  expect_text ',"safety":"safe","type":'
+  map_node
+  (( type = result ))
+  expect_text ',"value":'
+  map_node
+  local value: number = "$result"
+  expect_text '}}'
+  finish_line
+  expect_self_group "$name" "$group"
+  name_declaration "$name"
+  store_constant "$name" "$constantDefinition" 1 "$levels" "$type"
+  store_value "$name" "$value" "$height"
+  return 0
+}
+
+function load_opaque(): boolean {
+  local group: number = 0
+  local levels: number = 0
+  local name: number = 0
+  local type: number = 0
+  begin_declaration "$constantOpaque"
+  read_name_list
+  (( group = result ))
+  expect_text ',"isUnsafe":false,"levelParams":'
+  read_name_list
+  (( levels = result ))
+  expect_text ',"name":'
+  map_constant_name
+  (( name = result ))
+  expect_text ',"type":'
+  map_node
+  (( type = result ))
+  expect_text ',"value":'
+  map_node
+  local value: number = "$result"
+  expect_text '}}'
+  finish_line
+  expect_self_group "$name" "$group"
+  name_declaration "$name"
+  store_constant "$name" "$constantOpaque" 1 "$levels" "$type"
+  store_value "$name" "$value" 0
+  return 0
+}
+
+function load_axiom(): boolean {
+  local levels: number = 0
+  local name: number = 0
+  begin_declaration "$constantAxiom"
+  expect_text '"isUnsafe":false,"levelParams":'
+  read_name_list
+  (( levels = result ))
+  expect_text ',"name":'
+  map_constant_name
+  (( name = result ))
+  expect_text ',"type":'
+  map_node
+  local type: number = "$result"
+  expect_text '}}'
+  finish_line
+  name_declaration "$name"
+  store_constant "$name" "$constantAxiom" 1 "$levels" "$type" || return 0
+  return 0
+}
+
+function load_quotient(): boolean {
+  local levels: number = 0
+  local name: number = 0
+  local kind: number = 0
+  begin_declaration "$constantQuotient"
+  if at_text '"type"'; then
+    (( kind = knownQuot ))
+  elif at_text '"ctor"'; then
+    (( kind = knownQuotMake ))
+  elif at_text '"lift"'; then
+    (( kind = knownQuotLift ))
+  else
+    expect_text '"ind"'
+    (( kind = knownQuotInduction ))
+  fi
+  expect_text ',"levelParams":'
+  read_name_list
+  (( levels = result ))
+  expect_text ',"name":'
+  map_constant_name
+  (( name = result ))
+  expect_text ',"type":'
+  map_node
+  local type: number = "$result"
+  expect_text '}}'
+  finish_line
+  (( nameKnown[name] == kind )) || reject "wrong quotient constant"
+  name_declaration "$name"
+  store_constant "$name" "$constantQuotient" 1 "$levels" "$type"
+  return 0
+}
+
+function load_constructor(): boolean {
+  local index: number = 0
+  local family: number = 0
+  local levels: number = 0
+  local name: number = 0
+  local fields: number = 0
+  local parameters: number = 0
+  expect_text '{"cidx":'
+  read_number
+  (( index = result ))
+  expect_text ',"induct":'
+  map_constant_name
+  (( family = result ))
+  expect_text ',"isUnsafe":false,"levelParams":'
+  read_name_list
+  (( levels = result ))
+  expect_text ',"name":'
+  map_constant_name
+  (( name = result ))
+  expect_text ',"numFields":'
+  read_number
+  (( fields = result ))
+  expect_text ',"numParams":'
+  read_number
+  (( parameters = result ))
+  expect_text ',"type":'
+  map_node
+  store_constant "$name" "$constantConstructor" 2 "$levels" "$result"
+  expect_text '}'
+  if (( comparing == 1 )); then
+    agree "$((constructorInductive[name]))" "$family"
+    agree "$((constructorIndex[name]))" "$index"
+    agree "$((constructorFields[name]))" "$fields"
+    agree "$((constructorParameters[name]))" "$parameters"
+    return 0
+  fi
+  (( constructorInductive[name] = family, constructorIndex[name] = index, constructorFields[name] = fields, constructorParameters[name] = parameters, declarationConstructors[declarationCount] += 1 ))
+  return 0
+}
+
+function store_rule(position: number, name: number, fields: number, value: number): boolean {
+  if (( comparing == 1 )); then
+    agree "$((ruleConstructor[position]))" "$name"
+    agree "$((ruleFields[position]))" "$fields"
+    agree "$((ruleValue[position]))" "$value"
+    return 0
+  fi
+  (( nodeBound[value] == 0 )) || reject "recursor rule has an unbound variable"
+  (( ruleConstructor[position] = name, ruleFields[position] = fields, ruleValue[position] = value ))
+  return 0
+}
+
+function read_rules(start: number): boolean {
+  local count: number = 0
+  local name: number = 0
+  local fields: number = 0
+  expect_text '['
+  while at_text '{"ctor":'; do
+    map_constant_name
+    (( name = result ))
+    expect_text ',"nfields":'
+    read_number
+    (( fields = result ))
+    expect_text ',"rhs":'
+    map_node
+    store_rule "$((start + count))" "$name" "$fields" "$result"
+    (( count += 1 ))
+    expect_text '}'
+    at_text ',' || break
+  done
+  expect_text ']'
+  (( result = count ))
+  return 0
+}
+
+function load_recursor(position: number): boolean {
+  local singleton: number = 0
+  local levels: number = 0
+  local name: number = 0
+  local indices: number = 0
+  local minors: number = 0
+  local motives: number = 0
+  local parameters: number = 0
+  local rules: number = 0
+  local start: number = 0
+  expect_text '{"all":'
+  read_name_list
+  expect_group "$result"
+  expect_text ',"isUnsafe":false,"k":'
+  if at_text 'true'; then
+    (( singleton = 1 ))
+  else
+    expect_text 'false'
+  fi
+  expect_text ',"levelParams":'
+  read_name_list
+  (( levels = result ))
+  expect_text ',"name":'
+  map_constant_name
+  (( name = result ))
+  expect_text ',"numIndices":'
+  read_number
+  (( indices = result ))
+  expect_text ',"numMinors":'
+  read_number
+  (( minors = result ))
+  expect_text ',"numMotives":'
+  read_number
+  (( motives = result ))
+  expect_text ',"numParams":'
+  read_number
+  (( parameters = result ))
+  expect_text ',"rules":'
+  (( start = comparing == 1 ? recursorRuleStart[name] : ruleCount ))
+  read_rules "$start"
+  (( rules = result ))
+  expect_text ',"type":'
+  map_node
+  store_constant "$name" "$constantRecursor" 3 "$levels" "$result"
+  expect_text '}'
+  if (( comparing == 1 )); then
+    agree "$((recursorRuleCount[name]))" "$rules"
+    agree "$((recursorSingleton[name]))" "$singleton"
+    agree "$((recursorIndices[name]))" "$indices"
+    agree "$((recursorMinors[name]))" "$minors"
+    agree "$((recursorMotives[name]))" "$motives"
+    agree "$((recursorParameters[name]))" "$parameters"
+    push "$name"
+    return 0
+  fi
+  (( ruleCount += rules, recursorRuleStart[name] = start, recursorRuleCount[name] = rules, recursorSingleton[name] = singleton ))
+  (( recursorIndices[name] = indices, recursorMinors[name] = minors, recursorMotives[name] = motives, recursorParameters[name] = parameters ))
+  push "$name"
+  return 0
+}
+
+function read_flag(): boolean {
+  if at_text 'true'; then
+    (( result = 1 ))
+    return 0
+  fi
+  expect_text 'false'
+  (( result = 0 ))
+  return 0
+}
+
+function expect_group(group: number): boolean {
+  if (( groupAll == 0 )); then
+    (( groupAll = group ))
+  fi
+  (( group != 0 && group == groupAll )) || reject "inductive group list mismatch"
+  return 0
+}
+
+function load_family(): boolean {
+  local reflexive: number = 0
+  local nested: number = 0
+  local constructors: number = 0
+  local recursive: number = 0
+  local levels: number = 0
+  local name: number = 0
+  local indices: number = 0
+  local parameters: number = 0
+  local count: number = 0
+  expect_text '{"all":'
+  read_name_list
+  expect_group "$result"
+  expect_text ',"ctors":'
+  read_name_list
+  (( constructors = result ))
+  expect_text ',"isRec":'
+  read_flag
+  (( recursive = result ))
+  expect_text ',"isReflexive":'
+  read_flag
+  (( reflexive = result ))
+  expect_text ',"isUnsafe":false,"levelParams":'
+  read_name_list
+  (( levels = result ))
+  expect_text ',"name":'
+  map_constant_name
+  (( name = result ))
+  expect_text ',"numIndices":'
+  read_number
+  (( indices = result ))
+  expect_text ',"numNested":'
+  read_number
+  (( nested = result ))
+  expect_text ',"numParams":'
+  read_number
+  (( parameters = result ))
+  expect_text ',"type":'
+  map_node
+  store_constant "$name" "$constantInductive" 1 "$levels" "$result"
+  expect_text '}'
+  if (( comparing == 1 )); then
+    agree "$((inductiveIndices[name]))" "$indices"
+    agree "$((inductiveParameters[name]))" "$parameters"
+    agree "$((inductiveRecursive[name]))" "$recursive"
+    agree "$((inductiveReflexive[name]))" "$reflexive"
+    agree "$((inductiveNested[name]))" "$nested"
+    list_length "$constructors"
+    agree "$((inductiveConstructorCount[name]))" "$result"
+    while (( constructors != 0 )); do
+      agree "$((constructorList[inductiveConstructorStart[name] + count]))" "$((pairFirst[constructors]))"
+      mention_constant "$((pairFirst[constructors]))"
+      (( count += 1, constructors = pairSecond[constructors] ))
+    done
+    push "$name"
+    return 0
+  fi
+  (( inductiveIndices[name] = indices, inductiveParameters[name] = parameters, inductiveRecursive[name] = recursive, inductiveReflexive[name] = reflexive, inductiveNested[name] = nested, inductiveConstructorStart[name] = listCount ))
+  while (( constructors != 0 )); do
+    (( constructorList[listCount] = pairFirst[constructors], listCount += 1, count += 1, constructors = pairSecond[constructors] ))
+  done
+  (( inductiveConstructorCount[name] = count ))
+  push "$name"
+  return 0
+}
+
+function compare_group(base: number, types: number, recursors: number): boolean {
+  local job: number = "$((constantJob[stack[base]]))"
+  local index: number = 0
+  (( declarationTypes[job] == types && declarationRecursors[job] == recursors )) || reject "challenge inductive group differs"
+  for (( index = 0; index < types + recursors; index++ )); do
+    (( constantJob[stack[base + index]] == job )) || reject "challenge inductive group differs"
+  done
+  return 0
+}
+
+function load_inductive(): boolean {
+  local base: number = "$stackTop"
+  local types: number = 0
+  local recursors: number = 0
+  local index: number = 0
+  local members: number = 0
+  begin_declaration "$constantInductive"
+  (( groupAll = 0 ))
+  expect_text '['
+  if ! at_text ']'; then
+    load_constructor
+    while at_text ','; do
+      load_constructor
+    done
+    expect_text ']'
+  fi
+  expect_text ',"recs":['
+  if ! at_text ']'; then
+    load_recursor 0
+    while at_text ','; do
+      load_recursor 0
+    done
+    expect_text ']'
+  fi
+  (( recursors = stackTop - base ))
+  expect_text ',"types":['
+  load_family
+  while at_text ','; do
+    load_family
+  done
+  expect_text ']}}'
+  finish_line
+  (( types = stackTop - base - recursors ))
+  for (( index = types - 1; index >= 0; index-- )); do
+    make_pair "$((stack[base + recursors + index]))" "$members"
+    (( members = result ))
+  done
+  (( members == groupAll )) || reject "inductive group list mismatch"
+  if (( comparing == 1 )); then
+    compare_group "$base" "$types" "$recursors"
+    (( stackTop = base ))
+    return 0
+  fi
+  (( declarationStart[declarationCount] = listCount, declarationTypes[declarationCount] = types, declarationRecursors[declarationCount] = recursors ))
+  name_declaration "$((stack[base + recursors]))"
+  for (( index = 0; index < types; index++ )); do
+    (( constructorList[listCount] = stack[base + recursors + index], listCount += 1 ))
+  done
+  for (( index = 0; index < recursors; index++ )); do
+    (( constructorList[listCount] = stack[base + index], listCount += 1 ))
+  done
+  (( stackTop = base ))
+  return 0
+}
+
+function load_record(): boolean {
+  if at_text '{"app":{"arg":'; then
+    load_application
+  elif at_text '{"ie":'; then
+    load_indexed_node
+  elif at_text '{"forallE":{'; then
+    load_binder "$tagForall"
+    finish_leading_node "$result"
+  elif at_text '{"const":{"name":'; then
+    load_constant
+  elif at_text '{"in":'; then
+    load_name
+  elif at_text '{"thm":{"all":'; then
+    load_theorem
+  elif at_text '{"def":{"all":'; then
+    load_definition
+  elif at_text '{"il":'; then
+    load_level
+  elif at_text '{"inductive":{"ctors":'; then
+    load_inductive
+  elif at_text '{"bvar":'; then
+    read_number
+    make_node "$tagVariable" "$result" 0
+    finish_leading_node "$result"
+  elif at_text '{"opaque":{"all":'; then
+    load_opaque
+  elif at_text '{"quot":{"kind":'; then
+    load_quotient
+  elif at_text '{"axiom":{'; then
+    load_axiom
+  else
+    reject "unsupported record"
+  fi
+  return 0
+}
+
+function load_export(): boolean {
+  exportName=()
+  exportLevel=()
+  exportNode=()
+  (( lineNumber = 0, exportNameCount = 1, exportLevelCount = 1, exportNodeCount = 0, exportLevel[0] = zeroLevel, loading = 1 ))
+  next_line || reject "empty export"
+  expect_text '{"meta":{"exporter":{"name":"lean4export","version":"'
+  while (( cursor < lineLength && lineBytes[cursor] != 34 )); do
+    (( cursor += 1 ))
+  done
+  expect_text '"},"format":{"version":"3.1.0"},"lean":{'
+  while next_line; do
+    load_record
+  done
+  (( loading = 0 ))
+  exportName=()
+  exportLevel=()
+  exportNode=()
+  return 0
+}

@@ -1,0 +1,212 @@
+# typed: strong
+function operation_term(known: number, left: number, right: number): boolean {
+  known_term "$known" 0
+  make_node "$tagApply" "$result" "$left"
+  make_node "$tagApply" "$result" "$right"
+  return 0
+}
+
+function natural_equation(left: number, right: number): boolean {
+  require_pinned "$knownEq"
+  require_pinned "$knownNat"
+  local nat: number = "$result"
+  single_level "$oneLevel"
+  known_term "$knownEq" "$result"
+  make_node "$tagApply" "$result" "$nat"
+  make_node "$tagApply" "$result" "$left"
+  make_node "$tagApply" "$result" "$right"
+  return 0
+}
+
+function for_naturals(count: number, body: number): boolean {
+  require_pinned "$knownNat"
+  local nat: number = "$result"
+  (( result = body ))
+  while (( count > 0 )); do
+    arrow "$nat" "$result"
+    (( count -= 1 ))
+  done
+  return 0
+}
+
+function successor_term(term: number): boolean {
+  known_term "$knownNatSuccessor" 0
+  make_node "$tagApply" "$result" "$term"
+  return 0
+}
+
+function identity_statement(): boolean {
+  local numerator: number = 0
+  local denominator: number = 0
+  local remainder: number = 0
+  variable 1
+  (( numerator = result ))
+  variable 0
+  (( denominator = result ))
+  operation_term "$knownNatRemainder" "$numerator" "$denominator"
+  (( remainder = result ))
+  operation_term "$knownNatDivide" "$numerator" "$denominator"
+  operation_term "$knownNatMultiply" "$denominator" "$result"
+  operation_term "$knownNatAdd" "$remainder" "$result"
+  natural_equation "$result" "$numerator"
+  for_naturals 2 "$result"
+  return 0
+}
+
+function bound_statement(): boolean {
+  local denominator: number = 0
+  local body: number = 0
+  local zero: number = 0
+  require_pinned "$knownNatOrder"
+  variable 2
+  (( body = result ))
+  variable 1
+  (( denominator = result ))
+  operation_term "$knownNatRemainder" "$body" "$denominator"
+  successor_term "$result"
+  operation_term "$knownNatOrder" "$result" "$denominator"
+  (( body = result ))
+  known_term "$knownNatZero" 0
+  successor_term "$result"
+  (( zero = result ))
+  variable 0
+  operation_term "$knownNatOrder" "$zero" "$result"
+  arrow "$result" "$body"
+  for_naturals 2 "$result"
+  return 0
+}
+
+function zero_statement(known: number): boolean {
+  local zero: number = 0
+  local value: number = 0
+  known_term "$knownNatZero" 0
+  (( zero = result ))
+  variable 0
+  (( value = result ))
+  if (( known == knownDivisionByZero )); then
+    operation_term "$knownNatDivide" "$value" "$zero"
+    natural_equation "$result" "$zero"
+  else
+    operation_term "$knownNatGcd" "$zero" "$value"
+    natural_equation "$result" "$value"
+  fi
+  for_naturals 1 "$result"
+  return 0
+}
+
+function divisor_statement(): boolean {
+  local left: number = 0
+  local right: number = 0
+  local start: number = 0
+  variable 1
+  (( left = result ))
+  variable 0
+  (( right = result ))
+  operation_term "$knownNatGcd" "$left" "$right"
+  (( start = result ))
+  operation_term "$knownNatRemainder" "$right" "$left"
+  operation_term "$knownNatGcd" "$result" "$left"
+  natural_equation "$start" "$result"
+  for_naturals 2 "$result"
+  return 0
+}
+
+function certify_theorem(name: number): boolean {
+  local known: number = "$((nameKnown[name]))"
+  local statement: number = 0
+  if (( known == knownDivisionIdentity )); then
+    identity_statement
+  elif (( known == knownRemainderBound )); then
+    bound_statement
+  elif (( known == knownDivisionByZero || known == knownDivisorZero )); then
+    zero_statement "$known"
+  elif (( known == knownDivisorStep )); then
+    divisor_statement
+  else
+    return 0
+  fi
+  (( statement = result ))
+  (( constantLevels[name] == 0 )) || reject "wrong natural certificate"
+  infer_sort "$statement" 1
+  equal "$((constantType[name]))" "$statement" || reject "wrong natural certificate"
+  return 0
+}
+
+function pin_order(family: number): boolean {
+  local nat: number = 0
+  local self: number = 0
+  local first: number = 0
+  local second: number = 0
+  local body: number = 0
+  require_pinned "$knownNat"
+  (( nat = result ))
+  (( constantLevels[family] == 0 && inductiveConstructorCount[family] == 2 && inductiveParameters[family] == 1 && inductiveIndices[family] == 1 )) || reject "wrong primitive family"
+  arrow "$nat" "$propositionSort"
+  arrow "$nat" "$result"
+  expect_type "$family" "$result"
+  make_node "$tagConstant" "$family" 0
+  (( self = result ))
+  apply_variable "$self" 0
+  apply_variable "$result" 0
+  arrow "$nat" "$result"
+  (( body = result ))
+  constructor_at "$family" 0 "$knownNatOrderReflexive"
+  expect_type "$result" "$body"
+  apply_variable "$self" 1
+  apply_variable "$result" 0
+  (( first = result ))
+  variable 1
+  successor_term "$result"
+  (( second = result ))
+  apply_variable "$self" 2
+  make_node "$tagApply" "$result" "$second"
+  arrow "$first" "$result"
+  arrow "$nat" "$result"
+  arrow "$nat" "$result"
+  (( body = result ))
+  constructor_at "$family" 1 "$knownNatOrderStep"
+  expect_type "$result" "$body"
+  return 0
+}
+
+function certify_shift(known: number, self: number): boolean {
+  local nat: number = 0
+  local zero: number = 0
+  local left: number = 0
+  local right: number = 0
+  local step: number = 0
+  local two: number = 0
+  local expected: number = 0
+  require_pinned "$knownNat"
+  (( nat = result ))
+  known_constant "$knownNatZero"
+  (( zero = result ))
+  make_node "$tagFree" 0 "$nat"
+  (( left = result ))
+  make_node "$tagFree" 1 "$nat"
+  (( right = result ))
+  successor_term "$right"
+  (( step = result ))
+  successor_term "$zero"
+  successor_term "$result"
+  (( two = result ))
+  arrow "$nat" "$nat"
+  arrow "$nat" "$result"
+  expect_type "$((nodeLeft[self]))" "$result"
+  operate "$self" "$left" "$zero"
+  expect_equal "$result" "$left"
+  if (( known == knownNatShiftLeft )); then
+    earlier_operation "$knownNatMultiply"
+    operate "$result" "$two" "$left"
+    operate "$self" "$result" "$right"
+  else
+    operate "$self" "$left" "$right"
+    (( expected = result ))
+    earlier_operation "$knownNatDivide"
+    operate "$result" "$expected" "$two"
+  fi
+  (( expected = result ))
+  operate "$self" "$left" "$step"
+  expect_equal "$result" "$expected"
+  return 0
+}

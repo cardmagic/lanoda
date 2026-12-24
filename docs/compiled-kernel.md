@@ -1,0 +1,165 @@
+# Compiled kernel for complete exports
+
+The interpreted checker in `src/` cannot hold or check an export of
+93 million expressions. The compiled kernel in `kernel/` can. It is a separate
+and complete implementation of the Lean 4 typing rules for safe declarations.
+
+## How it works
+
+The proof rules are strongly typed Lucash source in `kernel/*.lsh`. The source
+uses a small numeric subset of the language. `scripts/compile-kernel.py`
+translates that subset to C and refuses all other text. The same source also
+runs in the Lucash interpreter without the compiler.
+
+```sh
+python3 scripts/compile-kernel.py --output lanoda-kernel
+./lanoda-kernel --workers 8 --fuel 20000000 SOLUTION.ndjson CHALLENGE.ndjson
+scripts/interpret-kernel.sh fixtures/hidden-index.ndjson
+```
+
+The interpreter is useful for small exports only.
+
+| File | Content |
+|---|---|
+| `kernel/arena.lsh` | Shared terms, substitution, universe comparison |
+| `kernel/natural.lsh` | Natural numbers of any size |
+| `kernel/check.lsh` | Type inference, reduction, conversion |
+| `kernel/inductive.lsh` | Inductive, mutual and nested families, recursors |
+| `kernel/primitive.lsh` | Permitted axioms, quotients, pinned families |
+| `kernel/certificate.lsh` | Certificates for native arithmetic |
+| `kernel/load.lsh` | Strict parser for canonical NDJSON 3.1.0 |
+| `kernel/verify.lsh` | Declaration order, workers, final account |
+
+## Rules for acceptance
+
+Status 1 is a rejection. Status 2 is a usage error or a stopped or faulty
+worker. The program returns status 0 and prints `Verification is COMPLETE` only if
+each declaration in the export passes. All other results are failures. This
+includes exhausted fuel, a stopped worker, a partial range and a value that is
+too large for its array.
+
+- Each theorem, definition and opaque value is checked against its type.
+- The three axioms are `propext`, `Classical.choice` and `Quot.sound`. The
+  kernel builds each axiom type and compares it exactly. All other axioms fail.
+- The kernel derives each recursor type and each recursor rule. It compares
+  them with the export. It does not trust the exported rules.
+- Each primitive name, for example `Quot.mk` or `Nat.zero`, is reserved for one
+  kind of declaration. A reserved constructor must belong to the family in its
+  name. A primitive family cannot be part of a mutual group.
+- A declaration can use only constants from earlier records. The kernel can
+  thus check declarations in parallel with the result of a sequential check.
+- With a challenge file, each challenge constant must have the same kind,
+  universe parameters and type in the solution. Each challenge definition must
+  have the same value. Each inductive group must have the same members. The
+  challenge must declare each constant that it uses, and it must not repeat a
+  declaration. All five target statements must be
+  present. `sorryAx` is the only challenge constant that can be absent from
+  the solution.
+
+## Native arithmetic
+
+Literals use native arithmetic only after the kernel checks a certificate.
+
+| Operation | Certificate |
+|---|---|
+| `add`, `sub`, `mul`, `pow`, `beq`, `ble` | Recursion equations, by conversion |
+| `shiftLeft`, `shiftRight` | Recursion equations, by conversion |
+| `div`, `mod` | `Nat.mod_lt`, `Nat.mod_add_div`, `Nat.div_zero` |
+| `gcd` | `Nat.gcd_zero_left`, `Nat.gcd_rec` and the `mod` certificate |
+
+The kernel builds each theorem statement and compares it by conversion. The
+name only finds the theorem. These theorems have one solution, so they
+determine the native result. The equation certificates follow from conversion.
+The theorem certificates give a provable equation, and the kernel uses it as
+a conversion rule for closed literals. The official Lean kernel also has this
+rule, but without a certificate.
+
+## Verified export
+
+The kernel accepted the complete pinned export on 24 December 2026.
+
+| Input | Bytes | SHA-256 |
+|---|---:|---|
+| Compact solution | 5,172,274,528 | `ab7b4223b9bd748a1aa68bdb63afb6d6264121fc834aadba7ba3d3796c32115b` |
+| Challenge | 354,827,875 | `20eb99a04b40f6afe1b44931e7ee82b15208542517dc588ace9634acffc41694` |
+
+The run used `--workers 8 --fuel 20000000` on an Apple M2 Ultra with 64 GB of
+RAM. Three complete runs took 53 to 138 seconds. The largest process used 8.0 GB,
+and the sampled sum for all processes was 30 GB. The output was:
+
+```text
+riemannHypothesis: challenge statement is identical (type node 93307692)
+riemannZeta_eq_zero_re: challenge statement is identical (type node 6356711)
+LFunction_ne_zero_of_half_lt_re: challenge statement is identical (type node 6356710)
+LFunction_eq_zero_re: challenge statement is identical (type node 93312356)
+LFunction_eq_zero_re_of_isPrimitive: challenge statement is identical (type node 93312378)
+Compared 54234 challenge constants, 1 placeholder axiom omitted, 5 target statements identical
+propext: permitted axiom assumption
+Quot.sound: permitted axiom assumption
+Classical.choice: permitted axiom assumption
+Checked target theorem riemannHypothesis at declaration 204570
+Checked 204583 of 204583 declarations
+Checked 165589 theorems, 36489 definitions, 79 opaque values, 2419 inductive groups, 4 quotient constants, 3 axiom assumptions
+Verification is COMPLETE
+```
+
+The [roadmap](verification-roadmap.md#pinned-target) has the download links.
+The result says that the proof terms have the stated types in this kernel. It
+is not a review of the mathematics or of the Mathlib definitions.
+
+## Trusted base
+
+A result of the compiled kernel depends on these parts:
+
+- the rules in `kernel/*.lsh`;
+- `scripts/compile-kernel.py`, `kernel/storage.txt` and `scripts/kernel-runtime.c`;
+- Python, clang, the operating system and the hardware.
+
+This is more than the trusted base of the interpreted checker. The tests below
+decrease the risk, but they are not a proof of correctness. Lean and other
+checkers are test references only. They do not decide a verdict.
+
+## Tests
+
+| Command | Subject |
+|---|---|
+| `lvx lest tests/kernel.test.lsh` | All of the subjects below, with small samples |
+| `scripts/test-kernel-adversary.py` | Invalid exports, universes and arithmetic against Python models |
+| `scripts/test-kernel-mutations.py` | Changed Lean exports against an external checker |
+| `scripts/test-kernel-parity.py` | Compiled kernel against the interpreter |
+| `scripts/test-compile-kernel.py` | Compiler against the interpreter, refused text, faults |
+
+An independent audit found two defects in an earlier local revision. Each one
+let an export prove False. `fixtures/unsound-*.ndjson` keeps those exports as
+regression tests. The mutation test uses two
+reference checkers, because one reference is not sufficient to find them.
+
+A second audit found no proof of False. It found four places where the kernel
+was less strict than Lean or accepted a damaged challenge. The kernel now
+refuses all four. `fixtures/invalid-*.ndjson` and the challenge cases in
+`scripts/test-kernel-adversary.py` test them.
+
+A review with a third model found no invalid export that the kernel accepts as
+a proof of False. It found valid Lean exports that the kernel refused, an
+incomplete comparison of damaged challenges, and weak tests. The kernel now
+agrees with Lean on the exports in `fixtures/KernelFamilies.lean`.
+
+## Limits
+
+- The kernel refuses unsafe and partial declarations.
+- The parser accepts only the canonical key order of `lean4export` 3.1.0.
+- A file without a challenge has no end marker. A file that stops after a
+  complete record is a smaller valid export. Use the challenge and the input
+  digest for a final verdict.
+- The kernel unfolds definitions before it looks for nested families. Thus it
+  accepts some nested families that Lean refuses, for example a definition
+  that hides `List`. No unsound result of this difference is known.
+- The kernel joins nested families that are equal by conversion, for example
+  `List T` and `List (id T)`. Lean keeps them separate, so the kernel refuses
+  such an export.
+- A primitive name with a JSON escape, for example `N\u0061t`, is not reserved.
+  The kernel does not use it as a primitive.
+- Fuel does not limit all work. Some invalid inputs can run for minutes.
+- Native `div`, `mod` and `gcd` start after their theorems in the export.
+- `land`, `lor`, `xor` and `log2` have no native arithmetic. They reduce by
+  their definitions.
