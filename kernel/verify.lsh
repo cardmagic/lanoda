@@ -101,6 +101,8 @@ function check_value(name: number, kind: number): boolean {
   if (( kind == constantDefinition )); then
     (( currentStage = 1 ))
     certify_operation "$name"
+  elif (( kind == constantTheorem )); then
+    certify_theorem "$name"
   fi
   return 0
 }

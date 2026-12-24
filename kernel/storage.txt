@@ -83,3 +83,6 @@ unfoldResult u32 16
 declarationStatus u8 24 shared
 declarationNodes i64 24 shared
 declarationFuel i64 24 shared
+unequalLeft u32 20
+unequalRight u32 20
+unequalStamp u32 20

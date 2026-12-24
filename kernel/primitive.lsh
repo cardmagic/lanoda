@@ -174,6 +174,8 @@ function pin_inductive(name: number): boolean {
     pin_equivalence "$name"
   elif (( known == knownNonempty )); then
     pin_nonempty "$name"
+  elif (( known == knownNatOrder )); then
+    pin_order "$name"
   fi
   return 0
 }
@@ -537,6 +539,8 @@ function certify_operation(name: number): boolean {
   make_node "$tagConstant" "$name" 0
   if (( known == knownNatAdd || known == knownNatSubtract || known == knownNatMultiply || known == knownNatPower || known == knownNatEqual || known == knownNatAtMost )); then
     certify_recursion "$known" "$result"
+  elif (( known == knownNatShiftLeft || known == knownNatShiftRight )); then
+    certify_shift "$known" "$result"
   fi
   return 0
 }

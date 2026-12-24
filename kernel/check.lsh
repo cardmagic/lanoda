@@ -56,6 +56,14 @@ const knownHalfTarget: number = 47
 const knownFunctionTarget: number = 48
 const knownPrimitiveTarget: number = 49
 const knownSorry: number = 50
+const knownNatOrder: number = 51
+const knownNatOrderReflexive: number = 52
+const knownNatOrderStep: number = 53
+const knownRemainderBound: number = 54
+const knownDivisionIdentity: number = 55
+const knownDivisionByZero: number = 56
+const knownDivisorZero: number = 57
+const knownDivisorStep: number = 58
 const abbreviationHeight: number = 4294967295
 const maximumPower: number = 16777216
 const unfoldMask: number = 65535
@@ -68,7 +76,7 @@ declare -ga constructorInductive constructorIndex constructorParameters construc
 declare -ga recursorParameters recursorIndices recursorMotives recursorMinors recursorSingleton recursorRuleStart recursorRuleCount recursorFamily
 declare -ga ruleConstructor ruleFields ruleValue
 declare -ga inferChecked inferPlain reducedCore reducedCheap reducedFull equalParent cacheTouched
-declare -ga unfoldName unfoldLevels unfoldStamp unfoldResult failureLeft failureRight failureStamp
+declare -ga unfoldName unfoldLevels unfoldStamp unfoldResult failureLeft failureRight failureStamp unequalLeft unequalRight unequalStamp
 declare -ga activeLevel textStart textLength textBytes
 
 function remember(term: number): boolean {
@@ -362,8 +370,23 @@ function binary_natural(operation: number, left: number, right: number): boolean
   return 0
 }
 
+function proven(known: number): boolean {
+  local name: number = "$((knownName[known]))"
+  (( name != 0 && constantKind[name] == constantTheorem && constantJob[name] < currentDeclaration )) && return 0
+  return 1
+}
+
 function accelerated(operation: number): boolean {
-  (( operation == knownNatAdd || operation == knownNatSubtract || operation == knownNatMultiply || operation == knownNatPower || operation == knownNatEqual || operation == knownNatAtMost )) && return 0
+  (( operation == knownNatAdd || operation == knownNatSubtract || operation == knownNatMultiply || operation == knownNatPower || operation == knownNatEqual || operation == knownNatAtMost || operation == knownNatShiftLeft )) && return 0
+  (( operation == knownNatDivide || operation == knownNatRemainder || operation == knownNatGcd || operation == knownNatShiftRight )) || return 1
+  proven "$knownRemainderBound" || return 1
+  proven "$knownDivisionIdentity" || return 1
+  if (( operation == knownNatDivide || operation == knownNatShiftRight )); then
+    proven "$knownDivisionByZero" || return 1
+  fi
+  (( operation == knownNatGcd )) || return 0
+  proven "$knownDivisorZero" || return 1
+  proven "$knownDivisorStep" && return 0
   return 1
 }
 
@@ -1442,9 +1465,14 @@ function equal(left: number, right: number): boolean {
   quick_equal "$left" "$right"
   (( result == 1 )) && return 0
   (( result == 2 )) && return 1
+  local low: number = "$((left < right ? left : right))"
+  local high: number = "$((left < right ? right : left))"
+  local slot: number = "$((((low * 6364136223846793005 + high * 2862933555777941757) >> 23) & failureMask))"
+  (( unequalStamp[slot] == failureEpoch && unequalLeft[slot] == low && unequalRight[slot] == high )) && return 1
   if decide_equal "$left" "$right"; then
     record_equal "$left" "$right"
     return 0
   fi
+  (( unequalStamp[slot] = failureEpoch, unequalLeft[slot] = low, unequalRight[slot] = high ))
   return 1
 }

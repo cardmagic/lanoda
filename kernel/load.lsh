@@ -268,6 +268,18 @@ function classify_natural(): boolean {
     (( result = knownNatPower ))
   elif at_text '"log2"}}'; then
     (( result = knownNatLogarithm ))
+  elif at_text '"le"}}'; then
+    (( result = knownNatOrder ))
+  elif at_text '"mod_lt"}}'; then
+    (( result = knownRemainderBound ))
+  elif at_text '"mod_add_div"}}'; then
+    (( result = knownDivisionIdentity ))
+  elif at_text '"div_zero"}}'; then
+    (( result = knownDivisionByZero ))
+  elif at_text '"gcd_zero_left"}}'; then
+    (( result = knownDivisorZero ))
+  elif at_text '"gcd_rec"}}'; then
+    (( result = knownDivisorStep ))
   fi
   return 0
 }
@@ -307,6 +319,12 @@ function classify_member(parent: number): boolean {
   elif (( parent == knownEq )); then
     if at_text '"refl"}}'; then
       (( result = knownEqReflexive ))
+    fi
+  elif (( parent == knownNatOrder )); then
+    if at_text '"refl"}}'; then
+      (( result = knownNatOrderReflexive ))
+    elif at_text '"step"}}'; then
+      (( result = knownNatOrderStep ))
     fi
   elif (( parent == knownIff )); then
     if at_text '"intro"}}'; then
