@@ -36,6 +36,8 @@ export function split_commands(text: string): boolean {
       ')') (( depth -= 1 )) ;;
       ';')
         (( depth == 0 )) || continue
+        [[ "${text:start:index - start}" =~ [^[:space:]] ]] || refuse "empty command"
+        [[ "${text:start:index - start}" =~ (^|[[:space:]])(then|do|else)[[:space:]]*$ ]] && refuse "semicolon after a keyword"
         add_command "${text:start:index - start}"
         (( start = index + 1 ))
         ;;

@@ -1,5 +1,5 @@
 # typed: strong
-import { emit, emit_constant, emit_index, refuse } from "./output.lsh"
+import { emit, emit_constant, emit_index, encode_text, refuse } from "./output.lsh"
 import { emit_function, emit_literal, known_global } from "./unit.lsh"
 import { compile_effects, compile_number, compile_test, get_scalar, new_local, set_scalar } from "./expression.lsh"
 import { split_chain, split_words } from "./words.lsh"
@@ -41,6 +41,7 @@ function read_fixed_text(name: string, word: string): boolean {
     refuse "$name takes one quoted text"
   fi
   [[ -n "$fixedText" ]] || refuse "$name takes text that is not empty"
+  encode_text "$fixedText"
   return 0
 }
 
@@ -87,11 +88,10 @@ function emit_text_test(text: string): boolean {
   fi
   get_scalar cursor
   emit '\x42\x00\x59'
-  get_scalar cursor
   emit_constant "${#text}"
-  emit '\x7c'
   get_scalar lineLimit
-  emit '\x57\x71\x04\x7f'
+  get_scalar cursor
+  emit '\x7d\x57\x71\x04\x7f'
   get_scalar lineStart
   get_scalar cursor
   emit '\x7c'
@@ -239,6 +239,7 @@ function compile_command(text: string, use: string): boolean {
       emit_function put_text_bytes 2
       ;;
     save_state)
+      expect_words 0
       emit_state save
       [[ "$use" != test ]] || emit '\x41\x01'
       return 0
@@ -312,6 +313,7 @@ function compile_echo(text: string): boolean {
   local value: string = ""
   [[ "$text" =~ ^\"(.*)\"$ ]] || refuse "echo takes one double-quoted text"
   rest="${BASH_REMATCH[1]}"
+  [[ "$rest" == -[neE]* ]] && refuse "echo text looks like an option"
   while [[ "$rest" == *"\$"* ]]; do
     before="${rest%%"\$"*}"
     echo_text "$before"
@@ -340,6 +342,7 @@ function compile_echo(text: string): boolean {
 
 function compile_local(name: string, value: string): boolean {
   known_global "$name" && refuse "local $name hides a global"
+  (( blockDepth == 0 )) || refuse "local $name in a branch or a loop"
   [[ -z "${localIndex[$name]:-}" ]] || refuse "repeated local $name"
   compile_argument "$value"
   localIndex["$name"]="$localCount"

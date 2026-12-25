@@ -323,6 +323,7 @@ function boolean_result(truth: number): boolean {
 }
 
 function binary_natural(operation: number, left: number, right: number): boolean {
+  local exponent: number = 0
   if (( operation == knownNatEqual )); then
     boolean_result "$((left == right))"
     return 0
@@ -350,7 +351,7 @@ function binary_natural(operation: number, left: number, right: number): boolean
     if (( operation == knownNatPower )); then
       natural_power "$left" "$result"
     else
-      local exponent: number = "$result"
+      (( exponent = result ))
       small_natural 2
       natural_power "$result" "$exponent"
       if (( operation == knownNatShiftLeft )); then
@@ -1194,6 +1195,7 @@ function unfold_cheap(term: number): boolean {
 }
 
 function delta_step(left: number, right: number): boolean {
+  local head: number = 0
   local leftName: number = 0
   local rightName: number = 0
   if unfoldable "$left"; then
@@ -1224,7 +1226,7 @@ function delta_step(left: number, right: number): boolean {
     if (( difference == 3 && leftName == rightName && constantHeight[leftName] > 1 && constantHeight[leftName] < abbreviationHeight && (nodeTag[left] & 15) == tagApply && (nodeTag[right] & 15) == tagApply )); then
       if ! failed_before "$left" "$right"; then
         head_of "$left"
-        local head: number = "$result"
+        (( head = result ))
         head_of "$right"
         if equal_level_lists "$((nodeRight[head]))" "$((nodeRight[result]))"; then
           if same_spine_length "$left" "$right"; then

@@ -17,6 +17,7 @@ export function known_global(name: string): boolean {
 
 export function declare_constant(name: string, value: string): boolean {
   known_global "$name" && refuse "repeated global $name"
+  [[ "$value" =~ ^-?0[0-9] ]] && refuse "octal number $name"
   bounded_literal "${value#-}" || refuse "wide constant $name"
   constantText["$name"]="$value"
   return 0
@@ -31,12 +32,11 @@ export function bounded_literal(digits: string): boolean {
 
 export function declare_scalar(word: string): boolean {
   local name: string = "${word%%=*}"
-  local value: string = "0"
-  [[ "$word" =~ ^[A-Za-z_][A-Za-z0-9_]*(=-?[0-9]+)?$ ]] || refuse "scalar declaration $word"
-  if [[ "$word" == *=* ]]; then
-    value="${word#*=}"
-  fi
+  local value: string = "${word#*=}"
+  [[ "$word" =~ ^[A-Za-z_][A-Za-z0-9_]*=-?[0-9]+$ ]] || refuse "scalar declaration $word"
   known_global "$name" && refuse "repeated global $name"
+  [[ "$value" =~ ^-?0[0-9] ]] && refuse "octal number $name"
+  bounded_literal "${value#-}" || refuse "wide variable $name"
   globalIndex["$name"]="${#globalNames[@]}"
   globalValue["$name"]="$value"
   globalNames+=("$name")
@@ -47,6 +47,10 @@ export function declare_array(name: string): boolean {
   [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || refuse "array declaration $name"
   known_global "$name" && refuse "repeated global $name"
   [[ -n "${arrayWidth[$name]:-}" ]] || refuse "array $name has no row in storage.txt"
+  width_shift "$name"
+  local size: number = "$(( ${arrayBits[$name]} + shiftBits ))"
+  (( size <= 32 )) || refuse "array $name is larger than one memory"
+  [[ "${arrayClass[$name]}" == copied ]] && (( size > 31 )) && refuse "copied array $name is larger than half a memory"
   arrayDeclared["$name"]=1
   arrayOrder+=("$name")
   return 0
@@ -60,10 +64,10 @@ export function read_storage(path: string): boolean {
   local class: string = ""
   sourcePath="$path"
   sourceLine=0
-  while IFS= read -r line; do
+  while IFS= read -r line || [[ -n "$line" ]]; do
     (( sourceLine += 1 ))
     [[ -n "$line" ]] || continue
-    [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)\ (u8|u16|u32|i64)\ ([0-9]+)(\ (scratch|frozen|result|copied|host|window|region\ [a-z]+))?$ ]] || refuse "invalid storage row"
+    [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)\ (u8|u16|u32|i64)\ ([0-9]|[1-9][0-9])(\ (scratch|frozen|result|copied|host|window|region\ [a-z]+))?$ ]] || refuse "invalid storage row"
     name="${BASH_REMATCH[1]}"
     width="${BASH_REMATCH[2]}"
     bits="${BASH_REMATCH[3]}"
@@ -82,7 +86,8 @@ function add_literal(text: string): boolean {
   literalStart["$text"]="$literalLength"
   literalCode+="${encoded: -${#text} * 4}"
   (( literalLength += ${#text} ))
-  (( literalLength <= 65536 )) || refuse "too much fixed text"
+  [[ "${arrayWidth[literalBytes]:-}" == u8 ]] || refuse "literalBytes must have the width u8"
+  (( literalLength <= 1 << ${arrayBits[literalBytes]} )) || refuse "too much fixed text"
   return 0
 }
 
@@ -150,7 +155,7 @@ function place_class(sharing: number): boolean {
   local size: number = 0
   local name: string = ""
   local found: number = 0
-  for (( size = 40; size >= 0; size-- )); do
+  for (( size = 32; size >= 0; size-- )); do
     for name in "${arrayOrder[@]}"; do
       width_shift "$name"
       (( ${arrayBits[$name]} + shiftBits == size )) || continue
@@ -158,7 +163,6 @@ function place_class(sharing: number): boolean {
       (( found = 0 ))
       in_shared_memory "$name" && (( found = 1 ))
       (( found == sharing )) || continue
-      (( size <= 32 )) || refuse "array $name is larger than one memory"
       place_array "$name" "$sharing"
     done
   done
@@ -185,6 +189,7 @@ function place_images(): boolean {
 
 function place_host(): boolean {
   local name: string = ""
+  local pages: number = 0
   memoryPages+=(0)
   memoryShared+=(0)
   for name in "${arrayOrder[@]}"; do
@@ -192,7 +197,10 @@ function place_host(): boolean {
     width_shift "$name"
     arrayMemory["$name"]="$sharedMemories"
     arrayOffset["$name"]=0
-    (( memoryPages[sharedMemories] = ((1 << (${arrayBits[$name]} + shiftBits)) + 65535) >> 16 ))
+    (( pages = ((1 << (${arrayBits[$name]} + shiftBits)) + 65535) >> 16 ))
+    if (( pages > memoryPages[sharedMemories] )); then
+      (( memoryPages[sharedMemories] = pages ))
+    fi
   done
   return 0
 }

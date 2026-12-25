@@ -43,6 +43,20 @@ REFUSED = {
     "text after the body": "  return 0\n  fi\n  return 0\n",
     "joined text parts": "  at_text \"foo\"bar\n  return 0\n",
     "two quoted texts": "  expect_text \"a\"\"b\"\n  return 0\n",
+    "text that is not ASCII": "  at_text \"\u00e9\"\n  return 0\n",
+    "local in a branch": "  if (( fuel == 1 )); then\n    local first: number = 1\n  fi\n  return 0\n",
+    "local in a loop": "  while (( fuel == 1 )); do\n    local first: number = 1\n  done\n  return 0\n",
+    "local after an operator": "  (( fuel == 1 )) && local first: number = 1\n  return 0\n",
+    "arguments of save_state": "  save_state 1\n  return 0\n",
+    "empty branch": "  if (( fuel == 1 )); then\n  fi\n  return 0\n",
+    "empty else": "  if (( fuel == 1 )); then\n    (( fuel = 1 ))\n  else\n  fi\n  return 0\n",
+    "empty loop": "  while (( fuel == 1 )); do\n  done\n  return 0\n",
+    "two semicolons": "  (( fuel = 1 ));; (( fuel = 2 ))\n  return 0\n",
+    "semicolon after then": "  if (( fuel == 1 )); then; (( fuel = 1 )); fi\n  return 0\n",
+    "semicolon after else": "  if (( fuel == 1 )); then\n    (( fuel = 1 ))\n  else; (( fuel = 2 )); fi\n  return 0\n",
+    "semicolon after do": "  while (( fuel == 1 )); do; (( fuel = 2 )); done\n  return 0\n",
+    "option of echo": "  echo \"-n\"\n  return 0\n",
+    "leading semicolon": "  ; return 0\n",
     "case statement": "  case 1 in\n  esac\n  return 0\n",
 }
 
@@ -50,13 +64,26 @@ REFUSED = {
 TOP_LEVEL = {
     "constant with the name of a variable": "const fuel: number = 1\n",
     "constant with the name of an array": "const nodeBound: number = 1\n",
+    "octal constant": "const octalConstant: number = 010\n",
+    "octal variable": "declare -gi octalVariable=08\n",
+    "variable without a value": "declare -gi emptyVariable\n",
+    "declaration without a name": "declare -gi \n",
+    "comma after the last parameter": "function sample(first: number, ): boolean {\n  return 0\n}\n",
+    "function with the name of a command": "function save_state(): boolean {\n  return 0\n}\n",
+    "wide variable": "declare -gi wideVariable=9223372036854775808\n",
+    "array larger than a memory": "declare -ga largeArray\n",
+    "copied array larger than half a memory": "declare -ga largeCopy\n",
     "wide constant": "const wideConstant: number = 9223372036854775808\n",
 }
 STORAGE = {
     "repeated storage row": "nodeBound u8 29\n",
     "unknown storage option": "work i64 24 share\n",
     "unknown storage width": "work u7 24\n",
+    "last storage row without a line end": "work u7 24",
 }
+
+
+LARGE_ROWS = {"largeArray": "largeArray u8 41 frozen\n", "largeCopy": "largeCopy u32 30 copied\n"}
 
 
 def write_kernel(folder, body, sample=""):
@@ -145,7 +172,7 @@ def refused_programs():
     for label, text in REFUSED.items():
         yield label, "function sample(): boolean {\n" + text + "}\n", ""
     for label, text in TOP_LEVEL.items():
-        yield label, text, ""
+        yield label, text, "".join(row for name, row in LARGE_ROWS.items() if name in text)
     for label, row in STORAGE.items():
         yield label, "", row
 
@@ -183,6 +210,31 @@ def check_fault(case):
     return [] if built.returncode == 0 and not built.stderr and done.returncode == 2 and message in done.stderr else [f"fault {label}: status {done.returncode}: {built.stderr}{done.stderr}"]
 
 
+def check_edges():
+    """Check the limit of a text test, a second host array, and a failed write."""
+    body = """function main(): boolean {
+  (( cursor = 9223372036854775807, lineStart = 131073, hostBytes[131072] = 97 ))
+  if at_text "a"; then
+    echo "wrong text"
+  fi
+  (( hostBytes[1000000] = 5 ))
+  echo "last $((hostBytes[1000000]))"
+  return 0
+}
+"""
+    with tempfile.TemporaryDirectory() as folder:
+        folder = pathlib.Path(folder)
+        write_kernel(folder, body, "declare -ga smallHost\n")
+        with (folder / "storage.txt").open("a") as storage:
+            storage.write("smallHost u8 16 host\n")
+        (folder / "input").write_text("x\n")
+        built = compile_kernel(folder, folder / "edges.wasm")
+        done = run_kernel(folder / "edges.wasm", folder / "input")
+        unwritten = compile_kernel(folder, folder / "missing" / "edges.wasm")
+    failures = [] if (built.returncode, done.returncode, done.stdout) == (0, 0, "last 5\n") else [f"edges: status {done.returncode}: {built.stderr}{done.stdout}{done.stderr}"]
+    return failures + ([] if unwritten.returncode else ["edges: a failed write gives the status 0"])
+
+
 def check_arithmetic(case):
     seed, count = case
     failures = []
@@ -216,6 +268,7 @@ def main():
         results = [pool.submit(check_arithmetic, case) for case in parts]
         results += [pool.submit(check_refused, case) for case in refused]
         results += [pool.submit(check_fault, case) for case in faults]
+        results.append(pool.submit(check_edges))
         failures = [failure for result in results for failure in result.result()]
     for failure in failures:
         print(f"FAIL {failure}")

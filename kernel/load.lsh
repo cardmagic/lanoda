@@ -2,7 +2,7 @@
 const textMask: number = 1048575
 
 declare -gi lineNumber=0 lineLength=0 cursor=0 declarationCount=0 comparing=0 comparedCount=0 targetCount=0 absentCount=0
-declare -gi groupAll=0 exportNameCount=1 exportLevelCount=1 exportNodeCount=0 nameCount=1 textCount=1 textEnd=0 listCount=1 ruleCount=1
+declare -gi groupAll=0 groupConstructors=0 exportNameCount=1 exportLevelCount=1 exportNodeCount=0 nameCount=1 textCount=1 textEnd=0 listCount=1 ruleCount=1
 declare -ga lineBytes exportName exportLevel exportNode nameParent nameText nameNumeric pairName textNext textHead
 declare -ga declarationKind declName declarationLine declarationStart declarationTypes declarationConstructors declarationRecursors
 
@@ -761,6 +761,7 @@ function load_theorem(): boolean {
 }
 
 function read_height(): boolean {
+  local height: number = 0
   if at_text '"abbrev"'; then
     (( result = abbreviationHeight ))
   elif at_text '"opaque"'; then
@@ -768,7 +769,7 @@ function read_height(): boolean {
   else
     expect_text '{"regular":'
     read_number
-    local height: number = "$((result + 2))"
+    (( height = result + 2 ))
     expect_text '}'
     (( result = height ))
   fi
@@ -923,6 +924,7 @@ function load_constructor(): boolean {
     agree "$((constructorIndex[name]))" "$index"
     agree "$((constructorFields[name]))" "$fields"
     agree "$((constructorParameters[name]))" "$parameters"
+    push "$name"
     return 0
   fi
   (( constructorInductive[name] = family, constructorIndex[name] = index, constructorFields[name] = fields, constructorParameters[name] = parameters, declarationConstructors[declarationCount] += 1 ))
@@ -946,7 +948,12 @@ function read_rules(start: number): boolean {
   local name: number = 0
   local fields: number = 0
   expect_text '['
-  while at_text '{"ctor":'; do
+  if at_text ']'; then
+    (( result = 0 ))
+    return 0
+  fi
+  while (( count == 0 )) || at_text ','; do
+    expect_text '{"ctor":'
     map_constant_name
     (( name = result ))
     expect_text ',"nfields":'
@@ -957,7 +964,6 @@ function read_rules(start: number): boolean {
     store_rule "$((start + count))" "$name" "$fields" "$result"
     (( count += 1 ))
     expect_text '}'
-    at_text ',' || break
   done
   expect_text ']'
   (( result = count ))
@@ -1112,8 +1118,11 @@ function load_family(): boolean {
 function compare_group(base: number, types: number, recursors: number): boolean {
   local job: number = "$((constantJob[stack[base]]))"
   local index: number = 0
-  (( declarationTypes[job] == types && declarationRecursors[job] == recursors )) || reject "challenge inductive group differs"
-  for (( index = 0; index < types + recursors; index++ )); do
+  (( declarationTypes[job] == types && declarationRecursors[job] == recursors && declarationConstructors[job] == groupConstructors )) || reject "challenge inductive group differs"
+  for (( index = 0; index < types; index++ )); do
+    (( constructorList[declarationStart[job] + index] == stack[base + recursors + index] )) || reject "challenge inductive group differs"
+  done
+  for (( index = 0 - groupConstructors; index < types + recursors; index++ )); do
     (( constantJob[stack[base + index]] == job )) || reject "challenge inductive group differs"
   done
   return 0
@@ -1135,6 +1144,7 @@ function load_inductive(): boolean {
     done
     expect_text ']'
   fi
+  (( groupConstructors = stackTop - base, base = stackTop ))
   expect_text ',"recs":['
   if ! at_text ']'; then
     load_recursor 0
@@ -1159,7 +1169,7 @@ function load_inductive(): boolean {
   (( members == groupAll )) || reject "inductive group list mismatch"
   if (( comparing == 1 )); then
     compare_group "$base" "$types" "$recursors"
-    (( stackTop = base ))
+    (( stackTop = base - groupConstructors ))
     return 0
   fi
   (( declarationStart[declarationCount] = listCount, declarationTypes[declarationCount] = types, declarationRecursors[declarationCount] = recursors ))
@@ -1213,11 +1223,14 @@ function load_record(): boolean {
 function load_export(): boolean {
   (( lineNumber = 0, exportNameCount = 1, exportLevelCount = 1, exportNodeCount = 0, exportLevel[0] = zeroLevel, loading = 1 ))
   next_line || reject "empty export"
-  expect_text '{"meta":{"exporter":{"name":"lean4export","version":"'
-  while (( cursor < lineLength && lineBytes[cursor] != 34 )); do
-    (( cursor += 1 ))
-  done
-  expect_text '"},"format":{"version":"3.1.0"},"lean":{'
+  expect_text '{"meta":{"exporter":{"name":"lean4export","version":'
+  read_text
+  expect_text '},"format":{"version":"3.1.0"},"lean":{"githash":'
+  read_text
+  expect_text ',"version":'
+  read_text
+  expect_text '}}}'
+  finish_line
   while next_line; do
     load_record
   done

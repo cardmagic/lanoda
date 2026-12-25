@@ -11,7 +11,7 @@ export function build_kernel(folder: string, output: string): boolean {
   for name in "${kernelModules[@]}"; do
     paths+=("$folder/$name.lsh")
   done
-  compile_program "$folder/storage.txt" "$output" "${paths[@]}"
+  compile_program "$folder/storage.txt" "$output" "${paths[@]}" || return 1
   return 0
 }
 
@@ -45,10 +45,9 @@ export function prepare_kernel(): boolean {
   local folder: string = ""
   find_kernel "$cache" "$text" && return 0
   mkdir -p "$cache" || return 1
-  folder="$(mktemp -d "$cache/build.XXXXXX")" || return 1
-  build_kernel "$root/kernel" "$folder/kernel.wasm"
+  folder="$(mktemp -d "$cache/kernel.XXXXXX")" || return 1
+  build_kernel "$root/kernel" "$folder/kernel.wasm" || return 1
   printf '%s\n' "$text" > "$folder/source.txt" || return 1
-  mv "$folder" "$cache/kernel.${folder##*.}" || return 1
-  kernelProgram="$cache/kernel.${folder##*.}/kernel.wasm"
+  kernelProgram="$folder/kernel.wasm"
   return 0
 }

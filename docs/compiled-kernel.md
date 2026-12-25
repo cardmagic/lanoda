@@ -100,8 +100,10 @@ Literals use native arithmetic only after the kernel checks a certificate.
 | Operation | Certificate |
 |---|---|
 | `add`, `sub`, `mul`, `pow`, `beq`, `ble` | Recursion equations, by conversion |
-| `shiftLeft`, `shiftRight` | Recursion equations, by conversion |
-| `div`, `mod` | `Nat.mod_lt`, `Nat.mod_add_div`, `Nat.div_zero` |
+| `shiftLeft` | Recursion equations, by conversion |
+| `mod` | `Nat.mod_lt`, `Nat.mod_add_div` |
+| `div` | The `mod` certificate and `Nat.div_zero` |
+| `shiftRight` | Recursion equations, by conversion, and the `div` certificate |
 | `gcd` | `Nat.gcd_zero_left`, `Nat.gcd_rec` and the `mod` certificate |
 
 The kernel builds each theorem statement and compares it by conversion. The
@@ -190,6 +192,13 @@ a proof of False. It found valid Lean exports that the kernel refused, an
 incomplete comparison of damaged challenges, and weak tests. The kernel now
 agrees with Lean on the exports in `fixtures/KernelFamilies.lean`.
 
+A fourth review, of the WebAssembly version, found no proof of False. It found
+that a challenge passed with a constructor in the wrong group or with another
+order of the types in a group. The parser also accepted a comma after the last
+recursor rule and wrong text at the end of the first line. The kernel now
+refuses all four. The compiler also refuses
+more text outside its subset, for example a `local` in a branch.
+
 ## Limits
 
 - The kernel refuses unsafe and partial declarations.
@@ -203,9 +212,14 @@ agrees with Lean on the exports in `fixtures/KernelFamilies.lean`.
 - The kernel joins nested families that are equal by conversion, for example
   `List T` and `List (id T)`. Lean keeps them separate, so the kernel refuses
   such an export.
-- A primitive name with a JSON escape, for example `N\u0061t`, is not reserved.
-  The kernel does not use it as a primitive.
+- If the first record of a primitive name has a JSON escape, for example
+  `N\u0061t`, the name is not reserved. The kernel then does not use it as a
+  primitive. `lean4export` does not write such an escape.
+- The kernel reads the input two times, first for the digest and then for the
+  check. Do not change the file during a run.
+- The cache is as trusted as the source. A person who can change the compiled
+  module in the cache can change the verdict.
 - Fuel does not limit all work. Some invalid inputs can run for minutes.
-- Native `div`, `mod` and `gcd` start after their theorems in the export.
+- Native `div`, `mod`, `shiftRight` and `gcd` start after their theorems in the export.
 - `land`, `lor`, `xor` and `log2` have no native arithmetic. They reduce by
   their definitions.

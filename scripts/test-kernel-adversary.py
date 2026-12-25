@@ -407,7 +407,7 @@ def check_declarations(suite):
         ("surrogate", '{"in":2,"str":{"pre":0,"str":"\\uD800\\', "invalid surrogate"),
     ):
         suite.expect(f"truncated {label}", "\n".join([META, '{"in":1,"str":{"pre":0,"str":"a"}}', '{"ie":0,"sort":0}', record]), message)
-    suite.expect("truncated header", META[:57], "export record is not canonical")
+    suite.expect("truncated header", META[:57], "unterminated text")
     suite.expect("spaces in a record", valid.replace('"thm":{', '"thm": {'), "unsupported record")
     suite.expect("carriage return", valid.replace("\n", "\r\n"), "")
     suite.expect("invalid text encoding", valid.encode().replace(b"identity", b"identit\xff"), "invalid text encoding")
@@ -615,7 +615,49 @@ def check_challenges(suite):
     group = json.loads(lines[position])
     group["inductive"]["ctors"].pop()
     lines[position] = dump(group)
-    suite.expect("challenge without a constructor type", source, "challenge uses a constant that it does not declare", ["\n".join(lines) + "\n"])
+    suite.expect("challenge without a constructor type", source, "challenge inductive group differs", ["\n".join(lines) + "\n"])
+
+
+def move_constructor(source):
+    lines = source.splitlines()
+    first, second = (index for index, line in enumerate(lines) if line.startswith('{"inductive"'))
+    groups = {index: json.loads(lines[index]) for index in (first, second)}
+    groups[second]["inductive"]["ctors"].append(groups[first]["inductive"]["ctors"].pop())
+    for index, group in groups.items():
+        lines[index] = dump(group)
+    return "\n".join(lines) + "\n"
+
+
+def reverse_group(body):
+    body["types"].reverse()
+    for entry in body["types"] + body["recs"]:
+        entry["all"].reverse()
+
+
+def change_mutual(source):
+    lines = source.splitlines()
+    position = next(index for index, line in enumerate(lines) if line.startswith('{"inductive"') and len(json.loads(line)["inductive"]["types"]) > 1)
+    group = json.loads(lines[position])
+    reverse_group(group["inductive"])
+    lines[position] = dump(group)
+    return "\n".join(lines) + "\n"
+
+
+def check_records(suite):
+    source = (ROOT / "fixtures/family-two-proofs.ndjson").read_text(encoding="utf-8")
+    suite.expect("genuine header and rules", source)
+    suite.expect("comma after the last rule", source.replace('}],"type"', '},],"type"', 1), "export record is not canonical")
+    suite.expect("challenge with a moved constructor", source, "challenge inductive group differs", [move_constructor(source)])
+    mutual = (ROOT / "fixtures/family-nested-mutual-odd.ndjson").read_text(encoding="utf-8")
+    suite.expect("challenge with another type order", mutual, "challenge inductive group differs", [change_mutual(mutual)])
+    header, rest = source.split("\n", 1)
+    for label, changed in {
+        "header without an end": header[:-2],
+        "header with more text": header + " ",
+        "header with another field": header.replace('"lean":{', '"lean":{"other":1,'),
+        "header with a control character": header.replace('"version":"3.1.0"},"format"', '"version":"3.1\t"},"format"'),
+    }.items():
+        suite.expect(label, f"{changed}\n{rest}", "(line 1, ")
 
 
 def family_export(fixture, family, change):
@@ -735,6 +777,7 @@ def main():
     check_axioms(suite)
     check_heights(suite)
     check_challenges(suite)
+    check_records(suite)
     check_group_scopes(suite)
     check_families(suite)
     check_nested_levels(suite)

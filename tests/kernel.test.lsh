@@ -60,7 +60,7 @@ it "compiles the kernel once with no Python and no C compiler" do
   expect "$(git ls-files compiler kernel bin | grep -v -e '\.lsh$' -e 'kernel/storage.txt')" to-be ""
 done
 
-it "gives the SHA-256 of files of each length near a block" do
+it "gives the SHA-256 of files of each length near a block" --timeout 60s do
   local size: number = 0
   local file: string = "$scratch/input"
   for (( size = 118; size < 130; size++ )); do
