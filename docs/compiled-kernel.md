@@ -16,7 +16,7 @@ machine code. You need no Python, no C compiler and no Lean.
 bin/lanoda-kernel.lsh --workers 8 --fuel 20000000 SOLUTION.ndjson CHALLENGE.ndjson
 ```
 
-Use a Lucash version that has `std:wasm`. The first start compiles the kernel
+Use Lucash 0.10.0 or newer, because the kernel needs `std:wasm`. The first start compiles the kernel
 in about 10 seconds. The result stays in `~/.cache/lanoda`, or in the folder
 that `LANODA_CACHE` names, with a copy of the source. A later start uses it
 only if each source file and the Lucash version are the same. You can delete

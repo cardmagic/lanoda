@@ -217,7 +217,8 @@ lv sync
 lucash scripts/self-check.lsh
 ```
 
-CI runs the same self-check on Linux and macOS with Lucash 0.6.0 and Z3 4.15.4.
+The self-check needs Lucash 0.10.0 or newer, because it also tests the compiled
+kernel. CI runs it on Linux and macOS with Lucash 0.10.0 and Z3 4.15.4.
 It runs `lsc --level strong --verify` on every source and test file, then
 executes the suite with `lvx lest tests`. For a focused run use
 `lucash tests/tc.test.lsh`.

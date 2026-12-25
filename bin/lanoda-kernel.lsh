@@ -1,5 +1,6 @@
 #!/usr/bin/env lucash
 # typed: strong
+needs lucash ">=0.10.0"
 import { prepare_kernel } from "../compiler/build.lsh"
 import { wasm-run } from "std:wasm"
 var kernelProgram: string = ""

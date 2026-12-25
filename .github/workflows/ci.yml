@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Lucash release tag (v0.6.0 or newer)
+        description: Lucash release tag (v0.10.0 or newer)
         type: string
-        default: v0.6.0
+        default: v0.10.0
 permissions:
   contents: read
 jobs:
@@ -28,7 +28,7 @@ jobs:
             sha256: 8bb3439772cafd75240d61abf255e89122850bab93563d1283b048359ab4e88f
     runs-on: ${{ matrix.os }}
     env:
-      VERSION: ${{ inputs.version || 'v0.6.0' }}
+      VERSION: ${{ inputs.version || 'v0.10.0' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -81,20 +81,29 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           native="$RUNNER_TEMP/native-080"
-          mkdir "$native"
+          baseline="$RUNNER_TEMP/baseline-060"
+          mkdir "$native" "$baseline"
           archive="lucash-$TARGET.tar.gz"
           case "$TARGET" in
-            x86_64-unknown-linux-gnu) hash=cd224f538d387dc879f7bb1b88335327db73b8104070ee21ffff99f7964492b3 ;;
-            aarch64-apple-darwin) hash=e209eec888bfa58309698ad71871fb907364d9329182a716dbf1e07eeae725c1 ;;
+            x86_64-unknown-linux-gnu) hash=cd224f538d387dc879f7bb1b88335327db73b8104070ee21ffff99f7964492b3
+              baseline_hash=90ed3fb00f5775964bc7d40fda0c4f4ce7ab829cfec33025f5c8fba3f1056a0f ;;
+            aarch64-apple-darwin) hash=e209eec888bfa58309698ad71871fb907364d9329182a716dbf1e07eeae725c1
+              baseline_hash=1b9b4430c61cafc8e405e5f42d3b50e29f5924cf6a40c64300c8a7d8270e7e56 ;;
             *) exit 1 ;;
           esac
           gh release download v0.8.0 --repo lucash-org/lucash -p "$archive" --dir "$native"
           printf '%s  %s\n' "$hash" "$native/$archive" | shasum -a 256 -c -
           tar -xzf "$native/$archive" -C "$native"
+          gh release download v0.6.0 --repo lucash-org/lucash -p "$archive" --dir "$baseline"
+          printf '%s  %s\n' "$baseline_hash" "$baseline/$archive" | shasum -a 256 -c -
+          tar -xzf "$baseline/$archive" -C "$baseline"
           "$native/lucash" --version
-          args=()
-          if [[ "$VERSION" == v0.6.0 ]]; then args=(--baseline-lucash "$RUNNER_TEMP/tools/lucash"); fi
-          python3 scripts/test-native-parity.py --lucash "$native/lucash" "${args[@]}"
+          "$baseline/lucash" --version
+          python3 scripts/test-native-parity.py --lucash "$native/lucash" --baseline-lucash "$baseline/lucash"
+      - name: Test the compiler of the kernel
+        run: python3 scripts/test-compile-kernel.py --jobs 4
+      - name: Test the compiled kernel with invalid exports
+        run: python3 scripts/test-kernel-adversary.py --kernel bin/lanoda-kernel.lsh --levels 300 --naturals 100
       - name: Test optional packed arena experiment
         if: runner.os == 'Linux'
         run: |
