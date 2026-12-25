@@ -7,17 +7,27 @@ and complete implementation of the Lean 4 typing rules for safe declarations.
 ## How it works
 
 The proof rules are strongly typed Lucash source in `kernel/*.lsh`. The source
-uses a small numeric subset of the language. `scripts/compile-kernel.py`
-translates that subset to C and refuses all other text. The same source also
-runs in the Lucash interpreter without the compiler.
+uses a small numeric subset of the language. The compiler in `compiler/*.lsh`
+translates that subset to WebAssembly and refuses all other text. The compiler
+is also strongly typed Lucash. `std:wasm` of Lucash then runs the module as
+machine code. You need no Python, no C compiler and no Lean.
 
 ```sh
-python3 scripts/compile-kernel.py --output lanoda-kernel
-./lanoda-kernel --workers 8 --fuel 20000000 SOLUTION.ndjson CHALLENGE.ndjson
-scripts/interpret-kernel.sh fixtures/hidden-index.ndjson
+bin/lanoda-kernel.lsh --workers 8 --fuel 20000000 SOLUTION.ndjson CHALLENGE.ndjson
 ```
 
-The interpreter is useful for small exports only.
+Use a Lucash version that has `std:wasm`. The first start compiles the kernel
+in about 10 seconds. The result stays in `~/.cache/lanoda`, or in the folder
+that `LANODA_CACHE` names, with a copy of the source. A later start uses it
+only if each source file and the Lucash version are the same. You can delete
+the cache at any time.
+
+The same source also runs in the Lucash interpreter without the compiler. The
+interpreter is useful for small exports only:
+
+```sh
+scripts/interpret-kernel.sh fixtures/hidden-index.ndjson
+```
 
 | File | Content |
 |---|---|
@@ -29,6 +39,33 @@ The interpreter is useful for small exports only.
 | `kernel/certificate.lsh` | Certificates for native arithmetic |
 | `kernel/load.lsh` | Strict parser for canonical NDJSON 3.1.0 |
 | `kernel/verify.lsh` | Declaration order, workers, final account |
+| `kernel/machine.lsh` | Input lines, output, faults, start of a worker |
+| `kernel/digest.lsh` | SHA-256 of the input |
+| `kernel/storage.txt` | Width, capacity and class of each table |
+| `compiler/*.lsh` | Compiler from the numeric subset to WebAssembly |
+
+## Memory and workers
+
+Each table has a fixed capacity. Each load and each store checks the index, and
+each store checks the width of the value. A failed check stops the run with
+status 2.
+
+Workers are threads. They share the loaded export, and each worker has its own
+caches. The class of a table in `kernel/storage.txt` says who can store to it:
+
+| Class | Rule |
+|---|---|
+| `frozen` | Only the loader stores. A store by a worker is a fault. |
+| `region` | The loader fills the start. Each worker stores only to its own part of the rest. All other stores are faults. |
+| `result` | Each worker stores the result of its own declaration. |
+| `copied` | Each worker starts with a copy of the loaded table. |
+| none | Private to a worker and empty at its start. A store before the workers start is a fault. |
+| `scratch` | Private to a worker. The loader also uses its own instance for temporary values. |
+
+More workers thus give a smaller region to each worker. A full region is a
+fault, not an acceptance. A worker gets new private memory after 8 million
+cached results, so its caches do not grow without a limit. This and the order
+of the work can change the fuel that a declaration uses.
 
 ## Rules for acceptance
 
@@ -83,9 +120,9 @@ The kernel accepted the complete pinned export on 24 December 2026.
 | Compact solution | 5,172,274,528 | `ab7b4223b9bd748a1aa68bdb63afb6d6264121fc834aadba7ba3d3796c32115b` |
 | Challenge | 354,827,875 | `20eb99a04b40f6afe1b44931e7ee82b15208542517dc588ace9634acffc41694` |
 
-The run used `--workers 8 --fuel 20000000` on an Apple M2 Ultra with 64 GB of
-RAM. Three complete runs took 53 to 138 seconds. The largest process used 8.0 GB,
-and the sampled sum for all processes was 30 GB. The output was:
+The runs used `--workers 8 --fuel 20000000` on an Apple M2 Ultra with 64 GB of
+RAM. Two complete runs took 135 and 142 seconds and used at most 12.4 GB. The
+earlier C translation took 53 to 138 seconds. The output was:
 
 ```text
 riemannHypothesis: challenge statement is identical (type node 93307692)
@@ -111,9 +148,10 @@ is not a review of the mathematics or of the Mathlib definitions.
 
 A result of the compiled kernel depends on these parts:
 
-- the rules in `kernel/*.lsh`;
-- `scripts/compile-kernel.py`, `kernel/storage.txt` and `scripts/kernel-runtime.c`;
-- Python, clang, the operating system and the hardware.
+- the rules in `kernel/*.lsh` and `kernel/storage.txt`;
+- the compiler in `compiler/*.lsh`;
+- Lucash, which runs the compiler, and its WebAssembly engine, Wasmtime;
+- the operating system and the hardware.
 
 This is more than the trusted base of the interpreted checker. The tests below
 decrease the risk, but they are not a proof of correctness. Lean and other
@@ -128,6 +166,14 @@ checkers are test references only. They do not decide a verdict.
 | `scripts/test-kernel-mutations.py` | Changed Lean exports against an external checker |
 | `scripts/test-kernel-parity.py` | Compiled kernel against the interpreter |
 | `scripts/test-compile-kernel.py` | Compiler against the interpreter, refused text, faults |
+
+The test scripts use Python. The kernel does not.
+
+An earlier revision translated the same rules to C. With one worker and without
+new worker memory, both programs give identical output for each of the 147
+fixtures and for six exports of 351 MB to 1.3 GB. The output includes the fuel
+and the expression count of each declaration. The verdict, the messages and
+these counts were also identical for 3,000 random changes of the fixtures.
 
 An independent audit found two defects in an earlier local revision. Each one
 let an export prove False. `fixtures/unsound-*.ndjson` keeps those exports as
