@@ -42,6 +42,12 @@ jobs:
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           gh release download "$VERSION" --repo lucash-org/lucash -p "$archive.tar.gz" -p "$archive.sha256"
           shasum -a 256 --check "$archive.sha256"
+          attested() {
+            gh attestation verify "$archive.tar.gz" --repo lucash-org/lucash \
+              --signer-workflow lucash-org/lucash/.github/workflows/lucash-release.yml \
+              --source-ref "$1" --deny-self-hosted-runners
+          }
+          attested "refs/tags/$VERSION" || attested refs/heads/main
           mkdir tools
           tar -xzf "$archive.tar.gz" -C tools
           ln -sf lucash tools/lv

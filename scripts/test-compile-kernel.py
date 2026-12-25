@@ -262,7 +262,7 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--jobs", type=int, default=8)
     options = parser.parse_args()
-    parts = [(options.seed * 1000 + part, size) for part, size in enumerate([300] * (options.count // 300) or [options.count])]
+    parts = [(options.seed * 1000 + part, min(300, options.count - start)) for part, start in enumerate(range(0, options.count, 300))]
     refused, faults = list(refused_programs()), list(faulty_programs())
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
         results = [pool.submit(check_arithmetic, case) for case in parts]
