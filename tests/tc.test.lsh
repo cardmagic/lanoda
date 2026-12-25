@@ -125,3 +125,11 @@ done
 it "rejects an OfNat projection on an expression of the wrong type" do
   reject_edit audit-zeroEq 's/"idx":0,"struct":1,"typeName":23/"idx":0,"struct":43,"typeName":23/' "invalid structure projection"
 done
+
+it "gives the two verdicts that the home page shows" do
+  run -0 { lucash bin/lanoda.lsh fixtures/home-identity.ndjson }
+  expect "$output" to-be "Checked 1 theorem(s), 0 axiom assumption(s)"
+  run -1 { lucash bin/lanoda.lsh fixtures/home-damaged.ndjson }
+  expect "$stderr" to-be "lanoda: type mismatch at expression 6 (expected 4)"
+  expect "$output" to-be ""
+done

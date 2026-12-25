@@ -14,11 +14,14 @@ it "accepts genuine Lean exports" do
   expect "$output" to-contain "Verification is COMPLETE"
   run -0 { lanoda-kernel fixtures/family-mutualIdentity.ndjson }
   run -0 { lanoda-kernel fixtures/nested-nestedElimination.ndjson }
+  run -0 { lanoda-kernel fixtures/home-identity.ndjson }
 done
 
 it "rejects invalid Lean exports" do
   run -1 { lanoda-kernel fixtures/axiom.ndjson }
   expect "$stderr" to-contain "disallowed axiom"
+  run -1 { lanoda-kernel fixtures/home-damaged.ndjson }
+  expect "$stderr" to-contain "declaration type mismatch"
   run -1 { lanoda-kernel fixtures/proof-nestedRecheckWrongDomain.ndjson }
   expect "$stderr" to-contain "argument type mismatch"
   run -1 { lanoda-kernel fixtures/rec-nonemptyLargeElimination.ndjson }
