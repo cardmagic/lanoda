@@ -1,0 +1,8 @@
+#!/usr/bin/env lucash
+# typed: strong
+import { build_kernel } from "../compiler/build.lsh"
+if (( $# != 2 )); then
+  echo "Usage: compile-kernel.lsh KERNEL-FOLDER OUTPUT" >&2
+  exit 2
+fi
+build_kernel "$1" "$2"

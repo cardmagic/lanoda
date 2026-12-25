@@ -1467,17 +1467,6 @@ function equal(left: number, right: number): boolean {
 function release_caches(): boolean {
   local term: number = 0
   (( touchedTotal += cacheCount ))
-  if (( touchedTotal > touchedLimit )); then
-    inferChecked=()
-    inferPlain=()
-    reducedCore=()
-    reducedCheap=()
-    reducedFull=()
-    equalParent=()
-    cacheTouched=()
-    (( touchedTotal = 0, cacheCount = 0 ))
-    return 0
-  fi
   while (( cacheCount > 0 )); do
     (( cacheCount -= 1, term = cacheTouched[cacheCount] ))
     (( inferChecked[term] = 0, inferPlain[term] = 0, reducedCore[term] = 0, reducedCheap[term] = 0, reducedFull[term] = 0, equalParent[term] = 0 ))

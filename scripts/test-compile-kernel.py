@@ -5,6 +5,7 @@ Random arithmetic must give the same output from the compiled program and
 from the interpreter. Text outside the accepted subset must stop the compiler.
 """
 import argparse
+import concurrent.futures
 import pathlib
 import random
 import re
@@ -13,7 +14,7 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-MODULES = ("arena", "natural", "check", "inductive", "primitive", "certificate", "load", "verify")
+MODULES = ("arena", "natural", "check", "inductive", "primitive", "certificate", "load", "verify", "machine", "digest")
 BINARY = ("+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "==", "!=", "<", "<=", ">", ">=", "&&", "||")
 EDGES = (0, 1, 2, 3, 7, 30, 31, 62, 63, 255, 65535, 4294967295, 1073741823, 6364136223846793005, 9223372036854775807)
 
@@ -35,6 +36,11 @@ REFUSED = {
     "two chain operators": "  accelerated 1 || accelerated 2 || return 1\n  return 0\n",
     "wrong argument count": "  accelerated 1 2\n  return 0\n",
     "message with a variable": "  reject \"value $fuel\"\n",
+    "array clear": "  work=()\n  return 0\n",
+    "host call outside the machine module": "  host_finish 0\n  return 0\n",
+    "store to the input line": "  (( lineBytes[0] = 1 ))\n  return 0\n",
+    "break outside a loop": "  break\n  return 0\n",
+    "text after the body": "  return 0\n  fi\n  return 0\n",
     "joined text parts": "  at_text \"foo\"bar\n  return 0\n",
     "two quoted texts": "  expect_text \"a\"\"b\"\n  return 0\n",
     "case statement": "  case 1 in\n  esac\n  return 0\n",
@@ -53,17 +59,24 @@ STORAGE = {
 }
 
 
-def write_kernel(folder, body):
+def write_kernel(folder, body, sample=""):
     for name in MODULES:
         text = (ROOT / "kernel" / f"{name}.lsh").read_text()
         if name == "verify":
             text = text[:text.index("function main(): boolean {")] + body
+        if name == "arena":
+            first, rest = text.split("\n", 1)
+            text = f"{first}\n{sample}{rest}"
         (folder / f"{name}.lsh").write_text(text)
     (folder / "storage.txt").write_text((ROOT / "kernel/storage.txt").read_text())
 
 
-def compile_kernel(folder, output, *options):
-    return subprocess.run([sys.executable, str(ROOT / "scripts/compile-kernel.py"), "--kernel", str(folder), "--output", str(output), *options], capture_output=True, text=True)
+def compile_kernel(folder, output):
+    return subprocess.run(["lucash", str(ROOT / "scripts/compile-kernel.lsh"), str(folder), str(output)], capture_output=True, text=True)
+
+
+def run_kernel(program, path):
+    return subprocess.run(["lucash", str(ROOT / "scripts/run-kernel.lsh"), str(program), str(path)], capture_output=True, text=True, timeout=60)
 
 
 def expression(source, depth):
@@ -105,71 +118,108 @@ def interpret(body, folder):
     return subprocess.run(["lucash", str(path)], capture_output=True, text=True)
 
 
+FAULTS = {
+    "narrow value": ("(( nodeBound[1] = 65536 ))", "value 65536 does not fit in nodeBound"),
+    "negative value": ("(( nodeLeft[1] = -1 ))", "value -1 does not fit in nodeLeft"),
+    "index after the end": ("(( nodeBound[1 << 40] = 1 ))", "array index 1099511627776 is out of bounds for nodeBound"),
+    "first index after the end": ("(( nodeBound[1 << 29] = 1 ))", "array index 536870912 is out of bounds for nodeBound"),
+    "negative index": ("(( nodeBound[-1] = 1 ))", "array index -1 is out of bounds for nodeBound"),
+    "load after the end": ("(( result = nodeBound[1 << 29] ))", "array index 536870912 is out of bounds for nodeBound"),
+    "load after the line": ("(( result = lineBytes[0] ))", "array index 0 is out of bounds for lineBytes"),
+    "remainder by zero": ("(( result = 1 % workSize ))", "division by zero"),
+    "long shift": ("(( result = 1 << (64 + workSize) ))", "shift out of range"),
+    "negative shift": ("(( result = 1 >> (workSize - 1) ))", "shift out of range"),
+    "division by zero": ("(( result = 1 / workSize ))", "division by zero"),
+    "cache store before the workers": ("(( inferChecked[1] = 1 ))", "a store at the wrong time to inferChecked"),
+}
+WORKER_FAULTS = {
+    "narrow value in a worker": ("(( nodeBound[nodeCount] = 65536 ))", "value 65536 does not fit in nodeBound"),
+    "loaded table in a worker": ("(( constantType[1] = 1 ))", "a store at the wrong time to constantType"),
+    "loaded expression in a worker": ("(( nodeLeft[0] = 1 ))", "array index 0 is out of bounds for nodeLeft"),
+    "expression of another worker": ("(( nodeLeft[nodeLow + nodeSpan] = 1 ))", "is out of bounds for nodeLeft"),
+    "endless recursion": ("faulty_work", "the Wasm program stopped"),
+}
+
+
+def refused_programs():
+    for label, text in REFUSED.items():
+        yield label, "function sample(): boolean {\n" + text + "}\n", ""
+    for label, text in TOP_LEVEL.items():
+        yield label, text, ""
+    for label, row in STORAGE.items():
+        yield label, "", row
+
+
+def faulty_programs():
+    for label, (statement, message) in FAULTS.items():
+        yield label, f"function main(): boolean {{\n  {statement}\n  return 0\n}}\n", message
+    for label, (statement, message) in WORKER_FAULTS.items():
+        worker = f"function faulty_work(): boolean {{\n  next_job || return 0\n  {statement}\n  return 0\n}}\n\n"
+        if statement == "faulty_work":
+            worker = "function faulty_work(): boolean {\n  faulty_work\n  return 0\n}\n\n"
+        jobs = "  (( declarationCount = 1, firstDeclaration = 1, lastDeclaration = 1 ))\n"
+        yield label, f"{worker}function main(): boolean {{\n{jobs}  run_workers 1 faulty_work\n  return 0\n}}\n", message
+
+
+def check_refused(case):
+    label, sample, row = case
+    with tempfile.TemporaryDirectory() as folder:
+        folder = pathlib.Path(folder)
+        write_kernel(folder, "function main(): boolean {\n  return 0\n}\n", sample)
+        with (folder / "storage.txt").open("a") as storage:
+            storage.write(row)
+        built = compile_kernel(folder, folder / "refused.wasm")
+    return [] if built.returncode == 1 and str(folder) in built.stderr else [f"refused {label}: status {built.returncode}: {built.stderr[:300]}"]
+
+
+def check_fault(case):
+    label, body, message = case
+    with tempfile.TemporaryDirectory() as folder:
+        folder = pathlib.Path(folder)
+        write_kernel(folder, body)
+        (folder / "input").write_text("x\n")
+        built = compile_kernel(folder, folder / "fault.wasm")
+        done = run_kernel(folder / "fault.wasm", folder / "input")
+    return [] if built.returncode == 0 and not built.stderr and done.returncode == 2 and message in done.stderr else [f"fault {label}: status {done.returncode}: {built.stderr}{done.stderr}"]
+
+
+def check_arithmetic(case):
+    seed, count = case
+    failures = []
+    with tempfile.TemporaryDirectory() as folder:
+        folder = pathlib.Path(folder)
+        body = arithmetic(random.Random(seed), count)
+        write_kernel(folder, body)
+        (folder / "input").write_text("x\n")
+        built = compile_kernel(folder, folder / "program.wasm")
+        compiled = run_kernel(folder / "program.wasm", folder / "input")
+        interpreted = interpret(body, folder)
+    if built.returncode or built.stderr or compiled.returncode or interpreted.returncode or compiled.stderr:
+        failures.append(f"arithmetic {seed}: {built.stderr[:300]}{compiled.stderr[:300]}{interpreted.stderr[:300]}")
+    if len(interpreted.stdout.splitlines()) != count:
+        failures.append(f"arithmetic {seed}: the interpreter printed {len(interpreted.stdout.splitlines())} lines")
+    if compiled.stdout != interpreted.stdout:
+        pairs = zip(compiled.stdout.splitlines(), interpreted.stdout.splitlines())
+        failures.append(f"arithmetic {seed} differs: {[pair for pair in pairs if pair[0] != pair[1]][:3]}")
+    return failures
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--count", type=int, default=1500)
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--jobs", type=int, default=8)
     options = parser.parse_args()
-    failures = []
-    with tempfile.TemporaryDirectory() as scratch:
-        scratch = pathlib.Path(scratch)
-        folder = scratch / "kernel"
-        folder.mkdir()
-        (scratch / "input").write_text("x\n")
-        body = arithmetic(random.Random(options.seed), options.count)
-        write_kernel(folder, body)
-        for mode in ([], ["--debug"]):
-            built = compile_kernel(folder, scratch / "program", *mode)
-            if built.returncode:
-                raise SystemExit(built.stderr)
-            compiled = subprocess.run([str(scratch / "program"), str(scratch / "input")], capture_output=True, text=True)
-            interpreted = interpret(body, scratch)
-            if compiled.returncode or interpreted.returncode:
-                failures.append(f"arithmetic {mode} status: {compiled.returncode} and {interpreted.returncode}")
-            if compiled.stderr:
-                failures.append(f"compiled arithmetic {mode}: {compiled.stderr[:300]}")
-            if len(interpreted.stdout.splitlines()) != options.count:
-                failures.append(f"interpreter: {interpreted.stderr[:300]}")
-            pairs = zip(compiled.stdout.splitlines(), interpreted.stdout.splitlines())
-            different = [pair for pair in pairs if pair[0] != pair[1]]
-            if different or compiled.stdout != interpreted.stdout:
-                failures.append(f"arithmetic {mode} differs: {different[:3]}")
-        for label, text in REFUSED.items():
-            write_kernel(folder, "function sample(): boolean {\n" + text + "}\n\nfunction main(): boolean {\n  sample\n  return 0\n}\n")
-            if compile_kernel(folder, scratch / "refused").returncode == 0:
-                failures.append(f"the compiler accepted: {label}")
-        for label, text in TOP_LEVEL.items():
-            write_kernel(folder, text + "\nfunction main(): boolean {\n  return 0\n}\n")
-            if compile_kernel(folder, scratch / "refused").returncode == 0:
-                failures.append(f"the compiler accepted: {label}")
-        for label, row in STORAGE.items():
-            write_kernel(folder, "function main(): boolean {\n  return 0\n}\n")
-            with (folder / "storage.txt").open("a") as storage:
-                storage.write(row)
-            if compile_kernel(folder, scratch / "refused").returncode == 0:
-                failures.append(f"the compiler accepted: {label}")
-        faults = {
-            "narrow value": ("(( nodeBound[1] = 65536 ))", "does not fit"),
-            "negative value": ("(( nodeLeft[1] = -1 ))", "does not fit"),
-            "index after the end": ("(( nodeBound[1 << 40] = 1 ))", "index"),
-            "negative index": ("(( nodeBound[-1] = 1 ))", "index"),
-            "remainder by zero": ("(( result = 1 % workSize ))", "division"),
-            "long shift": ("(( result = 1 << (64 + workSize) ))", "shift"),
-            "negative shift": ("(( result = 1 >> (workSize - 1) ))", "shift"),
-            "fault in a worker": ("run_workers 1 faulty_work", "does not fit"),
-            "division by zero": ("(( result = 1 / workSize ))", "division"),
-        }
-        for label, (statement, message) in faults.items():
-            worker = "function faulty_work(): boolean {\n  next_job || return 0\n  (( nodeBound[1] = 65536 ))\n  return 0\n}\n\n"
-            jobs = "  (( declarationCount = 1, firstDeclaration = 1, lastDeclaration = 1 ))\n"
-            write_kernel(folder, f"{worker}function main(): boolean {{\n{jobs}  {statement}\n  return 0\n}}\n")
-            built = compile_kernel(folder, scratch / "fault")
-            done = subprocess.run([str(scratch / "fault"), str(scratch / "input")], capture_output=True, text=True, timeout=20)
-            if built.returncode or done.returncode != 2 or message not in done.stderr:
-                failures.append(f"fault {label}: status {done.returncode}: {built.stderr}{done.stderr}")
+    parts = [(options.seed * 1000 + part, size) for part, size in enumerate([300] * (options.count // 300) or [options.count])]
+    refused, faults = list(refused_programs()), list(faulty_programs())
+    with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
+        results = [pool.submit(check_arithmetic, case) for case in parts]
+        results += [pool.submit(check_refused, case) for case in refused]
+        results += [pool.submit(check_fault, case) for case in faults]
+        failures = [failure for result in results for failure in result.result()]
     for failure in failures:
         print(f"FAIL {failure}")
-    print(f"{options.count} random programs, {len(REFUSED) + len(TOP_LEVEL) + len(STORAGE)} refused programs, {len(faults)} faults, {len(failures)} failures")
+    print(f"{sum(size for _, size in parts)} random programs, {len(refused)} refused programs, {len(faults)} faults, {len(failures)} failures")
     return 1 if failures else 0
 
 

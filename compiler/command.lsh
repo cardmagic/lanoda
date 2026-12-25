@@ -1,0 +1,393 @@
+# typed: strong
+import { emit, emit_constant, emit_index, refuse } from "./output.lsh"
+import { emit_function, emit_literal, known_global } from "./unit.lsh"
+import { compile_effects, compile_number, compile_test, get_scalar, new_local, set_scalar } from "./expression.lsh"
+import { split_chain, split_words } from "./words.lsh"
+declare -gA localIndex globalIndex arrayMemory arrayOffset
+declare -ga words globalNames copiedArrays loopBreak loopContinue
+declare -gi localCount=0 blockDepth=0 loopDepth=0 stateMemory=0 stateOffset=0
+var workFunction: string = ""
+var moduleName: string = ""
+var chainLeft: string = ""
+var chainOperator: string = ""
+var chainRight: string = ""
+
+const namePattern: string = '^[A-Za-z_][A-Za-z0-9_]*$'
+
+function compile_argument(word: string): boolean {
+  local text: string = "$word"
+  if [[ "$text" =~ ^\"(.*)\"$ ]]; then
+    text="${BASH_REMATCH[1]}"
+  fi
+  if [[ "$text" =~ ^-?[0-9]+$ ]]; then
+    compile_number "$text"
+  elif [[ "$text" =~ ^\$([A-Za-z_][A-Za-z0-9_]*)$ ]]; then
+    compile_number "${BASH_REMATCH[1]}"
+  elif [[ "$text" =~ ^\$\(\((.*)\)\)$ ]]; then
+    compile_number "${BASH_REMATCH[1]}"
+  else
+    refuse "argument $word"
+  fi
+  return 0
+}
+
+function read_fixed_text(name: string, word: string): boolean {
+  if [[ "$word" =~ ^\'([^\']*)\'$ ]]; then
+    fixedText="${BASH_REMATCH[1]}"
+  elif [[ "$word" =~ ^\"([^\"]*)\"$ ]]; then
+    fixedText="${BASH_REMATCH[1]}"
+    [[ "$fixedText" == *[\$\`\\]* ]] && refuse "$name takes fixed text"
+  else
+    refuse "$name takes one quoted text"
+  fi
+  [[ -n "$fixedText" ]] || refuse "$name takes text that is not empty"
+  return 0
+}
+
+var fixedText: string = ""
+
+function expect_words(count: number): boolean {
+  (( ${#words[@]} == count + 1 )) || refuse "${words[0]} takes $count arguments"
+  return 0
+}
+
+function emit_text_part(text: string, offset: number, size: number): boolean {
+  local index: number = 0
+  local byte: number = 0
+  local value: number = 0
+  local memory: number = "$(( ${arrayMemory[hostBytes]} ))"
+  local LC_ALL: string = "C"
+  for (( index = 0; index < size; index++ )); do
+    printf -v byte '%d' "'${text:offset + index:1}"
+    (( value |= byte << (8 * index) ))
+  done
+  emit_index '\x20' "${localIndex['text address']}"
+  emit '\xa7'
+  case "$size" in
+    8) emit '\x29' ;;
+    4) emit '\x35' ;;
+    2) emit '\x33' ;;
+    *) emit '\x31' ;;
+  esac
+  emit '\x40'
+  emit_index '' "$memory"
+  emit_index '' "$offset"
+  emit_constant "$value"
+  emit '\x51\x04\x7f'
+  return 0
+}
+
+function emit_text_test(text: string): boolean {
+  local offset: number = 0
+  local parts: number = 0
+  local size: number = 8
+  if [[ -z "${localIndex['text address']:-}" ]]; then
+    localIndex['text address']="$localCount"
+    new_local
+  fi
+  get_scalar cursor
+  emit '\x42\x00\x59'
+  get_scalar cursor
+  emit_constant "${#text}"
+  emit '\x7c'
+  get_scalar lineLimit
+  emit '\x57\x71\x04\x7f'
+  get_scalar lineStart
+  get_scalar cursor
+  emit '\x7c'
+  emit_index '\x21' "${localIndex['text address']}"
+  while (( offset < ${#text} )); do
+    while (( offset + size > ${#text} )); do
+      (( size = size >> 1 ))
+    done
+    emit_text_part "$text" "$offset" "$size"
+    (( offset += size, parts += 1 ))
+  done
+  get_scalar cursor
+  emit_constant "${#text}"
+  emit '\x7c'
+  set_scalar cursor
+  emit '\x41\x01'
+  while (( parts >= 0 )); do
+    emit '\x05\x41\x00\x0b'
+    (( parts -= 1 ))
+  done
+  return 0
+}
+
+export function emit_state(direction: string): boolean {
+  local index: number = 0
+  local row: string = ""
+  local -a fields
+  for (( index = 0; index < ${#globalNames[@]}; index++ )); do
+    emit '\x41\x00'
+    if [[ "$direction" == save ]]; then
+      emit_index '\x23' "$index"
+      emit '\x37\x43'
+    else
+      emit '\x29\x43'
+    fi
+    emit_index '' "$stateMemory"
+    emit_index '' "$(( stateOffset + 8 * index ))"
+    if [[ "$direction" == load ]]; then
+      emit_index '\x24' "$index"
+    fi
+  done
+  for row in "${copiedArrays[@]}"; do
+    read -ra fields <<< "$row"
+    copy_image "$direction" "${fields[0]}" "${fields[1]}" "${fields[2]}" "${fields[3]}"
+  done
+  return 0
+}
+
+function copy_image(direction: string, name: string, memory: number, offset: number, size: number): boolean {
+  local target: number = "$memory"
+  local source: number = "$(( ${arrayMemory[$name]} ))"
+  local targetOffset: number = "$offset"
+  local sourceOffset: number = "$(( ${arrayOffset[$name]} ))"
+  if [[ "$direction" == load ]]; then
+    (( target = source, targetOffset = sourceOffset, source = memory, sourceOffset = offset ))
+  fi
+  emit_address "$targetOffset"
+  emit_address "$sourceOffset"
+  emit_address "$size"
+  emit '\xfc\x0a'
+  emit_index '' "$target"
+  emit_index '' "$source"
+  return 0
+}
+
+function emit_address(value: number): boolean {
+  emit_constant "$value"
+  emit '\xa7'
+  return 0
+}
+
+function emit_host_call(name: string): boolean {
+  local index: number = 0
+  local size: number = 0
+  [[ "$moduleName" == machine || "$moduleName" == digest ]] || refuse "only the machine module can call $name"
+  case "$name" in
+    host_read) (( index = 0, size = 4 )) ;;
+    host_write) (( index = 1, size = 3 )) ;;
+    host_parameter) (( index = 2, size = 1 )) ;;
+    host_claim) (( index = 3, size = 0 )) ;;
+    host_run) (( index = 4, size = 1 )) ;;
+    host_finish) (( index = 5, size = 1 )) ;;
+    *) refuse "unknown command $name" ;;
+  esac
+  expect_words "$size"
+  compile_arguments
+  emit_index '\x10' "$index"
+  (( index == 1 || index == 5 )) || set_scalar result
+  return 0
+}
+
+function compile_arguments(): boolean {
+  local index: number = 0
+  local -a own
+  own=("${words[@]}")
+  for (( index = 1; index < ${#own[@]}; index++ )); do
+    compile_argument "${own[index]}"
+  done
+  return 0
+}
+
+function compile_workers(): boolean {
+  expect_words 2
+  [[ "${words[2]}" =~ $namePattern ]] || refuse "run_workers takes a count and a function name"
+  [[ -z "$workFunction" || "$workFunction" == "${words[2]}" ]] || refuse "a program has one work function"
+  workFunction="${words[2]}"
+  compile_argument "${words[1]}"
+  emit_function run_worker_threads 1
+  return 0
+}
+
+function compile_command(text: string, use: string): boolean {
+  split_words "$text"
+  local name: string = "${words[0]}"
+  case "$name" in
+    at_text)
+      expect_words 1
+      read_fixed_text "$name" "${words[1]}"
+      emit_text_test "$fixedText"
+      [[ "$use" == test ]] || emit '\x1a'
+      return 0
+      ;;
+    expect_text)
+      expect_words 1
+      read_fixed_text "$name" "${words[1]}"
+      emit_text_test "$fixedText"
+      emit '\x45\x04\x40'
+      emit_function reject_record 0
+      emit '\x1a\x00\x0b'
+      [[ "$use" != test ]] || emit '\x41\x01'
+      return 0
+      ;;
+    reject)
+      expect_words 1
+      read_fixed_text "$name" "${words[1]}"
+      emit_literal "$fixedText"
+      emit_function reject_text 2
+      emit '\x1a\x00'
+      return 0
+      ;;
+    put_words)
+      expect_words 1
+      read_fixed_text "$name" "${words[1]}"
+      emit_literal "$fixedText"
+      emit_function put_text_bytes 2
+      ;;
+    save_state)
+      emit_state save
+      [[ "$use" != test ]] || emit '\x41\x01'
+      return 0
+      ;;
+    host_*)
+      emit_host_call "$name"
+      [[ "$use" != test ]] || emit '\x41\x01'
+      return 0
+      ;;
+    run_workers) compile_workers ;;
+    *)
+      [[ "$name" =~ $namePattern ]] || refuse "command $text"
+      local count: number = "$(( ${#words[@]} - 1 ))"
+      compile_arguments
+      emit_function "$name" "$count"
+      ;;
+  esac
+  if [[ "$use" == test ]]; then
+    emit '\x45'
+  else
+    emit '\x1a'
+  fi
+  return 0
+}
+
+export function compile_condition(text: string): boolean {
+  local left: string = ""
+  local right: string = ""
+  local operator: string = ""
+  if split_chain "$text"; then
+    left="$chainLeft"
+    right="$chainRight"
+    operator="$chainOperator"
+    compile_condition "$left"
+    if [[ "$operator" == "&&" ]]; then
+      emit '\x04\x7f'
+      compile_condition "$right"
+      emit '\x05\x41\x00\x0b'
+      return 0
+    fi
+    emit '\x04\x7f\x41\x01\x05'
+    compile_condition "$right"
+    emit '\x0b'
+    return 0
+  fi
+  if [[ "$text" == "! "* ]]; then
+    compile_condition "${text#! }"
+    emit '\x45'
+    return 0
+  fi
+  if [[ "$text" =~ ^\(\((.*)\)\)$ ]]; then
+    compile_test "${BASH_REMATCH[1]}"
+    return 0
+  fi
+  compile_command "$text" test
+  return 0
+}
+
+function echo_text(text: string): boolean {
+  [[ -n "$text" ]] || return 0
+  [[ "$text" == *[\`\\\"]* ]] && refuse "echo text"
+  emit_literal "$text"
+  emit_function put_text_bytes 2
+  emit '\x1a'
+  return 0
+}
+
+function compile_echo(text: string): boolean {
+  local rest: string = ""
+  local before: string = ""
+  local value: string = ""
+  [[ "$text" =~ ^\"(.*)\"$ ]] || refuse "echo takes one double-quoted text"
+  rest="${BASH_REMATCH[1]}"
+  while [[ "$rest" == *"\$"* ]]; do
+    before="${rest%%"\$"*}"
+    echo_text "$before"
+    rest="${rest:${#before}}"
+    if [[ "$rest" == "\$(("* ]]; then
+      value="${rest:3}"
+      [[ "$value" == *"))"* ]] || refuse "echo text"
+      value="${value%%"))"*}"
+      rest="${rest:${#value} + 5}"
+    elif [[ "$rest" =~ ^\$([A-Za-z_][A-Za-z0-9_]*) ]]; then
+      value="${BASH_REMATCH[1]}"
+      rest="${rest:${#value} + 1}"
+    else
+      refuse "echo text"
+    fi
+    compile_number "$value"
+    emit_function put_decimal 1
+    emit '\x1a'
+  done
+  echo_text "$rest"
+  emit '\x42\x0a'
+  emit_function put_byte 1
+  emit '\x1a'
+  return 0
+}
+
+function compile_local(name: string, value: string): boolean {
+  known_global "$name" && refuse "local $name hides a global"
+  [[ -z "${localIndex[$name]:-}" ]] || refuse "repeated local $name"
+  compile_argument "$value"
+  localIndex["$name"]="$localCount"
+  new_local
+  set_scalar "$name"
+  return 0
+}
+
+function emit_branch(target: number): boolean {
+  emit_index '\x0c' "$(( blockDepth - target ))"
+  return 0
+}
+
+export function compile_simple(text: string): boolean {
+  if split_chain "$text"; then
+    local operator: string = "$chainOperator"
+    local right: string = "$chainRight"
+    compile_condition "$chainLeft"
+    [[ "$operator" == "&&" ]] || emit '\x45'
+    emit '\x04\x40'
+    (( blockDepth += 1 ))
+    compile_simple "$right"
+    (( blockDepth -= 1 ))
+    emit '\x0b'
+    return 0
+  fi
+  case "$text" in
+    'return 0') emit '\x41\x00\x0f' ;;
+    'return 1') emit '\x41\x01\x0f' ;;
+    break)
+      (( loopDepth > 0 )) || refuse "break outside a loop"
+      emit_branch "${loopBreak[loopDepth - 1]}"
+      ;;
+    continue)
+      (( loopDepth > 0 )) || refuse "continue outside a loop"
+      emit_branch "${loopContinue[loopDepth - 1]}"
+      ;;
+    'return'*) refuse "a function returns 0 or 1" ;;
+    'echo '*) compile_echo "${text#echo }" ;;
+    *)
+      if [[ "$text" =~ ^\(\((.*)\)\)$ ]]; then
+        compile_effects "${BASH_REMATCH[1]}"
+      elif [[ "$text" =~ ^local\ ([A-Za-z_][A-Za-z0-9_]*):\ number\ =\ (.+)$ ]]; then
+        compile_local "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+      else
+        compile_command "$text" statement
+      fi
+      ;;
+  esac
+  return 0
+}

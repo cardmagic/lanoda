@@ -1,0 +1,278 @@
+# typed: strong
+const bufferSize: number = 65536
+const inputStart: number = 131072
+const inputLimit: number = 1073741760
+const inputChunk: number = 67108864
+const newlines: number = 723401728380766730
+const lowBits: number = 72340172838076673
+const highBits: number = -9187201950435737472
+
+declare -gi frozen=0 lineStart=0 lineLimit=0 outputStream=1 outputLength=0 workerFault=0
+declare -gi inputFile=0 inputPosition=0 inputAt=131072 inputEnd=131072 inputCount=1
+declare -gi nodeLow=0 nodeSpan=536870912 pairLow=0 pairSpan=268435456 levelLow=0 levelSpan=67108864
+declare -gi naturalLow=0 naturalSpan=16777216 limbLow=0 limbSpan=16777216
+declare -ga hostBytes literalBytes
+
+function flush_output(): boolean {
+  if (( outputLength > 0 )); then
+    host_write "$outputStream" 0 "$outputLength"
+  fi
+  (( outputLength = 0 ))
+  return 0
+}
+
+function put_byte(byte: number): boolean {
+  if (( outputLength == bufferSize )); then
+    flush_output
+  fi
+  (( hostBytes[outputLength] = byte & 255, outputLength += 1 ))
+  return 0
+}
+
+function put_text_bytes(start: number, length: number): boolean {
+  local index: number = 0
+  for (( index = 0; index < length; index++ )); do
+    put_byte "$((literalBytes[start + index]))"
+  done
+  return 0
+}
+
+function put_digits(value: number): boolean {
+  if (( value < -9 )); then
+    put_digits "$((value / 10))"
+  fi
+  put_byte "$((48 - value % 10))"
+  return 0
+}
+
+function put_decimal(value: number): boolean {
+  if (( value < 0 )); then
+    put_byte 45
+    put_digits "$value"
+  else
+    put_digits "$((-value))"
+  fi
+  return 0
+}
+
+function start_message(): boolean {
+  flush_output
+  (( outputStream = 2 ))
+  put_words "lanoda: "
+  return 0
+}
+
+function stop_with(status: number): boolean {
+  put_byte 10
+  flush_output
+  host_finish "$status"
+  return 1
+}
+
+function array_fault(start: number, length: number, index: number): boolean {
+  start_message
+  put_words "array index "
+  put_decimal "$index"
+  put_words " is out of bounds for "
+  put_text_bytes "$start" "$length"
+  stop_with 2
+  return 1
+}
+
+function value_fault(start: number, length: number, value: number): boolean {
+  start_message
+  put_words "value "
+  put_decimal "$value"
+  put_words " does not fit in "
+  put_text_bytes "$start" "$length"
+  stop_with 2
+  return 1
+}
+
+function phase_fault(start: number, length: number): boolean {
+  start_message
+  put_words "a store at the wrong time to "
+  put_text_bytes "$start" "$length"
+  stop_with 2
+  return 1
+}
+
+function number_fault(): boolean {
+  start_message
+  put_words "division by zero or shift out of range"
+  stop_with 2
+  return 1
+}
+
+function reject_text(start: number, length: number): boolean {
+  start_message
+  put_text_bytes "$start" "$length"
+  put_words " (line "
+  put_decimal "$lineNumber"
+  put_words ", declaration "
+  put_decimal "$currentDeclaration"
+  if (( declName[currentDeclaration] != 0 )); then
+    put_words ", "
+    put_name "$((declName[currentDeclaration]))"
+  fi
+  put_byte 41
+  stop_with 1
+  return 1
+}
+
+function reject_record(): boolean {
+  reject "export record is not canonical"
+}
+
+function read_chunk(position: number, start: number, length: number): boolean {
+  local total: number = 0
+  while (( total < length )); do
+    host_read "$inputFile" "$((position + total))" "$((start + total))" "$((length - total))"
+    if (( result <= 0 )); then
+      break
+    fi
+    (( total += result ))
+  done
+  (( result = total ))
+  return 0
+}
+
+function keep_rest(): boolean {
+  local index: number = 0
+  local rest: number = "$((inputEnd - inputAt))"
+  if (( inputAt == inputStart )); then
+    return 0
+  fi
+  for (( index = 0; index < rest; index++ )); do
+    (( hostBytes[inputStart + index] = hostBytes[inputAt + index] ))
+  done
+  (( inputAt = inputStart, inputEnd = inputStart + rest ))
+  return 0
+}
+
+function fill_input(): boolean {
+  local length: number = 0
+  keep_rest
+  (( length = inputLimit - inputEnd < inputChunk ? inputLimit - inputEnd : inputChunk ))
+  (( length > 0 )) || reject "a line is too long"
+  read_chunk "$inputPosition" "$inputEnd" "$length"
+  (( inputPosition += result, inputEnd += result ))
+  (( result > 0 )) || return 1
+  return 0
+}
+
+function find_newline(at: number): boolean {
+  local word: number = 0
+  while (( (at & 7) != 0 && at < inputEnd && hostBytes[at] != 10 )); do
+    (( at += 1 ))
+  done
+  if (( (at & 7) == 0 )); then
+    while (( at < inputEnd )); do
+      (( word = hostWords[at >> 3] ^ newlines ))
+      if (( ((word - lowBits) & ~word & highBits) != 0 )); then
+        break
+      fi
+      (( at += 8 ))
+    done
+  fi
+  while (( at < inputEnd && hostBytes[at] != 10 )); do
+    (( at += 1 ))
+  done
+  (( result = at < inputEnd ? at : inputEnd ))
+  return 0
+}
+
+function next_line(): boolean {
+  local passed: number = 0
+  find_newline "$inputAt"
+  while (( result == inputEnd )); do
+    (( passed = inputEnd - inputAt ))
+    if fill_input; then
+      find_newline "$((inputAt + passed))"
+    else
+      (( result = inputEnd ))
+      break
+    fi
+  done
+  (( lineStart = inputAt, lineLimit = result - inputAt, lineLength = lineLimit, cursor = 0 ))
+  if (( inputAt == inputEnd )); then
+    return 1
+  fi
+  (( lineNumber += 1, inputAt = result < inputEnd ? result + 1 : inputEnd ))
+  return 0
+}
+
+function next_input(): boolean {
+  (( inputFile + 1 < inputCount )) || return 1
+  (( inputFile += 1, inputPosition = 0, inputAt = inputStart, inputEnd = inputStart ))
+  return 0
+}
+
+function next_job(): boolean {
+  host_claim
+  (( result += firstDeclaration ))
+  (( result <= lastDeclaration )) || return 1
+  (( currentDeclaration = result ))
+  return 0
+}
+
+function renew_worker(): boolean {
+  flush_output
+  host_finish -1
+  return 1
+}
+
+function run_worker_threads(count: number): boolean {
+  flush_output
+  (( frozen = 1 ))
+  save_state
+  host_run "$count"
+  if (( result > 1 )); then
+    (( workerFault = 1 ))
+  fi
+  (( result == 0 )) || return 1
+  return 0
+}
+
+function start_worker(number: number): boolean {
+  local share: number = "$(((nodeSpan - nodeCount) / workers))"
+  (( nodeCount += number * share, temporaryBase = nodeCount, nodeLow = nodeCount, nodeSpan = share ))
+  (( share = (pairSpan - pairCount) / workers ))
+  (( pairCount += number * share, pairBase = pairCount, pairLow = pairCount, pairSpan = share ))
+  (( share = (levelSpan - levelCount) / workers ))
+  (( levelCount += number * share, levelLow = levelCount, levelSpan = share ))
+  (( share = (naturalSpan - naturalCount) / workers ))
+  (( naturalCount += number * share, naturalBase = naturalCount, naturalLow = naturalCount, naturalSpan = share ))
+  (( share = (limbSpan - limbCount) / workers ))
+  (( limbCount += number * share, limbLow = limbCount, limbSpan = share ))
+  return 0
+}
+
+function finish_worker(status: number): boolean {
+  flush_output
+  (( status == 0 )) || return 1
+  return 0
+}
+
+function run_machine(): boolean {
+  local status: number = 0
+  host_parameter 0
+  (( workers = result ))
+  host_parameter 1
+  (( fuelLimit = result ))
+  host_parameter 2
+  (( firstDeclaration = result ))
+  host_parameter 3
+  (( lastDeclaration = result ))
+  host_parameter 4
+  (( trace = result ))
+  host_parameter 5
+  (( inputCount = result ))
+  main || (( status = 1 ))
+  flush_output
+  if (( workerFault == 1 )); then
+    host_finish 2
+  fi
+  (( status == 0 )) || return 1
+  return 0
+}

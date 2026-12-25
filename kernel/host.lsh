@@ -3,7 +3,7 @@ declare -gi hostLine=0 hostJob=0 hostSecond=0
 var hostText: string = ""
 var hostPath: string = ""
 var hostSecondPath: string = ""
-declare -ga hostLines hostBytes
+declare -ga hostLines hostBytes inferChecked inferPlain reducedCore reducedCheap reducedFull equalParent cacheTouched
 
 function host_open(path: string): boolean {
   local size: number = "$(wc -c < "$path")"
@@ -90,5 +90,17 @@ function run_workers(count: number, work: string): boolean {
   (( hostJob = firstDeclaration - 1 ))
   [[ "$work" == work_jobs ]] || return 1
   work_jobs || return 1
+  return 0
+}
+
+function renew_worker(): boolean {
+  inferChecked=()
+  inferPlain=()
+  reducedCore=()
+  reducedCheap=()
+  reducedFull=()
+  equalParent=()
+  cacheTouched=()
+  (( touchedTotal = 0 ))
   return 0
 }

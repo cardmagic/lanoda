@@ -1,0 +1,210 @@
+# typed: strong
+import { emit_constant, emit_index, encode_text, refuse } from "./output.lsh"
+declare -gA constantText globalIndex globalValue arrayBits arrayWidth arrayClass arrayDeclared arrayMemory arrayOffset
+declare -gA functionIndex functionSize literalStart
+declare -ga globalNames functionNames functionSource functionLine functionFirst functionLast functionParameters commandText
+declare -ga memoryPages memoryShared arrayOrder copiedArrays
+var sourcePath: string = ""
+declare -gi sourceLine=0 literalLength=0 sharedMemories=0 stateMemory=0 stateOffset=0 shiftBits=0 placeAt=4294967296
+var literalCode: string = ""
+
+const hostFunctions: number = 6
+
+export function known_global(name: string): boolean {
+  [[ -n "${constantText[$name]:-}" || -n "${globalIndex[$name]:-}" || -n "${arrayDeclared[$name]:-}" ]] && return 0
+  return 1
+}
+
+export function declare_constant(name: string, value: string): boolean {
+  known_global "$name" && refuse "repeated global $name"
+  bounded_literal "${value#-}" || refuse "wide constant $name"
+  constantText["$name"]="$value"
+  return 0
+}
+
+export function bounded_literal(digits: string): boolean {
+  (( ${#digits} < 19 )) && return 0
+  (( ${#digits} == 19 )) || return 1
+  [[ "$digits" > "9223372036854775807" ]] && return 1
+  return 0
+}
+
+export function declare_scalar(word: string): boolean {
+  local name: string = "${word%%=*}"
+  local value: string = "0"
+  [[ "$word" =~ ^[A-Za-z_][A-Za-z0-9_]*(=-?[0-9]+)?$ ]] || refuse "scalar declaration $word"
+  if [[ "$word" == *=* ]]; then
+    value="${word#*=}"
+  fi
+  known_global "$name" && refuse "repeated global $name"
+  globalIndex["$name"]="${#globalNames[@]}"
+  globalValue["$name"]="$value"
+  globalNames+=("$name")
+  return 0
+}
+
+export function declare_array(name: string): boolean {
+  [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || refuse "array declaration $name"
+  known_global "$name" && refuse "repeated global $name"
+  [[ -n "${arrayWidth[$name]:-}" ]] || refuse "array $name has no row in storage.txt"
+  arrayDeclared["$name"]=1
+  arrayOrder+=("$name")
+  return 0
+}
+
+export function read_storage(path: string): boolean {
+  local line: string = ""
+  local name: string = ""
+  local width: string = ""
+  local bits: string = ""
+  local class: string = ""
+  sourcePath="$path"
+  sourceLine=0
+  while IFS= read -r line; do
+    (( sourceLine += 1 ))
+    [[ -n "$line" ]] || continue
+    [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)\ (u8|u16|u32|i64)\ ([0-9]+)(\ (scratch|frozen|result|copied|host|window|region\ [a-z]+))?$ ]] || refuse "invalid storage row"
+    name="${BASH_REMATCH[1]}"
+    width="${BASH_REMATCH[2]}"
+    bits="${BASH_REMATCH[3]}"
+    class="${BASH_REMATCH[5]:-private}"
+    [[ -z "${arrayWidth[$name]:-}" ]] || refuse "repeated storage row $name"
+    arrayWidth["$name"]="$width"
+    arrayBits["$name"]="$bits"
+    arrayClass["$name"]="$class"
+  done < "$path"
+  return 0
+}
+
+function add_literal(text: string): boolean {
+  [[ -n "${literalStart[$text]:-}" ]] && return 0
+  encode_text "$text"
+  literalStart["$text"]="$literalLength"
+  literalCode+="${encoded: -${#text} * 4}"
+  (( literalLength += ${#text} ))
+  (( literalLength <= 65536 )) || refuse "too much fixed text"
+  return 0
+}
+
+export function emit_literal(text: string): boolean {
+  if [[ -z "$text" ]]; then
+    emit_constant 0
+    emit_constant 0
+    return 0
+  fi
+  add_literal "$text"
+  emit_constant "${literalStart[$text]}"
+  emit_constant "${#text}"
+  return 0
+}
+
+export function emit_function(name: string, size: number): boolean {
+  [[ -n "${functionIndex[$name]:-}" ]] || refuse "unknown command $name"
+  (( ${functionSize[$name]} == size )) || refuse "$name takes ${functionSize[$name]} arguments, not $size"
+  emit_index '\x10' "$(( hostFunctions + ${functionIndex[$name]} ))"
+  return 0
+}
+
+export function width_shift(name: string): boolean {
+  case "${arrayWidth[$name]}" in
+    u8) (( shiftBits = 0 )) ;;
+    u16) (( shiftBits = 1 )) ;;
+    u32) (( shiftBits = 2 )) ;;
+    *) (( shiftBits = 3 )) ;;
+  esac
+  return 0
+}
+
+function place(size: number, sharing: number): boolean {
+  if (( placeAt + size > 4294967296 )); then
+    memoryPages+=(0)
+    memoryShared+=("$sharing")
+    (( placeAt = 0 ))
+  fi
+  return 0
+}
+
+function take_place(size: number): boolean {
+  (( placeAt += size, memoryPages[${#memoryPages[@]} - 1] = (placeAt + 65535) >> 16 ))
+  return 0
+}
+
+function place_array(name: string, sharing: number): boolean {
+  width_shift "$name"
+  local size: number = "$(( 1 << (${arrayBits[$name]} + shiftBits) ))"
+  place "$size" "$sharing"
+  arrayMemory["$name"]="$(( ${#memoryPages[@]} - 1 ))"
+  arrayOffset["$name"]="$placeAt"
+  take_place "$size"
+  return 0
+}
+
+function in_shared_memory(name: string): boolean {
+  case "${arrayClass[$name]}" in
+    frozen|result|region*) return 0 ;;
+  esac
+  return 1
+}
+
+function place_class(sharing: number): boolean {
+  local size: number = 0
+  local name: string = ""
+  local found: number = 0
+  for (( size = 40; size >= 0; size-- )); do
+    for name in "${arrayOrder[@]}"; do
+      width_shift "$name"
+      (( ${arrayBits[$name]} + shiftBits == size )) || continue
+      case "${arrayClass[$name]}" in host|window) continue ;; esac
+      (( found = 0 ))
+      in_shared_memory "$name" && (( found = 1 ))
+      (( found == sharing )) || continue
+      (( size <= 32 )) || refuse "array $name is larger than one memory"
+      place_array "$name" "$sharing"
+    done
+  done
+  return 0
+}
+
+function place_images(): boolean {
+  local name: string = ""
+  local size: number = 0
+  for name in "${arrayOrder[@]}"; do
+    [[ "${arrayClass[$name]}" == copied ]] || continue
+    width_shift "$name"
+    (( size = 1 << (${arrayBits[$name]} + shiftBits) ))
+    place "$size" 1
+    copiedArrays+=("$name $(( ${#memoryPages[@]} - 1 )) $placeAt $size")
+    take_place "$size"
+  done
+  place 1048576 1
+  (( stateMemory = ${#memoryPages[@]} - 1, stateOffset = placeAt ))
+  take_place 1048576
+  (( ${#globalNames[@]} <= 131072 )) || refuse "too many scalars"
+  return 0
+}
+
+function place_host(): boolean {
+  local name: string = ""
+  memoryPages+=(0)
+  memoryShared+=(0)
+  for name in "${arrayOrder[@]}"; do
+    [[ "${arrayClass[$name]}" == host ]] || continue
+    width_shift "$name"
+    arrayMemory["$name"]="$sharedMemories"
+    arrayOffset["$name"]=0
+    (( memoryPages[sharedMemories] = ((1 << (${arrayBits[$name]} + shiftBits)) + 65535) >> 16 ))
+  done
+  return 0
+}
+
+export function lay_out_memories(): boolean {
+  (( placeAt = 4294967296 ))
+  place_class 1
+  place_images
+  (( sharedMemories = ${#memoryPages[@]} ))
+  place_host
+  (( placeAt = 4294967296 ))
+  place_class 0
+  (( ${#memoryPages[@]} <= 100 )) || refuse "too many memories"
+  return 0
+}

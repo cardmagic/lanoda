@@ -1,0 +1,99 @@
+# typed: strong
+import { refuse } from "./output.lsh"
+declare -ga commandText words
+var chainLeft: string = ""
+var chainOperator: string = ""
+var chainRight: string = ""
+
+function add_command(text: string): boolean {
+  local trimmed: string = "${text#"${text%%[![:space:]]*}"}"
+  trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
+  if [[ -n "$trimmed" ]]; then
+    commandText+=("$trimmed")
+  fi
+  return 0
+}
+
+export function split_commands(text: string): boolean {
+  if [[ "$text" != *";"* ]]; then
+    add_command "$text"
+    return 0
+  fi
+  local quote: string = ""
+  local character: string = ""
+  local depth: number = 0
+  local start: number = 0
+  local index: number = 0
+  for (( index = 0; index < ${#text}; index++ )); do
+    character="${text:index:1}"
+    if [[ -n "$quote" ]]; then
+      [[ "$character" == "$quote" ]] && quote=""
+      continue
+    fi
+    case "$character" in
+      '"'|"'") quote="$character" ;;
+      '(') (( depth += 1 )) ;;
+      ')') (( depth -= 1 )) ;;
+      ';')
+        (( depth == 0 )) || continue
+        add_command "${text:start:index - start}"
+        (( start = index + 1 ))
+        ;;
+    esac
+  done
+  [[ -z "$quote" ]] && (( depth == 0 )) || refuse "unbalanced quotes or parentheses"
+  add_command "${text:start}"
+  return 0
+}
+
+function record_operator(text: string, index: number): boolean {
+  [[ -z "$chainOperator" ]] || refuse "more than one && or || in a command list"
+  chainOperator="${text:index:2}"
+  chainLeft="${text:0:index}"
+  chainRight="${text:index + 2}"
+  chainLeft="${chainLeft%"${chainLeft##*[![:space:]]}"}"
+  chainRight="${chainRight#"${chainRight%%[![:space:]]*}"}"
+  return 0
+}
+
+export function split_chain(text: string): boolean {
+  chainOperator=""
+  [[ "$text" == *"&&"* || "$text" == *"||"* ]] || return 1
+  local quote: string = ""
+  local character: string = ""
+  local depth: number = 0
+  local index: number = 0
+  while (( index < ${#text} )); do
+    character="${text:index:1}"
+    (( index += 1 ))
+    if [[ -n "$quote" ]]; then
+      [[ "$character" == "$quote" ]] && quote=""
+      continue
+    fi
+    case "$character" in
+      '"'|"'") quote="$character" ;;
+      '(') (( depth += 1 )) ;;
+      ')') (( depth -= 1 )) ;;
+      '&'|'|')
+        (( depth == 0 )) || continue
+        [[ "${text:index:1}" == "$character" ]] || refuse "command operator $character"
+        record_operator "$text" "$(( index - 1 ))"
+        (( index += 1 ))
+        ;;
+    esac
+  done
+  [[ -n "$chainOperator" ]] || return 1
+  return 0
+}
+
+export function split_words(text: string): boolean {
+  local rest: string = "$text"
+  local pattern: string = '^[[:space:]]*(([^[:space:]"'"'"']|"[^"]*"|'"'"'[^'"'"']*'"'"')+)'
+  words=()
+  while [[ "$rest" =~ $pattern ]]; do
+    words+=("${BASH_REMATCH[1]}")
+    rest="${rest:${#BASH_REMATCH[0]}}"
+  done
+  [[ "$rest" =~ ^[[:space:]]*$ ]] || refuse "unbalanced word in $text"
+  return 0
+}

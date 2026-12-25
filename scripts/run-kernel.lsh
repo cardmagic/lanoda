@@ -1,0 +1,9 @@
+#!/usr/bin/env lucash
+# typed: strong
+import { wasm-run } from "std:wasm"
+if (( $# != 2 )); then
+  echo "Usage: run-kernel.lsh MODULE FILE" >&2
+  exit 2
+fi
+wasm-run "$1" 1 100000000 1 0 0 1 --file "$2"
+exit $?

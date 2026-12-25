@@ -127,6 +127,7 @@ function work_jobs(): boolean {
     (( declarationNodes[currentDeclaration] = nodeCount - temporaryBase, declarationFuel[currentDeclaration] = fuelLimit - fuel ))
     release
     (( declarationStatus[currentDeclaration] = 1 ))
+    (( touchedTotal > touchedLimit )) && renew_worker
   done
   return 0
 }

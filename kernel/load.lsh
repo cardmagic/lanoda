@@ -1211,9 +1211,6 @@ function load_record(): boolean {
 }
 
 function load_export(): boolean {
-  exportName=()
-  exportLevel=()
-  exportNode=()
   (( lineNumber = 0, exportNameCount = 1, exportLevelCount = 1, exportNodeCount = 0, exportLevel[0] = zeroLevel, loading = 1 ))
   next_line || reject "empty export"
   expect_text '{"meta":{"exporter":{"name":"lean4export","version":"'
@@ -1225,8 +1222,5 @@ function load_export(): boolean {
     load_record
   done
   (( loading = 0 ))
-  exportName=()
-  exportLevel=()
-  exportNode=()
   return 0
 }
