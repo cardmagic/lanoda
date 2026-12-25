@@ -231,7 +231,11 @@ def check_edges():
         built = compile_kernel(folder, folder / "edges.wasm")
         done = run_kernel(folder / "edges.wasm", folder / "input")
         unwritten = compile_kernel(folder, folder / "missing" / "edges.wasm")
+        (folder / "digest.lsh").unlink()
+        unread = compile_kernel(folder, folder / "unread.wasm")
     failures = [] if (built.returncode, done.returncode, done.stdout) == (0, 0, "last 5\n") else [f"edges: status {done.returncode}: {built.stderr}{done.stdout}{done.stderr}"]
+    if "cannot read" not in unread.stderr or not unread.returncode:
+        failures.append(f"edges: a missing module gives status {unread.returncode}: {unread.stderr}")
     return failures + ([] if unwritten.returncode else ["edges: a failed write gives the status 0"])
 
 

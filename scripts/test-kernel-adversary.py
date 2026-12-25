@@ -533,6 +533,10 @@ def check_heights(suite):
         export = Export()
         export.definition("sample", export.sort(1), export.sort(0), hints={"regular": height})
         suite.expect(f"definition height {height}", export)
+    for height in (4294967296, 999999999999999999):
+        export = Export()
+        export.definition("sample", export.sort(1), export.sort(0), hints={"regular": height})
+        suite.expect(f"definition height {height}", export, "definition height is too large")
 
 
 def check_primitives(suite):
@@ -590,6 +594,46 @@ def extend_group(body, name):
         entry["all"].append(name)
 
 
+def literal_export(omitted=""):
+    source = Export("string-literals.ndjson")
+    export = Export()
+    for line in source.lines[1:]:
+        record = json.loads(line)
+        body = record.get("def") or record.get("thm") or {}
+        if "thm" in record or source.texts.get(body.get("name")) == omitted:
+            continue
+        export.lines.append(line)
+        export.absorb(record)
+    return export
+
+
+def add_targets(export):
+    proposition = export.sort(0)
+    export.definition("Statement", proposition, export.arrow(proposition, export.arrow(export.variable(0), export.variable(1))))
+    proof = export.function(proposition, export.function(export.variable(0), export.variable(0)))
+    for target in TARGETS:
+        export.theorem(target, export.constant("Statement"), proof)
+    return export
+
+
+def check_literals(suite):
+    message = "challenge uses a constant that it does not declare"
+    solution = add_targets(literal_export())
+    suite.expect("challenge with a text and its constants", solution, challenge=[add_targets(literal_export())])
+    suite.expect("challenge with a text and no String.ofList", solution, message, [add_targets(literal_export("String.ofList"))])
+    numbers = add_targets(before("Nat.add"))
+    count = statement_export(TARGETS)
+    count.natural(5)
+    suite.expect("challenge with a number and no Nat", numbers, message, [count])
+    suite.expect("challenge with a number that the solution cannot have", statement_export(TARGETS), message, [count])
+    text = statement_export(TARGETS)
+    text.node({"strVal": "abc"})
+    suite.expect("challenge with a text that the solution cannot have", statement_export(TARGETS), message, [text])
+    larger = add_targets(literal_export())
+    larger.name("Nat")
+    suite.expect("challenge with a text and no Char.ofNat", larger, challenge=[add_targets(literal_export())])
+
+
 def check_challenges(suite):
     solution = statement_export(TARGETS)
     suite.expect("equal challenge", solution, challenge=[statement_export(TARGETS)])
@@ -606,6 +650,13 @@ def check_challenges(suite):
     placeholder.axiom("sorryAx", placeholder.sort(0))
     placeholder.axiom("sorryAx", placeholder.sort(0))
     suite.expect("challenge with a repeated placeholder", solution, "repeated challenge declaration", [placeholder])
+    unbound = statement_export(TARGETS[:4])
+    unbound.theorem(TARGETS[4], unbound.constant("Statement"), unbound.variable(0))
+    suite.expect("challenge with an open proof", solution, "unbound variable", [unbound])
+    open_placeholder = statement_export(TARGETS)
+    open_placeholder.axiom("sorryAx", open_placeholder.variable(0))
+    suite.expect("challenge with an open placeholder", solution, "unbound variable", [open_placeholder])
+    check_literals(suite)
     source = (ROOT / "fixtures/hidden-index.ndjson").read_text(encoding="utf-8")
     suite.expect("challenge without a recursor", source, "challenge inductive group differs", [change_group(source, lambda body, name: body["recs"].pop())])
     suite.expect("challenge with another group list", source, "inductive group list mismatch", [change_group(source, extend_group)])

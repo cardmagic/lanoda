@@ -81,7 +81,8 @@ too large for its array.
 - The kernel derives each recursor type and each recursor rule. It compares
   them with the export. It does not trust the exported rules.
 - Each primitive name, for example `Quot.mk` or `Nat.zero`, is reserved for one
-  kind of declaration. A reserved constructor must belong to the family in its
+  kind of declaration. `String.ofList` and `Char.ofNat` can have any kind, but
+  the kernel checks their types. A reserved constructor must belong to the family in its
   name. A primitive family cannot be part of a mutual group.
 - A declaration can use only constants from earlier records. The kernel can
   thus check declarations in parallel with the result of a sequential check.
@@ -199,6 +200,11 @@ recursor rule and wrong text at the end of the first line. The kernel now
 refuses all four. The compiler also refuses
 more text outside its subset, for example a `local` in a branch.
 
+A fifth review, of the complete change, found no proof of False. It found that
+a challenge passed if it used a number or a text without the constants for it,
+or an unbound variable in a proof. The parser also accepted a definition height
+above the limit of Lean. The kernel now refuses all of these.
+
 ## Limits
 
 - The kernel refuses unsafe and partial declarations.
@@ -215,6 +221,16 @@ more text outside its subset, for example a `local` in a branch.
 - If the first record of a primitive name has a JSON escape, for example
   `N\u0061t`, the name is not reserved. The kernel then does not use it as a
   primitive. `lean4export` does not write such an escape.
+- The kernel simplifies `imax u 0` to `0` when it reads the export. Thus it does
+  not see an undeclared universe parameter in `u`, which Lean refuses. The level
+  is 0 for each value of `u`, so the meaning of the declaration is the same.
+- The challenge comparison does not compare proofs, reducibility hints or the
+  order of the declarations. It is a comparison of statements, and the kernel
+  checks the proofs and the order in the solution.
+- A text literal with characters is an unknown value of the type `String` if the
+  export has no `Char.ofNat`. The kernel refuses to unfold it.
+- The limits of the input window and of the worker regions are variables of the
+  kernel source. The compiler does not check that they are positive.
 - The kernel reads the input two times, first for the digest and then for the
   check. Do not change the file during a run.
 - The cache is as trusted as the source. A person who can change the compiled

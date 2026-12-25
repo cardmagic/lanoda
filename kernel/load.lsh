@@ -573,10 +573,12 @@ function load_indexed_node(): boolean {
   elif at_text ',"natVal":"'; then
     read_natural
     make_node "$tagNatural" "$result" 0
+    mention_primitive "$knownNat"
     expect_text '"'
   else
     expect_text ',"strVal":'
     read_text
+    mention_text "$result"
     make_node "$tagString" "$result" 0
   fi
   store_node "$result"
@@ -589,6 +591,26 @@ function mention_constant(name: number): boolean {
   if (( comparing == 1 && constantCompared[name] == 0 )); then
     (( constantCompared[name] = 1 ))
   fi
+  return 0
+}
+
+function mention_primitive(known: number): boolean {
+  (( comparing == 1 )) || return 0
+  (( knownName[known] != 0 )) || reject "challenge uses a constant that it does not declare"
+  mention_constant "$((knownName[known]))"
+  return 0
+}
+
+function mention_text(text: number): boolean {
+  mention_primitive "$knownString"
+  mention_primitive "$knownList"
+  mention_primitive "$knownChar"
+  mention_primitive "$knownStringOfList"
+  if (( textLength[text] != 0 && knownName[knownCharOfNat] != 0 )); then
+    mention_primitive "$knownNat"
+    mention_primitive "$knownCharOfNat"
+  fi
+  (( result = text ))
   return 0
 }
 
@@ -666,6 +688,7 @@ function reserved_kind(known: number): boolean {
 }
 
 function store_constant(name: number, kind: number, stage: number, levels: number, type: number): boolean {
+  (( nodeBound[type] == 0 )) || reject "declaration type has an unbound variable"
   if (( comparing == 1 )); then
     record_comparison "$name"
     if (( kind == constantAxiom && nameKnown[name] == knownSorry && constantJob[name] == 0 )); then
@@ -684,7 +707,6 @@ function store_constant(name: number, kind: number, stage: number, levels: numbe
     reserved_kind "$((nameKnown[name]))"
     (( result == 0 || result == kind )) || reject "reserved name has another kind"
   fi
-  (( nodeBound[type] == 0 )) || reject "declaration type has an unbound variable"
   (( constantJob[name] = declarationCount, constantKind[name] = kind, constantStage[name] = stage, constantLevels[name] = levels, constantType[name] = type ))
   return 0
 }
@@ -753,6 +775,7 @@ function load_theorem(): boolean {
   expect_self_group "$name" "$group"
   name_declaration "$name"
   store_constant "$name" "$constantTheorem" 1 "$levels" "$type"
+  (( nodeBound[value] == 0 )) || reject "declaration value has an unbound variable"
   if (( comparing == 0 )); then
     store_value "$name" "$value" 0
   fi
@@ -769,6 +792,7 @@ function read_height(): boolean {
   else
     expect_text '{"regular":'
     read_number
+    (( result <= 4294967295 )) || reject "definition height is too large"
     (( height = result + 2 ))
     expect_text '}'
     (( result = height ))

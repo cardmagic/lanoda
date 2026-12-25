@@ -46,6 +46,8 @@ it "refuses wrong options and files" do
   expect "$stderr" to-contain "invalid option value"
   run -2 { lanoda-kernel --speed 1 fixtures/home-identity.ndjson }
   expect "$stderr" to-contain "unknown option --speed"
+  run -2 { lanoda-kernel fixtures/home-identity.ndjson --workers }
+  expect "$stderr" to-contain "Usage: lanoda-kernel"
   run -1 { lanoda-kernel fixtures/no-such-file.ndjson }
   expect "$stderr" to-contain "cannot read fixtures/no-such-file.ndjson"
 done
@@ -58,6 +60,17 @@ it "compiles the kernel once with no Python and no C compiler" do
   kept=("$scratch"/cache/kernel.*)
   expect "${#kept[@]}" to-be 1
   expect "$(git ls-files compiler kernel bin | grep -v -e '\.lsh$' -e 'kernel/storage.txt')" to-be ""
+done
+
+it "names the Lucash that runs in the cache" do
+  local -a sources
+  sources=("$scratch"/cache/kernel.*/source.txt)
+  mkdir -p "$scratch/other"
+  printf '#!/bin/sh\necho other 1.0\n' > "$scratch/other/lucash"
+  chmod +x "$scratch/other/lucash"
+  run -0 { env PATH="$scratch/other:$PATH" "$BASH" bin/lanoda-kernel.lsh fixtures/home-identity.ndjson }
+  sources=("$scratch"/cache/kernel.*/source.txt)
+  expect "${#sources[@]}" to-be 1
 done
 
 it "gives the SHA-256 of files of each length near a block" --timeout 60s do

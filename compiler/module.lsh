@@ -70,6 +70,8 @@ function read_module(path: string, use: string): boolean {
   local line: string = ""
   local inside: string = ""
   sourcePath="$path"
+  sourceLine=0
+  [[ -f "$path" && -r "$path" ]] || refuse "cannot read the module"
   mapfile -t sourceText < "$path"
   (( sourceLine = 1 ))
   [[ "${sourceText[0]:-}" == "# typed: strong" ]] || refuse "the first line must be # typed: strong"

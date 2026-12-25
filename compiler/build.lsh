@@ -17,7 +17,7 @@ export function build_kernel(folder: string, output: string): boolean {
 
 function source_text(root: string): string {
   local path: string = ""
-  lucash --version
+  env "$BASH" --version
   for path in "$root"/compiler/*.lsh "$root"/kernel/*.lsh "$root/kernel/storage.txt"; do
     printf '%s\n' "${path#"$root"/}"
     printf '%s\n' "$(< "$path")"
