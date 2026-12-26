@@ -89,7 +89,7 @@ function read_module(path: string, use: string): boolean {
       continue
     fi
     if [[ -n "$pending" ]]; then
-      if [[ "$line" == "  ensures "* && "$line" != *"{" ]]; then
+      if [[ "$line" =~ ^\ \ ensures\ [^[:space:]{}][^{}]*$ && "$line" != *requires* ]]; then
         (( clauses += 1 ))
         continue
       fi

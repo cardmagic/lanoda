@@ -77,30 +77,45 @@ TOP_LEVEL = {
     "wide variable": "declare -gi wideVariable=9223372036854775808\n",
     "array larger than a memory": "declare -ga largeArray\n",
     "copied array larger than half a memory": "declare -ga largeCopy\n",
-    "rule with a condition for its callers": rule("  if (first < 1) {\n    return 0\n  }\n  return 1\n", "  requires first > 0\n  ensures result == (first < 1)\n"),
-    "rule without a contract": rule("  return 0\n", ""),
-    "contract without a body": "function sample(first: number): boolean\n  ensures result\nconst last: number = 1\n",
-    "contract at the end": "function sample(first: number): boolean\n  ensures result\n",
-    "contract before a brace on the same line": "function sample(first: number): boolean\n  ensures result {\n  return 0\n}\n",
-    "rule that reads a variable": rule("  if (first < fuel) {\n    return 0\n  }\n  return 1\n"),
-    "rule that reads a constant": rule("  if (first < zeroLevel) {\n    return 0\n  }\n  return 1\n"),
-    "rule that reads an array": rule("  if (work[first] < 1) {\n    return 0\n  }\n  return 1\n"),
-    "rule with a shell test": rule("  if (( first < 1 )); then\n    return 0\n  fi\n  return 1\n"),
-    "rule with an effect": rule("  (( fuel = 1 ))\n  return 0\n"),
-    "rule with a call": rule("  spend\n  return 0\n"),
-    "rule with a bit operator": rule("  if ((first & 1) == 1) {\n    return 0\n  }\n  return 1\n"),
-    "rule with a division": rule("  if (first / 2 == 1) {\n    return 0\n  }\n  return 1\n"),
-    "rule with an unknown factor": rule("  if (first * first == 1) {\n    return 0\n  }\n  return 1\n"),
-    "rule with a number as its condition": rule("  if (first) {\n    return 0\n  }\n  return 1\n"),
-    "rule with another status": rule("  return 2\n"),
-    "rule without a last return": rule("  if (first < 1) {\n    return 0\n  }\n"),
-    "rule with text after the return": rule("  return 0\n  return 1\n"),
-    "rule with an open block": rule("  if (first < 1) {\n    return 0\n  return 1\n"),
-    "rule with an empty block": rule("  if (first < 1) {\n  }\n  return 1\n"),
-    "rule block that does not return": rule("  if (first < 1) {\n    const next: number = first\n  }\n  return 1\n"),
-    "rule with a repeated constant": rule("  const first: number = 1\n  return 0\n"),
-    "typed condition outside a rule": "function sample(first: number): boolean {\n  if (first < 1) {\n    return 0\n  }\n  return 1\n}\n",
     "wide constant": "const wideConstant: number = 9223372036854775808\n",
+}
+RULES = {
+    "rule with a condition for its callers": (rule("  if (first < 1) {\n    return 0\n  }\n  return 1\n", "  requires first > 0\n  ensures result == (first < 1)\n"), "only ensures clauses"),
+    "rule without a contract": (rule("  return 0\n", ""), "only ensures clauses"),
+    "contract without a body": ("function sample(first: number): boolean\n  ensures result\nconst last: number = 1\n", "only ensures clauses"),
+    "contract at the end": ("function sample(first: number): boolean\n  ensures result\n", "without end"),
+    "contract before a brace on the same line": ("function sample(first: number): boolean\n  ensures result {\n  return 0\n}\n", "only ensures clauses"),
+    "rule that reads a variable": (rule("  if (first < fuel) {\n    return 0\n  }\n  return 1\n"), "cannot use fuel"),
+    "rule that reads a constant": (rule("  if (first < zeroLevel) {\n    return 0\n  }\n  return 1\n"), "cannot use zeroLevel"),
+    "rule that reads an array": (rule("  if (work[first] < 1) {\n    return 0\n  }\n  return 1\n"), "cannot use work"),
+    "rule with a shell test": (rule("  if (( first < 1 )); then\n    return 0\n  fi\n  return 1\n"), "cannot contain"),
+    "rule with an effect": (rule("  (( fuel = 1 ))\n  return 0\n"), "cannot contain"),
+    "rule with a call": (rule("  spend\n  return 0\n"), "cannot contain"),
+    "rule with a bit operator": (rule("  if ((first & 1) == 1) {\n    return 0\n  }\n  return 1\n"), "cannot use &"),
+    "rule with a division": (rule("  if (first / 2 == 1) {\n    return 0\n  }\n  return 1\n"), "cannot use /"),
+    "rule with an unknown factor": (rule("  if (first * first == 1) {\n    return 0\n  }\n  return 1\n"), "only by a positive literal"),
+    "rule with a number as its condition": (rule("  if (first) {\n    return 0\n  }\n  return 1\n"), "must be a comparison"),
+    "rule with another status": (rule("  return 2\n"), "cannot contain return 2"),
+    "rule without a last return": (rule("  if (first < 1) {\n    return 0\n  }\n"), "must end with return"),
+    "rule with text after the return": (rule("  return 0\n  return 1\n"), "cannot contain"),
+    "rule with an open block": (rule("  if (first < 1) {\n    return 0\n  return 1\n"), "must have one return"),
+    "rule with an empty block": (rule("  if (first < 1) {\n  }\n  return 1\n"), "must have one return"),
+    "rule block that does not return": (rule("  if (first < 1) {\n    const next: number = first\n  }\n  return 1\n"), "cannot contain const"),
+    "rule with a repeated constant": (rule("  const first: number = 1\n  return 0\n"), "repeated constant first"),
+    "typed condition outside a rule": ("function sample(first: number): boolean {\n  if (first < 1) {\n    return 0\n  }\n  return 1\n}\n", "command (first < 1) {"),
+    "rule with a negation": (rule("  if (-first < 0) {\n    return 0\n  }\n  return 1\n"), "cannot negate"),
+    "rule that reads a variable with the name end": ("declare -gi end=5\n" + rule("  if (first < end) {\n    return 0\n  }\n  return 1\n"), "cannot use end"),
+    "rule with the opposite of a number": (rule("  if (!first) {\n    return 0\n  }\n  return 1\n"), "mixes a number and a comparison"),
+    "rule with a number after an operator": (rule("  if (first < 1 && first) {\n    return 0\n  }\n  return 1\n"), "mixes a number and a comparison"),
+    "rule with a number before an operator": (rule("  if (first || first < 1) {\n    return 0\n  }\n  return 1\n"), "mixes a number and a comparison"),
+    "rule with a sum of a comparison": (rule("  if ((first < 1) + 1 == 2) {\n    return 0\n  }\n  return 1\n"), "mixes a number and a comparison"),
+    "rule with two comparisons in a row": (rule("  if (first < 2 < 3) {\n    return 0\n  }\n  return 1\n"), "mixes a number and a comparison"),
+    "rule constant with a comparison": (rule("  const next: number = first < 1\n  return 0\n"), "constant must be a number"),
+    "empty contract": (rule("  return 0\n", "  ensures \n"), "only ensures clauses"),
+    "contract with a brace": (rule("  return 0\n", "  ensures result { }\n"), "only ensures clauses"),
+    "contract with a condition in parentheses": (rule("  return 0\n", "  ensures result requires(first > 0)\n"), "only ensures clauses"),
+    "contract with a condition after a tab": (rule("  return 0\n", "  ensures result\trequires first > 0\n"), "only ensures clauses"),
+    "contract with a condition on the same line": (rule("  return 0\n", "  ensures result requires first > 0\n"), "only ensures clauses"),
 }
 STORAGE = {
     "repeated storage row": "nodeBound u8 29\n",
@@ -113,7 +128,7 @@ STORAGE = {
 LARGE_ROWS = {"largeArray": "largeArray u8 41 frozen\n", "largeCopy": "largeCopy u32 30 copied\n"}
 
 
-def write_kernel(folder, body, sample=""):
+def write_kernel(folder, body, sample="", last=""):
     for name in MODULES:
         text = (ROOT / "kernel" / f"{name}.lsh").read_text()
         if name == "verify":
@@ -121,6 +136,8 @@ def write_kernel(folder, body, sample=""):
         if name == "arena":
             first, rest = text.split("\n", 1)
             text = f"{first}\n{sample}{rest}"
+        if name == "digest":
+            text += last
         (folder / f"{name}.lsh").write_text(text)
     (folder / "storage.txt").write_text((ROOT / "kernel/storage.txt").read_text())
 
@@ -246,11 +263,13 @@ RULE_FAULTS = {
 
 def refused_programs():
     for label, text in REFUSED.items():
-        yield label, "function sample(): boolean {\n" + text + "}\n", ""
+        yield label, "function sample(): boolean {\n" + text + "}\n", "", ""
     for label, text in TOP_LEVEL.items():
-        yield label, text, "".join(row for name, row in LARGE_ROWS.items() if name in text)
+        yield label, text, "".join(row for name, row in LARGE_ROWS.items() if name in text), ""
+    for label, (text, message) in RULES.items():
+        yield label, text, "", message
     for label, row in STORAGE.items():
-        yield label, "", row
+        yield label, "", row, ""
 
 
 def faulty_programs():
@@ -268,14 +287,15 @@ def faulty_programs():
 
 
 def check_refused(case):
-    label, sample, row = case
+    label, sample, row, message = case
+    first, last = ("", sample) if label == "contract at the end" else (sample, "")
     with tempfile.TemporaryDirectory() as folder:
         folder = pathlib.Path(folder)
-        write_kernel(folder, "function main(): boolean {\n  return 0\n}\n", sample)
+        write_kernel(folder, "function main(): boolean {\n  return 0\n}\n", first, last)
         with (folder / "storage.txt").open("a") as storage:
             storage.write(row)
         built = compile_kernel(folder, folder / "refused.wasm")
-    return [] if built.returncode == 1 and str(folder) in built.stderr else [f"refused {label}: status {built.returncode}: {built.stderr[:300]}"]
+    return [] if built.returncode == 1 and str(folder) in built.stderr and message in built.stderr else [f"refused {label}: status {built.returncode}: {built.stderr[:300]}"]
 
 
 def check_fault(case):

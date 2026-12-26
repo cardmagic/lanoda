@@ -107,7 +107,7 @@ lsc --level strong --verify kernel/rules.lsh
 | Rules | What Z3 proves |
 |---|---|
 | `permitted_axiom`, `names_axiom`, `absent_axiom` | The three permitted axioms, and the only challenge axiom that can be absent |
-| `names_family`, `names_constructor`, `names_operation`, `names_quotient`, `names_theorem` | The known names that are reserved for each kind of declaration |
+| `names_family`, `names_constructor`, `names_operation`, `names_quotient`, `names_theorem` | The numbers of the known names that are reserved for each kind of declaration |
 | `target_statement`, `full_account` | The five target statements. A full account has at least one declaration, and all declarations passed. |
 | `earlier_entry`, `claimed_job` | An index names an earlier record, and a job is in its range |
 | `bounded_digits`, `canonical_digits`, `regular_height` | Limits of numbers. A regular height stays between the two special heights. |
@@ -119,12 +119,13 @@ changes a table or a variable, or that calls a function.
 
 A proof uses exact numbers. In the compiled kernel, a sum, a difference or a
 product in a rule that does not fit in a signed 64-bit number stops the run with status 2. The
-compiled rule does not check the `ensures` clauses again. The interpreter does.
+compiled rule does not check the `ensures` clauses again. The interpreter
+checks them at each call.
 
 These proofs cover the rules only. They do not cover the calls of the rules or
 the other functions of the kernel, and they do not show that the kernel is
 correct. `tests/kernel-rules.test.lsh` compares the numbers in the rules with
-the names in `kernel/check.lsh`.
+the constants in `kernel/check.lsh`.
 
 ## Native arithmetic
 

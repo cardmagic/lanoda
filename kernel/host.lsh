@@ -80,8 +80,9 @@ function next_input(): boolean {
 }
 
 function next_job(): boolean {
-  (( hostJob < lastDeclaration )) || return 1
-  (( hostJob += 1, currentDeclaration = hostJob ))
+  (( hostJob += 1 ))
+  claimed_job "$hostJob" "$firstDeclaration" "$lastDeclaration" || return 1
+  (( currentDeclaration = hostJob ))
   return 0
 }
 

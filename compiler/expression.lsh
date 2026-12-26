@@ -53,8 +53,14 @@ export function expect_end(): boolean {
   return 0
 }
 
+function refuse_mixed_rule(): boolean {
+  (( ruleArithmetic == 0 )) || refuse "a rule mixes a number and a comparison in ${tokens[*]}"
+  return 0
+}
+
 export function to_number(): boolean {
   if [[ "$valueKind" == test ]]; then
+    refuse_mixed_rule
     emit '\xad'
     valueKind="number"
   fi
@@ -63,6 +69,7 @@ export function to_number(): boolean {
 
 export function to_test(): boolean {
   if [[ "$valueKind" == number ]]; then
+    refuse_mixed_rule
     emit '\x42\x00\x52'
     valueKind="test"
   fi
@@ -276,6 +283,7 @@ function parse_unary(): boolean {
   literalValue=""
   case "$token" in
     -)
+      (( ruleArithmetic == 0 )) || refuse "a rule cannot negate a number"
       emit '\x42\x00'
       parse_unary
       to_number
@@ -288,6 +296,7 @@ function parse_unary(): boolean {
       ;;
     '!')
       parse_unary
+      [[ "$valueKind" == test ]] || refuse_mixed_rule
       if [[ "$valueKind" == test ]]; then emit '\x45'; else emit '\x50'; fi
       valueKind="test"
       ;;
@@ -578,9 +587,9 @@ export function compile_number(text: string): boolean {
 function read_rule_tokens(text: string): boolean {
   local token: string = ""
   read_tokens "$text"
-  for token in "${tokens[@]}"; do
+  for token in "${tokens[@]:0:${#tokens[@]} - 1}"; do
     case "$token" in
-      end|[0-9]*|'('|')'|'!'|'+'|'-'|'*'|'=='|'!='|'<'|'<='|'>'|'>='|'&&'|'||') ;;
+      [0-9]*|'('|')'|'!'|'+'|'-'|'*'|'=='|'!='|'<'|'<='|'>'|'>='|'&&'|'||') ;;
       *) [[ -n "${localIndex[$token]:-}" ]] || refuse "a rule cannot use $token" ;;
     esac
   done

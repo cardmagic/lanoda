@@ -58,9 +58,9 @@ export function joined_surrogates(high: number, low: number, code: number): bool
 }
 
 export function unicode_character(code: number, least: number): boolean
-  ensures result == (code >= least && code <= 1114111 && (code < 55296 || code > 57343))
+  ensures result == (code >= 0 && code >= least && code <= 1114111 && (code < 55296 || code > 57343))
 {
-  if (code < least || code > 1114111) {
+  if (code < 0 || code < least || code > 1114111) {
     return 1
   }
   if (code >= 55296 && code <= 57343) {
@@ -113,12 +113,15 @@ export function names_constructor(known: number): boolean
 }
 
 export function names_operation(known: number): boolean
-  ensures result == ((known >= 4 && known <= 17) || known == 45)
+  ensures result == ((known >= 4 && known <= 11) || (known >= 15 && known <= 17) || known == 45)
 {
   if (known == 45) {
     return 0
   }
   if (known < 4 || known > 17) {
+    return 1
+  }
+  if (known > 11 && known < 15) {
     return 1
   }
   return 0

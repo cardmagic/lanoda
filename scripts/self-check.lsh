@@ -11,20 +11,24 @@ if ! lsc --level strong --verify mod.lsh bin/*.lsh src/*.lsh scripts/*.lsh tests
   exit 1
 fi
 cat "$scratch/guards"
+if grep -nE '^[[:space:]]*requires([[:space:]]|$)' kernel/*.lsh compiler/*.lsh; then
+  echo "A kernel or compiler function has a condition for its callers" >&2
+  exit 1
+fi
 if ! lsc --level strong --verify kernel/*.lsh compiler/*.lsh > "$scratch/kernel" 2>&1; then
   cat "$scratch/kernel" >&2
   exit 1
 fi
 cat "$scratch/kernel"
-var expected: number = "$(awk '/^[[:space:]]+ensures / { n++ } END { print n+0 }' src/*.lsh)"
-var proven: number = "$(grep -c '^src/.*: note: proven .ensures ' "$scratch/guards" || true)"
+var expected: number = "$(awk '/^[[:space:]]*ensures([[:space:]]|$)/ { n++ } END { print n+0 }' mod.lsh bin/*.lsh src/*.lsh)"
+var proven: number = "$(grep -cE '^(mod|bin/|src/).*: note: proven .ensures ' "$scratch/guards" || true)"
 if (( expected < 27 || proven != expected )); then
   echo "Incomplete verification ($proven of $expected postconditions proven)" >&2
   exit 1
 fi
-expected="$(awk '/^[[:space:]]+ensures / { n++ } END { print n+0 }' kernel/*.lsh)"
-proven="$(grep -c '^kernel/.*: note: proven .ensures ' "$scratch/kernel" || true)"
-if (( expected < 22 || proven != expected )); then
+expected="$(awk '/^[[:space:]]*ensures([[:space:]]|$)/ { n++ } END { print n+0 }' kernel/*.lsh compiler/*.lsh)"
+proven="$(grep -cE '^(kernel|compiler)/.*: note: proven .ensures ' "$scratch/kernel" || true)"
+if (( expected < 22 || proven != expected )) || grep -q 'verification skipped' "$scratch/kernel"; then
   echo "Incomplete kernel verification ($proven of $expected postconditions proven)" >&2
   exit 1
 fi

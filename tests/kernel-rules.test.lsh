@@ -4,7 +4,7 @@ import { absent_axiom, bounded_digits, canonical_digits, claimed_job, earlier_en
 
 declare -gA known
 while read -r word name value; do
-  [[ "$word" == const && "$name" == known* ]] && known["${name%:}"]="${value##*= }"
+  [[ "$word" == const ]] && known["${name%:}"]="${value##*= }"
 done < kernel/check.lsh
 
 function follows_rule(rule: string, number: number): boolean {
@@ -23,8 +23,13 @@ function follows_rule(rule: string, number: number): boolean {
 
 function accepted_names(rule: string): string {
   local name: string = ""
+  local number: number = 0
+  local -A names
   for name in "${!known[@]}"; do
-    follows_rule "$rule" "${known[$name]}" && printf '%s\n' "${name#known}"
+    [[ "$name" == known* ]] && names["${known[$name]}"]="${name#known}"
+  done
+  for (( number = -1; number < 100; number++ )); do
+    follows_rule "$rule" "$number" && printf '%s\n' "${names[$number]:-number-$number}"
   done | LC_ALL=C sort | tr '\n' ' '
 }
 
@@ -63,9 +68,11 @@ it "keeps numbers and entries in their range" do
   run -0 { regular_height 4294967295 4294967297 }
   run -1 { regular_height 4294967296 4294967298 }
   run -1 { regular_height 7 8 }
-  run -0 { absent_axiom 1 "${known[knownSorry]}" 0 }
-  run -1 { absent_axiom 1 "${known[knownSorry]}" 4 }
-  run -1 { absent_axiom 3 "${known[knownSorry]}" 0 }
+  run -1 { regular_height 4294967296 "${known[abbreviationHeight]}" }
+  expect "${known[abbreviationHeight]}" to-be 4294967298
+  run -0 { absent_axiom "${known[constantAxiom]}" "${known[knownSorry]}" 0 }
+  run -1 { absent_axiom "${known[constantAxiom]}" "${known[knownSorry]}" 4 }
+  run -1 { absent_axiom "${known[constantTheorem]}" "${known[knownSorry]}" 0 }
 done
 
 it "accepts only Unicode characters" do
@@ -79,12 +86,15 @@ it "accepts only Unicode characters" do
   run -1 { unicode_character 1114112 65536 }
   run -1 { unicode_character 55296 2048 }
   run -1 { unicode_character 127 128 }
+  run -1 { unicode_character -1 -1 }
 done
 
 it "proves each contract of the kernel for all values" do
-  local clauses: number = "$(grep -c '^  ensures ' kernel/rules.lsh)"
+  local clauses: number = "$(grep -cE '^[[:space:]]*ensures' kernel/rules.lsh)"
+  expect "$(( clauses >= 22 ))" to-be 1
+  expect "$(grep -c 'function .*{' kernel/rules.lsh)" to-be 0
   run -0 { lsc --level strong --verify kernel/rules.lsh }
   expect "$(grep -c ': note: proven .ensures ' <<< "$output$stderr")" to-be "$clauses"
   expect "$output$stderr" not to-contain "skipped"
-  expect "$(grep -c '^  requires ' kernel/rules.lsh)" to-be 0
+  expect "$(grep -cE '^[[:space:]]*requires' kernel/rules.lsh)" to-be 0
 done
