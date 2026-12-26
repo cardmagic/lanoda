@@ -381,7 +381,7 @@ function note_node(node: number, tag: number, left: number, right: number): bool
     fi
   fi
   (( nodeTag[node] = tag + open, nodeLeft[node] = left, nodeRight[node] = right, nodeBound[node] = bound ))
-  if (( free != 0 )); then
+  if (( free != 0 || loading == 0 )); then
     (( nodeFree[node] = free ))
   fi
   return 0

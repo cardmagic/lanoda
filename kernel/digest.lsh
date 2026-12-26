@@ -1,0 +1,138 @@
+# typed: strong
+const digestMask: number = 4294967295
+const digestChunk: number = 67108864
+const lowBytes: number = 71777214294589695
+
+declare -ga digestConstant digestSchedule digestState hostWords
+
+function set_constants(row: number, first: number, second: number, third: number, fourth: number): boolean {
+  (( digestConstant[row * 4] = first, digestConstant[row * 4 + 1] = second ))
+  (( digestConstant[row * 4 + 2] = third, digestConstant[row * 4 + 3] = fourth ))
+  return 0
+}
+
+function prepare_digest(): boolean {
+  (( digestState[0] = 1779033703, digestState[1] = 3144134277, digestState[2] = 1013904242, digestState[3] = 2773480762 ))
+  (( digestState[4] = 1359893119, digestState[5] = 2600822924, digestState[6] = 528734635, digestState[7] = 1541459225 ))
+  set_constants 0 1116352408 1899447441 3049323471 3921009573
+  set_constants 1 961987163 1508970993 2453635748 2870763221
+  set_constants 2 3624381080 310598401 607225278 1426881987
+  set_constants 3 1925078388 2162078206 2614888103 3248222580
+  set_constants 4 3835390401 4022224774 264347078 604807628
+  set_constants 5 770255983 1249150122 1555081692 1996064986
+  set_constants 6 2554220882 2821834349 2952996808 3210313671
+  set_constants 7 3336571891 3584528711 113926993 338241895
+  set_constants 8 666307205 773529912 1294757372 1396182291
+  set_constants 9 1695183700 1986661051 2177026350 2456956037
+  set_constants 10 2730485921 2820302411 3259730800 3345764771
+  set_constants 11 3516065817 3600352804 4094571909 275423344
+  set_constants 12 430227734 506948616 659060556 883997877
+  set_constants 13 958139571 1322822218 1537002063 1747873779
+  set_constants 14 1955562222 2024104815 2227730452 2361852424
+  set_constants 15 2428436474 2756734187 3204031479 3329325298
+  return 0
+}
+
+function read_schedule(at: number): boolean {
+  local index: number = 0
+  local word: number = 0
+  local early: number = 0
+  local late: number = 0
+  for (( index = 0; index < 8; index++ )); do
+    (( word = hostWords[at + index] ))
+    (( word = ((word & lowBytes) << 8) | ((word >> 8) & lowBytes) ))
+    (( word = ((word & 281470681808895) << 16) | ((word >> 16) & 281470681808895) ))
+    (( digestSchedule[index * 2] = word & digestMask, digestSchedule[index * 2 + 1] = (word >> 32) & digestMask ))
+  done
+  for (( index = 16; index < 64; index++ )); do
+    (( early = digestSchedule[index - 15], late = digestSchedule[index - 2] ))
+    (( early = early | (early << 32), late = late | (late << 32) ))
+    (( early = (early >> 7) ^ (early >> 18) ^ ((early & digestMask) >> 3) ))
+    (( late = (late >> 17) ^ (late >> 19) ^ ((late & digestMask) >> 10) ))
+    (( digestSchedule[index] = (digestSchedule[index - 16] + digestSchedule[index - 7] + (early & digestMask) + (late & digestMask)) & digestMask ))
+  done
+  return 0
+}
+
+function digest_block(at: number): boolean {
+  local first: number = "$((digestState[0]))"
+  local second: number = "$((digestState[1]))"
+  local third: number = "$((digestState[2]))"
+  local fourth: number = "$((digestState[3]))"
+  local fifth: number = "$((digestState[4]))"
+  local sixth: number = "$((digestState[5]))"
+  local seventh: number = "$((digestState[6]))"
+  local eighth: number = "$((digestState[7]))"
+  local index: number = 0
+  local wide: number = 0
+  local mixed: number = 0
+  local other: number = 0
+  read_schedule "$at"
+  for (( index = 0; index < 64; index++ )); do
+    (( wide = fifth | (fifth << 32) ))
+    (( mixed = eighth + (((wide >> 6) ^ (wide >> 11) ^ (wide >> 25)) & digestMask) ))
+    (( mixed += ((fifth & sixth) ^ (~fifth & seventh)) + digestConstant[index] + digestSchedule[index] ))
+    (( wide = first | (first << 32) ))
+    (( other = (((wide >> 2) ^ (wide >> 13) ^ (wide >> 22)) & digestMask) + ((first & second) ^ (first & third) ^ (second & third)) ))
+    (( eighth = seventh, seventh = sixth, sixth = fifth, fifth = (fourth + mixed) & digestMask ))
+    (( fourth = third, third = second, second = first, first = (mixed + other) & digestMask ))
+  done
+  (( digestState[0] = (digestState[0] + first) & digestMask, digestState[1] = (digestState[1] + second) & digestMask ))
+  (( digestState[2] = (digestState[2] + third) & digestMask, digestState[3] = (digestState[3] + fourth) & digestMask ))
+  (( digestState[4] = (digestState[4] + fifth) & digestMask, digestState[5] = (digestState[5] + sixth) & digestMask ))
+  (( digestState[6] = (digestState[6] + seventh) & digestMask, digestState[7] = (digestState[7] + eighth) & digestMask ))
+  return 0
+}
+
+function finish_digest(size: number): boolean {
+  local rest: number = "$((size % digestChunk))"
+  local length: number = "$((rest & ~63))"
+  local index: number = 0
+  local block: number = 0
+  (( length += rest - length < 56 ? 64 : 128 ))
+  (( hostBytes[inputStart + rest] = 128 ))
+  for (( index = rest + 1; index < length; index++ )); do
+    (( hostBytes[inputStart + index] = 0 ))
+  done
+  for (( index = 0; index < 8; index++ )); do
+    (( hostBytes[inputStart + length - 1 - index] = ((size << 3) >> (8 * index)) & 255 ))
+  done
+  for (( block = 0; block < length; block += 64 )); do
+    digest_block "$(((inputStart + block) >> 3))"
+  done
+  return 0
+}
+
+function put_digest(): boolean {
+  local index: number = 0
+  local digit: number = 0
+  for (( index = 0; index < 64; index++ )); do
+    (( digit = (digestState[index >> 3] >> (28 - 4 * (index & 7))) & 15 ))
+    put_byte "$((digit < 10 ? 48 + digit : 87 + digit))"
+  done
+  return 0
+}
+
+function input_digest(): boolean {
+  local size: number = 0
+  local block: number = 0
+  prepare_digest
+  while (( 1 )); do
+    read_chunk "$size" "$inputStart" "$digestChunk"
+    (( size += result ))
+    if (( result < digestChunk )); then
+      break
+    fi
+    for (( block = 0; block < digestChunk; block += 64 )); do
+      digest_block "$(((inputStart + block) >> 3))"
+    done
+  done
+  finish_digest "$size"
+  put_words "Input: "
+  put_decimal "$size"
+  put_words " bytes, sha256 "
+  put_digest
+  put_byte 10
+  flush_output
+  return 0
+}

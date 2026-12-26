@@ -1,0 +1,63 @@
+#!/usr/bin/env lucash
+# typed: strong
+needs lucash ">=0.10.0"
+import { prepare_kernel } from "../compiler/build.lsh"
+import { wasm-run } from "std:wasm"
+var kernelProgram: string = ""
+var workers: number = 1
+var fuel: number = 100000000
+var first: number = 1
+var last: number = 0
+var trace: number = 0
+
+function misuse(message: string): boolean {
+  echo "$message" >&2
+  exit 2
+}
+
+function set_option(name: string, value: string): boolean {
+  if [[ ! "$value" =~ ^(0|[1-9][0-9]{0,17})$ ]]; then
+    misuse "lanoda: invalid option value"
+  fi
+  case "$name" in
+    --workers)
+      (( value >= 1 && value <= 256 )) || misuse "lanoda: a run has 1 to 256 workers"
+      workers="$value"
+      ;;
+    --fuel)
+      (( value >= 1 )) || misuse "lanoda: invalid option value"
+      fuel="$value"
+      ;;
+    --first)
+      (( value >= 1 )) || misuse "lanoda: invalid option value"
+      first="$value"
+      ;;
+    --last) last="$value" ;;
+    --trace) trace="$value" ;;
+    *) misuse "lanoda: unknown option $name" ;;
+  esac
+  return 0
+}
+
+while [[ "${1:-}" == --* && $# -gt 1 ]]; do
+  set_option "$1" "$2"
+  shift 2
+done
+if (( $# < 1 || $# > 2 )) || [[ "$1" == --* || "${2:-}" == --* ]]; then
+  misuse "Usage: lanoda-kernel [--workers N] [--fuel N] [--first N] [--last N] [--trace N] FILE [CHALLENGE]"
+fi
+
+declare -a files=()
+var path: string = ""
+for path in "$@"; do
+  if [[ ! -f "$path" || ! -r "$path" || ! -s "$path" ]]; then
+    echo "lanoda: cannot read $path" >&2
+    exit 1
+  fi
+  files+=(--file "$path")
+done
+
+prepare_kernel || misuse "lanoda: cannot write the compiled kernel to the cache"
+var status: number = 0
+wasm-run "$kernelProgram" "$workers" "$fuel" "$first" "$last" "$trace" "$#" "${files[@]}" || status=$?
+exit "$status"

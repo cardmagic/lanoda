@@ -1,71 +1,71 @@
-lineBytes u8 40
-textBytes u8 30
-textStart u32 24
-textLength u32 24
-textNext u32 24
-textHead u32 20
-exportName u32 26
-exportLevel u32 24
-exportNode u32 29
-nodeTag u8 29
-nodeLeft u32 29
-nodeRight u32 29
-nodeBound u16 29
-nodeFree u16 29
-permanentTable u32 28
+lineBytes u8 0 window
+textBytes u8 30 frozen
+textStart u32 24 frozen
+textLength u32 24 frozen
+textNext u32 24 frozen
+textHead u32 20 frozen
+exportName u32 26 frozen
+exportLevel u32 24 frozen
+exportNode u32 29 frozen
+nodeTag u8 29 region node
+nodeLeft u32 29 region node
+nodeRight u32 29 region node
+nodeBound u16 29 region node
+nodeFree u16 29 region node
+permanentTable u32 28 frozen
 temporaryHead u32 22
 temporaryNext u32 28
-pairFirst u32 28
-pairSecond i64 28
-pairNext u32 28
-pairHead u32 20
-pairName u32 28
-nameParent u32 26
-nameText i64 26
-nameNumeric u8 26
-nameKnown u8 26
-levelTag u8 26
-levelLeft u32 26
-levelRight u32 26
-levelNext u32 26
-levelHead u32 20
-levelOpen u8 26
+pairFirst u32 28 region pair
+pairSecond i64 28 region pair
+pairNext u32 28 region pair
+pairHead u32 20 copied
+pairName u32 28 frozen
+nameParent u32 26 frozen
+nameText i64 26 frozen
+nameNumeric u8 26 frozen
+nameKnown u8 26 frozen
+levelTag u8 26 region level
+levelLeft u32 26 region level
+levelRight u32 26 region level
+levelNext u32 26 region level
+levelHead u32 20 copied
+levelOpen u8 26 region level
 levelValue u32 26
 activeLevel u32 26
 comparisonLeft u32 20
 comparisonRight u32 20
 comparisonVerdict u8 20
-stack u32 28
+stack u32 28 scratch
 walkKey u32 20
 walkOffset u32 20
 walkStamp u32 20
 walkResult u32 20
-constantJob u32 26
-constantKind u8 26
-constantStage u8 26
-constantCompared u8 26
-constantType u32 26
-constantLevels u32 26
-constantValue u32 26
-constantHeight i64 26
-inductiveIndices u32 26
-inductiveParameters u32 26
-inductiveConstructorStart u32 26
-inductiveConstructorCount u32 26
-inductiveRecursive u8 26
-inductiveReflexive u8 26
-inductiveNested u32 26
-constructorInductive u32 26
-constructorIndex u32 26
-constructorParameters u32 26
-constructorFields u32 26
-recursorParameters u32 26
-recursorIndices u32 26
-recursorMotives u32 26
-recursorMinors u32 26
-recursorSingleton u8 26
-recursorRuleStart u32 26
-recursorRuleCount u32 26
+constantJob u32 26 frozen
+constantKind u8 26 frozen
+constantStage u8 26 frozen
+constantCompared u8 26 frozen
+constantType u32 26 frozen
+constantLevels u32 26 frozen
+constantValue u32 26 frozen
+constantHeight i64 26 frozen
+inductiveIndices u32 26 frozen
+inductiveParameters u32 26 frozen
+inductiveConstructorStart u32 26 frozen
+inductiveConstructorCount u32 26 frozen
+inductiveRecursive u8 26 frozen
+inductiveReflexive u8 26 frozen
+inductiveNested u32 26 frozen
+constructorInductive u32 26 frozen
+constructorIndex u32 26 frozen
+constructorParameters u32 26 frozen
+constructorFields u32 26 frozen
+recursorParameters u32 26 frozen
+recursorIndices u32 26 frozen
+recursorMotives u32 26 frozen
+recursorMinors u32 26 frozen
+recursorSingleton u8 26 frozen
+recursorRuleStart u32 26 frozen
+recursorRuleCount u32 26 frozen
 recursorFamily u32 26
 inferChecked u32 29
 inferPlain u32 29
@@ -81,9 +81,40 @@ unfoldName u32 16
 unfoldLevels u32 16
 unfoldStamp u32 16
 unfoldResult u32 16
-declarationStatus u8 24 shared
-declarationNodes i64 24 shared
-declarationFuel i64 24 shared
+declarationStatus u8 24 result
+declarationNodes i64 24 result
+declarationFuel i64 24 result
 unequalLeft u32 20
 unequalRight u32 20
 unequalStamp u32 20
+naturalStart i64 24 region natural
+naturalSize i64 24 region natural
+naturalNext i64 24 region natural
+naturalHead i64 16 copied
+limbs i64 24 region limb
+work i64 24 scratch
+dividend i64 24
+divisor i64 24
+quotient i64 24
+knownName i64 16 frozen
+constructorList i64 24 frozen
+ruleConstructor i64 24 frozen
+ruleFields i64 24 frozen
+ruleValue i64 24 frozen
+familyHead i64 24
+familyName i64 24
+recursorName i64 24
+groupNames i64 24
+declarationKind i64 24 frozen
+declName i64 24 frozen
+declarationLine i64 24 frozen
+declarationStart i64 24 frozen
+declarationTypes i64 24 frozen
+declarationConstructors i64 24 frozen
+declarationRecursors i64 24 frozen
+hostBytes u8 30 host
+literalBytes u8 16 scratch
+digestConstant i64 6 scratch
+digestSchedule i64 6 scratch
+digestState i64 3 scratch
+hostWords i64 27 host

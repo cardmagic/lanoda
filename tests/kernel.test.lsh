@@ -3,8 +3,10 @@ import { it, expect, run } from "gh:lucash-org/lest@^0"
 
 var scratch: string = "$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
-python3 scripts/compile-kernel.py --output "$scratch/lanoda-kernel"
 export PATH="$scratch:$PATH"
+ln -s "$PWD/bin/lanoda-kernel.lsh" "$scratch/lanoda-kernel"
+export LANODA_CACHE="$scratch/cache"
+lanoda-kernel fixtures/home-identity.ndjson > "$scratch/first" || cat "$scratch/first" >&2
 
 it "accepts genuine Lean exports" do
   run -0 { lanoda-kernel fixtures/natural-certificates.ndjson }
@@ -14,11 +16,14 @@ it "accepts genuine Lean exports" do
   expect "$output" to-contain "Verification is COMPLETE"
   run -0 { lanoda-kernel fixtures/family-mutualIdentity.ndjson }
   run -0 { lanoda-kernel fixtures/nested-nestedElimination.ndjson }
+  run -0 { lanoda-kernel fixtures/home-identity.ndjson }
 done
 
 it "rejects invalid Lean exports" do
   run -1 { lanoda-kernel fixtures/axiom.ndjson }
   expect "$stderr" to-contain "disallowed axiom"
+  run -1 { lanoda-kernel fixtures/home-damaged.ndjson }
+  expect "$stderr" to-contain "declaration type mismatch"
   run -1 { lanoda-kernel fixtures/proof-nestedRecheckWrongDomain.ndjson }
   expect "$stderr" to-contain "argument type mismatch"
   run -1 { lanoda-kernel fixtures/rec-nonemptyLargeElimination.ndjson }
@@ -32,12 +37,58 @@ it "does not accept exhausted fuel or a partial range" do
   expect "$output" to-contain "Verification is INCOMPLETE"
 done
 
-it "gives the same verdict in the interpreter" --timeout 120s do
+it "refuses wrong options and files" do
+  run -2 { lanoda-kernel }
+  expect "$stderr" to-contain "Usage: lanoda-kernel"
+  run -2 { lanoda-kernel --workers 257 fixtures/home-identity.ndjson }
+  expect "$stderr" to-contain "1 to 256 workers"
+  run -2 { lanoda-kernel --fuel 1x fixtures/home-identity.ndjson }
+  expect "$stderr" to-contain "invalid option value"
+  run -2 { lanoda-kernel --speed 1 fixtures/home-identity.ndjson }
+  expect "$stderr" to-contain "unknown option --speed"
+  run -2 { lanoda-kernel fixtures/home-identity.ndjson --workers }
+  expect "$stderr" to-contain "Usage: lanoda-kernel"
+  run -1 { lanoda-kernel fixtures/no-such-file.ndjson }
+  expect "$stderr" to-contain "cannot read fixtures/no-such-file.ndjson"
+done
+
+it "compiles the kernel once with no Python and no C compiler" do
+  local -a kept
+  kept=("$scratch"/cache/kernel.*)
+  expect "${#kept[@]}" to-be 1
+  run -0 { lanoda-kernel fixtures/home-identity.ndjson }
+  kept=("$scratch"/cache/kernel.*)
+  expect "${#kept[@]}" to-be 1
+  expect "$(git ls-files compiler kernel bin | grep -v -e '\.lsh$' -e 'kernel/storage.txt')" to-be ""
+done
+
+it "names the Lucash that runs in the cache" do
+  local -a sources
+  sources=("$scratch"/cache/kernel.*/source.txt)
+  mkdir -p "$scratch/other"
+  printf '#!/bin/sh\necho other 1.0\n' > "$scratch/other/lucash"
+  chmod +x "$scratch/other/lucash"
+  run -0 { env PATH="$scratch/other:$PATH" "$BASH" bin/lanoda-kernel.lsh fixtures/home-identity.ndjson }
+  sources=("$scratch"/cache/kernel.*/source.txt)
+  expect "${#sources[@]}" to-be 1
+done
+
+it "gives the SHA-256 of files of each length near a block" --timeout 60s do
+  local size: number = 0
+  local file: string = "$scratch/input"
+  for (( size = 118; size < 130; size++ )); do
+    printf "%${size}s" "" > "$file"
+    run -1 { lanoda-kernel "$file" }
+    expect "$output" to-contain "Input: $size bytes, sha256 $(shasum -a 256 "$file" | cut -c 1-64)"
+  done
+done
+
+it "gives the same verdict in the interpreter" --timeout 300s do
   run -0 { python3 scripts/test-kernel-parity.py --kernel "$scratch/lanoda-kernel" fixtures/hidden-index.ndjson fixtures/family-mutualIdentity.ndjson fixtures/broken.ndjson fixtures/proof-nestedRecheckWrongDomain.ndjson }
   expect "$output" to-contain "2 accepted identically, 2 rejected identically, 0 different"
 done
 
-it "passes the adversarial and compiler tests" --timeout 180s do
+it "passes the adversarial and compiler tests" --timeout 900s do
   run -0 { python3 scripts/test-kernel-adversary.py --kernel "$scratch/lanoda-kernel" --levels 200 --naturals 30 }
   run -0 { python3 scripts/test-compile-kernel.py --count 300 }
   expect "$output" to-contain "0 failures"

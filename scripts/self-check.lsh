@@ -1,6 +1,6 @@
 #!/usr/bin/env lucash
 # typed: strong
-needs lucash ">=0.6.0"
+needs lucash ">=0.10.0"
 needs z3
 set -e
 cd "${BASH_SOURCE[0]%/*}/.."
@@ -11,7 +11,7 @@ if ! lsc --level strong --verify mod.lsh bin/*.lsh src/*.lsh scripts/*.lsh tests
   exit 1
 fi
 cat "$scratch/guards"
-lsc --level strong kernel/*.lsh
+lsc --level strong --verify kernel/*.lsh compiler/*.lsh
 var expected: number = "$(awk '/^[[:space:]]+ensures / { n++ } END { print n+0 }' src/*.lsh)"
 var proven: number = "$(grep -c '^src/.*: note: proven .ensures ' "$scratch/guards" || true)"
 if (( expected < 27 || proven != expected )); then

@@ -8,7 +8,9 @@ The repository has two checkers. The interpreted checker in `src/` is the
 default. Its examples cover polymorphic reflexivity, composition of
 implications, natural numerals, small inductive families and quotient
 computations. It checks small exports only, and it cannot check full Mathlib or
-multi-GB exports. The compiled kernel in `kernel/` checks complete exports.
+multi-GB exports. The kernel in `kernel/` checks complete exports. Typed Lucash
+compiles it to WebAssembly, and Lucash runs it as machine code. It needs no
+Python and no C compiler.
 
 ## Riemann Hypothesis proof export
 
@@ -215,7 +217,8 @@ lv sync
 lucash scripts/self-check.lsh
 ```
 
-CI runs the same self-check on Linux and macOS with Lucash 0.6.0 and Z3 4.15.4.
+The self-check needs Lucash 0.10.0 or newer, because it also tests the compiled
+kernel. CI runs it on Linux and macOS with Lucash 0.10.0 and Z3 4.15.4.
 It runs `lsc --level strong --verify` on every source and test file, then
 executes the suite with `lvx lest tests`. For a focused run use
 `lucash tests/tc.test.lsh`.
@@ -510,7 +513,8 @@ theorems, two validated standard axioms (`propext`, `Quot.sound`), and
 46,122 fuel remaining. It checks the actual `funext` and
 `WellFounded.Nat.fix_eq` theorems. These are only prefixes of the
 complete export.
-Lanoda has not checked the Riemann Hypothesis or Generalized Riemann Hypothesis.
+The interpreted checker has not checked the Riemann Hypothesis. The
+[compiled kernel](docs/compiled-kernel.md) did.
 
 ### Bounded diagnostics for incremental development
 

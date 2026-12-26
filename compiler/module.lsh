@@ -1,0 +1,276 @@
+# typed: strong
+import { emit, emit_index, encode_signed, encode_text, encode_unsigned, prepare_bytes, refuse } from "./output.lsh"
+import { declare_array, declare_constant, declare_scalar, emit_function, known_global, lay_out_memories, read_storage } from "./unit.lsh"
+import { compile_function } from "./body.lsh"
+import { emit_state } from "./command.lsh"
+declare -gA functionIndex functionSize globalValue arrayMemory arrayOffset localIndex
+declare -ga sourceText functionNames functionFirst functionLast functionParameters functionPath globalNames memoryPages memoryShared
+declare -gi sourceLine=0 sharedMemories=0 localCount=0
+var code: string = ""
+var encoded: string = ""
+var literalCode: string = ""
+var sourcePath: string = ""
+var workFunction: string = ""
+var moduleName: string = ""
+var binary: string = ""
+
+const largestSize: number = 12
+const readType: number = 13
+const writeType: number = 14
+const numberType: number = 15
+const claimType: number = 16
+const finishType: number = 17
+
+function declare_function(name: string, parameters: string, first: number): boolean {
+  local rest: string = "$parameters"
+  local names: string = ""
+  local count: number = 0
+  [[ -z "${functionIndex[$name]:-}" ]] || refuse "repeated function $name"
+  case "$name" in
+    at_text|expect_text|reject|put_words|run_workers|save_state|host_*|echo|local|return|break|continue) refuse "function $name has the name of a command" ;;
+  esac
+  [[ "$parameters" == *", " ]] && refuse "parameters $parameters"
+  while [[ -n "$rest" ]]; do
+    [[ "$rest" =~ ^([A-Za-z_][A-Za-z0-9_]*):\ number(,\ |$) ]] || refuse "parameters $parameters"
+    known_global "${BASH_REMATCH[1]}" && refuse "parameter ${BASH_REMATCH[1]} hides a global"
+    [[ " $names " != *" ${BASH_REMATCH[1]} "* ]] || refuse "repeated parameter ${BASH_REMATCH[1]}"
+    names+="${names:+ }${BASH_REMATCH[1]}"
+    rest="${rest:${#BASH_REMATCH[0]}}"
+    (( count += 1 ))
+  done
+  (( count <= largestSize )) || refuse "too many parameters"
+  functionIndex["$name"]="${#functionNames[@]}"
+  functionSize["$name"]="$count"
+  functionNames+=("$name")
+  functionPath+=("$sourcePath")
+  functionParameters+=("$names")
+  functionFirst+=("$first")
+  return 0
+}
+
+function read_declaration(text: string): boolean {
+  local word: string = ""
+  local -a names
+  [[ "$text" =~ ^declare\ -g[ia]\ +$ ]] && refuse "declaration without a name"
+  if [[ "$text" =~ ^const\ ([A-Za-z_][A-Za-z0-9_]*):\ number\ =\ (-?[0-9]+)$ ]]; then
+    declare_constant "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+  elif [[ "$text" == "declare -gi "* ]]; then
+    read -ra names <<< "${text#declare -gi }"
+    for word in "${names[@]}"; do declare_scalar "$word"; done
+  elif [[ "$text" == "declare -ga "* ]]; then
+    read -ra names <<< "${text#declare -ga }"
+    for word in "${names[@]}"; do declare_array "$word"; done
+  else
+    refuse "top-level text $text"
+  fi
+  return 0
+}
+
+function read_module(path: string, use: string): boolean {
+  local line: string = ""
+  local inside: string = ""
+  sourcePath="$path"
+  sourceLine=0
+  [[ -f "$path" && -r "$path" ]] || refuse "cannot read the module"
+  mapfile -t sourceText < "$path"
+  (( sourceLine = 1 ))
+  [[ "${sourceText[0]:-}" == "# typed: strong" ]] || refuse "the first line must be # typed: strong"
+  (( sourceLine = 0 ))
+  for line in "${sourceText[@]}"; do
+    (( sourceLine += 1 ))
+    if [[ -n "$inside" ]]; then
+      [[ "$line" == "}" ]] || continue
+      [[ "$use" == globals ]] || functionLast+=("$sourceLine")
+      inside=""
+      continue
+    fi
+    [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]] && continue
+    if [[ "$line" =~ ^(export\ )?function\ ([A-Za-z_][A-Za-z0-9_]*)\((.*)\):\ boolean\ \{$ ]]; then
+      inside="${BASH_REMATCH[2]}"
+      [[ "$use" == globals ]] || declare_function "$inside" "${BASH_REMATCH[3]}" "$(( sourceLine + 1 ))"
+      continue
+    fi
+    [[ "$use" == functions ]] || read_declaration "$line"
+  done
+  [[ -z "$inside" ]] || refuse "function $inside without end"
+  return 0
+}
+
+function add_section(identity: string): boolean {
+  encode_unsigned "$(( ${#code} / 4 ))"
+  binary+="$identity$encoded$code"
+  code=""
+  return 0
+}
+
+function emit_name(text: string): boolean {
+  encode_text "$text"
+  emit "$encoded"
+  return 0
+}
+
+function emit_types(): boolean {
+  local size: number = 0
+  local wide: string = ""
+  emit '\x12'
+  for (( size = 0; size <= largestSize; size++ )); do
+    emit_index '\x60' "$size"
+    emit "$wide"
+    emit '\x01\x7f'
+    wide+='\x7e'
+  done
+  emit '\x60\x04\x7e\x7e\x7e\x7e\x01\x7e'
+  emit '\x60\x03\x7e\x7e\x7e\x00'
+  emit '\x60\x01\x7e\x01\x7e'
+  emit '\x60\x00\x01\x7e'
+  emit '\x60\x01\x7e\x00'
+  add_section '\x01'
+  return 0
+}
+
+function emit_import(name: string, type: number): boolean {
+  emit_name lucash
+  emit_name "$name"
+  emit_index '\x00' "$type"
+  return 0
+}
+
+function emit_imports(): boolean {
+  local index: number = 0
+  emit_index '' "$(( 6 + sharedMemories ))"
+  emit_import read "$readType"
+  emit_import write "$writeType"
+  emit_import parameter "$numberType"
+  emit_import claim "$claimType"
+  emit_import run "$numberType"
+  emit_import finish "$finishType"
+  for (( index = 0; index < sharedMemories; index++ )); do
+    emit_name lucash
+    emit_name "shared$index"
+    emit '\x02\x03'
+    emit_index '' "${memoryPages[index]}"
+    emit_index '' "${memoryPages[index]}"
+  done
+  add_section '\x02'
+  return 0
+}
+
+function emit_declarations(): boolean {
+  local name: string = ""
+  local index: number = 0
+  emit_index '' "$(( ${#functionNames[@]} + 2 ))"
+  for name in "${functionNames[@]}"; do
+    emit_index '' "${functionSize[$name]}"
+  done
+  emit_index '' "$claimType"
+  emit_index '' "$numberType"
+  add_section '\x03'
+  emit_index '' "$(( ${#memoryPages[@]} - sharedMemories ))"
+  for (( index = sharedMemories; index < ${#memoryPages[@]}; index++ )); do
+    emit_index '\x01' "${memoryPages[index]}"
+    emit_index '' "${memoryPages[index]}"
+  done
+  add_section '\x05'
+  emit_index '' "${#globalNames[@]}"
+  for name in "${globalNames[@]}"; do
+    encode_signed "${globalValue[$name]}"
+    emit "\\x7e\\x01\\x42$encoded\\x0b"
+  done
+  add_section '\x06'
+  return 0
+}
+
+function emit_exports(): boolean {
+  local first: number = "$(( 6 + ${#functionNames[@]} ))"
+  emit '\x03'
+  emit_name main
+  emit_index '\x00' "$first"
+  emit_name worker
+  emit_index '\x00' "$(( first + 1 ))"
+  emit_name memory
+  emit_index '\x02' "$sharedMemories"
+  add_section '\x07'
+  return 0
+}
+
+function finish_entry(): boolean {
+  emit '\x0b'
+  encode_unsigned "$(( ${#code} / 4 ))"
+  code="$encoded$code"
+  return 0
+}
+
+function emit_code(): boolean {
+  local index: number = 0
+  local bodies: string = ""
+  for (( index = 0; index < ${#functionNames[@]}; index++ )); do
+    if [[ "$sourcePath" != "${functionPath[index]}" ]]; then
+      sourcePath="${functionPath[index]}"
+      moduleName="${sourcePath##*/}"
+      moduleName="${moduleName%.lsh}"
+      mapfile -t sourceText < "$sourcePath"
+    fi
+    compile_function "$index"
+    bodies+="$code"
+  done
+  code='\x00'
+  emit_function run_machine 0
+  emit '\xad'
+  finish_entry
+  bodies+="$code"
+  code='\x00'
+  emit_state load
+  emit '\x20\x00'
+  emit_function start_worker 1
+  emit '\x1a'
+  if [[ -n "$workFunction" ]]; then
+    emit_function "$workFunction" 0
+  else
+    emit '\x41\x00'
+  fi
+  emit '\xad'
+  emit_function finish_worker 1
+  emit '\xad'
+  finish_entry
+  bodies+="$code"
+  code=""
+  emit_index '' "$(( ${#functionNames[@]} + 2 ))"
+  code+="$bodies"
+  add_section '\x0a'
+  return 0
+}
+
+function emit_data(): boolean {
+  emit_index '\x01\x02' "${arrayMemory[literalBytes]}"
+  emit '\x41'
+  local offset: number = "$(( ${arrayOffset[literalBytes]} ))"
+  if (( offset >= 2147483648 )); then
+    (( offset -= 4294967296 ))
+  fi
+  encode_signed "$offset"
+  emit "$encoded"
+  emit '\x0b'
+  emit_index '' "$(( ${#literalCode} / 4 ))"
+  code+="$literalCode"
+  add_section '\x0b'
+  return 0
+}
+
+export function compile_program(storage: string, output: string, ...modules: string[]): boolean {
+  local path: string = ""
+  prepare_bytes
+  read_storage "$storage"
+  for path in "${modules[@]}"; do read_module "$path" globals; done
+  for path in "${modules[@]}"; do read_module "$path" functions; done
+  lay_out_memories
+  binary='\x00\x61\x73\x6d\x01\x00\x00\x00'
+  sourcePath=""
+  emit_types
+  emit_imports
+  emit_declarations
+  emit_exports
+  emit_code
+  emit_data
+  printf '%b' "$binary" > "$output" || return 1
+  return 0
+}
