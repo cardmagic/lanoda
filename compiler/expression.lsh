@@ -3,7 +3,7 @@ import { emit, emit_constant, emit_index, refuse } from "./output.lsh"
 import { bounded_literal, emit_function, emit_literal, width_shift } from "./unit.lsh"
 declare -gA localIndex constantText globalIndex arrayBits arrayWidth arrayClass arrayDeclared arrayMemory arrayOffset
 declare -ga tokens ranks
-declare -gi tokenAt=0 localCount=0 shiftBits=0
+declare -gi tokenAt=0 localCount=0 shiftBits=0 ruleArithmetic=0
 var valueKind: string = "number"
 var literalValue: string = ""
 
@@ -309,9 +309,9 @@ function parse_unary(): boolean {
   return 0
 }
 
-function emit_number_fault(): boolean {
+function emit_fault(name: string): boolean {
   emit '\x04\x40'
-  emit_function number_fault 0
+  emit_function "$name" 0
   emit '\x1a\x00\x0b'
   return 0
 }
@@ -329,7 +329,7 @@ function emit_division(operator: string): boolean {
   reserve 'left operand'
   emit_index '\x22' "${localIndex['right operand']}"
   emit '\x50'
-  emit_number_fault
+  emit_fault number_fault
   emit_index '\x21' "${localIndex['left operand']}"
   emit_index '\x20' "${localIndex['right operand']}"
   emit '\x42\x7f\x51\x04\x7e\x42\x00'
@@ -353,14 +353,57 @@ function emit_shift(operation: string): boolean {
   reserve 'right operand'
   emit_index '\x22' "${localIndex['right operand']}"
   emit '\x42\x3f\x56'
-  emit_number_fault
+  emit_fault number_fault
   emit_index '\x20' "${localIndex['right operand']}"
   emit "$operation"
   return 0
 }
 
+function emit_checked(operator: string): boolean {
+  local factor: string = "$literalValue"
+  reserve 'right operand'
+  reserve 'left operand'
+  reserve 'checked value'
+  emit_index '\x21' "${localIndex['right operand']}"
+  emit_index '\x22' "${localIndex['left operand']}"
+  emit_index '\x20' "${localIndex['right operand']}"
+  case "$operator" in
+    '+') emit '\x7c' ;;
+    '-') emit '\x7d' ;;
+    *)
+      [[ "$factor" =~ ^[1-9][0-9]*$ ]] || refuse "a rule multiplies only by a positive literal"
+      emit '\x7e'
+      emit_index '\x22' "${localIndex['checked value']}"
+      emit_index '\x20' "${localIndex['right operand']}"
+      emit '\x7f'
+      emit_index '\x20' "${localIndex['left operand']}"
+      emit '\x52'
+      emit_fault rule_fault
+      emit_index '\x20' "${localIndex['checked value']}"
+      return 0
+      ;;
+  esac
+  emit_index '\x22' "${localIndex['checked value']}"
+  emit_index '\x20' "${localIndex['left operand']}"
+  emit '\x85'
+  emit_index '\x20' "${localIndex['right operand']}"
+  if [[ "$operator" == "+" ]]; then
+    emit_index '\x20' "${localIndex['checked value']}"
+  else
+    emit_index '\x20' "${localIndex['left operand']}"
+  fi
+  emit '\x85\x83\x42\x00\x53'
+  emit_fault rule_fault
+  emit_index '\x20' "${localIndex['checked value']}"
+  return 0
+}
+
 function emit_operator(operator: string): boolean {
   valueKind="number"
+  if (( ruleArithmetic == 1 )) && [[ "$operator" == [-+*] ]]; then
+    emit_checked "$operator"
+    return 0
+  fi
   case "$operator" in
     '+') emit '\x7c' ;;
     '-') emit '\x7d' ;;
@@ -528,6 +571,38 @@ export function compile_number(text: string): boolean {
   read_tokens "$text"
   parse_ternary
   to_number
+  expect_end
+  return 0
+}
+
+function read_rule_tokens(text: string): boolean {
+  local token: string = ""
+  read_tokens "$text"
+  for token in "${tokens[@]}"; do
+    case "$token" in
+      end|[0-9]*|'('|')'|'!'|'+'|'-'|'*'|'=='|'!='|'<'|'<='|'>'|'>='|'&&'|'||') ;;
+      *) [[ -n "${localIndex[$token]:-}" ]] || refuse "a rule cannot use $token" ;;
+    esac
+  done
+  return 0
+}
+
+export function compile_rule_number(text: string): boolean {
+  read_rule_tokens "$text"
+  (( ruleArithmetic = 1 ))
+  parse_ternary
+  (( ruleArithmetic = 0 ))
+  [[ "$valueKind" == number ]] || refuse "a rule constant must be a number"
+  expect_end
+  return 0
+}
+
+export function compile_rule_test(text: string): boolean {
+  read_rule_tokens "$text"
+  (( ruleArithmetic = 1 ))
+  parse_ternary
+  (( ruleArithmetic = 0 ))
+  [[ "$valueKind" == test ]] || refuse "a rule condition must be a comparison"
   expect_end
   return 0
 }

@@ -104,6 +104,13 @@ function number_fault(): boolean {
   return 1
 }
 
+function rule_fault(): boolean {
+  start_message
+  put_words "a rule exceeds 63 bits"
+  stop_with 2
+  return 1
+}
+
 function reject_text(start: number, length: number): boolean {
   start_message
   put_text_bytes "$start" "$length"
@@ -211,7 +218,7 @@ function next_input(): boolean {
 function next_job(): boolean {
   host_claim
   (( result += firstDeclaration ))
-  (( result <= lastDeclaration )) || return 1
+  claimed_job "$result" "$firstDeclaration" "$lastDeclaration" || return 1
   (( currentDeclaration = result ))
   return 0
 }

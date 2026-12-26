@@ -1,0 +1,213 @@
+# typed: strong
+export function earlier_entry(index: number, count: number): boolean
+  ensures result == (index >= 0 && index < count)
+{
+  if (index < 0 || index >= count) {
+    return 1
+  }
+  return 0
+}
+
+export function bounded_digits(digits: number): boolean
+  ensures result == (digits >= 1 && digits <= 18)
+{
+  if (digits < 1 || digits > 18) {
+    return 1
+  }
+  return 0
+}
+
+export function canonical_digits(leading: number, digits: number): boolean
+  ensures result == (leading != 48 || digits == 1)
+{
+  if (leading == 48 && digits != 1) {
+    return 1
+  }
+  return 0
+}
+
+export function high_surrogate(code: number): boolean
+  ensures result == (code >= 55296 && code < 56320)
+{
+  if (code < 55296 || code >= 56320) {
+    return 1
+  }
+  return 0
+}
+
+export function low_surrogate(code: number): boolean
+  ensures result == (code >= 56320 && code < 57344)
+{
+  if (code < 56320 || code >= 57344) {
+    return 1
+  }
+  return 0
+}
+
+export function joined_surrogates(high: number, low: number, code: number): boolean
+  ensures result == (high >= 55296 && high <= 56319 && low >= 56320 && low <= 57343 && code == (high - 55296) * 1024 + low + 9216)
+  ensures !result || (code >= 65536 && code <= 1114111)
+{
+  if (high < 55296 || high > 56319 || low < 56320 || low > 57343) {
+    return 1
+  }
+  if (code - 65536 == (high - 55296) * 1024 + (low - 56320)) {
+    return 0
+  }
+  return 1
+}
+
+export function unicode_character(code: number, least: number): boolean
+  ensures result == (code >= least && code <= 1114111 && (code < 55296 || code > 57343))
+{
+  if (code < least || code > 1114111) {
+    return 1
+  }
+  if (code >= 55296 && code <= 57343) {
+    return 1
+  }
+  return 0
+}
+
+export function regular_height(height: number, stored: number): boolean
+  ensures result == (height >= 0 && height <= 4294967295 && stored == height + 2)
+  ensures !result || (stored > 1 && stored < 4294967298)
+{
+  if (height < 0 || height > 4294967295) {
+    return 1
+  }
+  if (stored - height == 2) {
+    return 0
+  }
+  return 1
+}
+
+export function names_family(known: number): boolean
+  ensures result == (known == 1 || known == 20 || known == 23 || known == 25 || known == 28 || known == 34 || known == 36 || known == 38 || known == 51)
+{
+  if (known == 1 || known == 51) {
+    return 0
+  }
+  if (known == 20 || known == 23 || known == 25 || known == 28) {
+    return 0
+  }
+  if (known == 34 || known == 36 || known == 38) {
+    return 0
+  }
+  return 1
+}
+
+export function names_constructor(known: number): boolean
+  ensures result == (known == 2 || known == 3 || known == 21 || known == 22 || known == 26 || known == 27 || known == 35 || known == 37 || known == 39 || known == 52 || known == 53)
+{
+  if (known == 2 || known == 3 || known == 52 || known == 53) {
+    return 0
+  }
+  if (known == 21 || known == 22 || known == 26 || known == 27) {
+    return 0
+  }
+  if (known == 35 || known == 37 || known == 39) {
+    return 0
+  }
+  return 1
+}
+
+export function names_operation(known: number): boolean
+  ensures result == ((known >= 4 && known <= 17) || known == 45)
+{
+  if (known == 45) {
+    return 0
+  }
+  if (known < 4 || known > 17) {
+    return 1
+  }
+  return 0
+}
+
+export function names_quotient(known: number): boolean
+  ensures result == (known >= 30 && known <= 33)
+{
+  if (known < 30 || known > 33) {
+    return 1
+  }
+  return 0
+}
+
+export function permitted_axiom(known: number): boolean
+  ensures result == (known == 40 || known == 42 || known == 43)
+{
+  if (known != 40 && known != 42 && known != 43) {
+    return 1
+  }
+  return 0
+}
+
+export function names_axiom(known: number): boolean
+  ensures result == (known == 40 || known == 42 || known == 43 || known == 50)
+{
+  if (known == 40 || known == 42) {
+    return 0
+  }
+  if (known == 43 || known == 50) {
+    return 0
+  }
+  return 1
+}
+
+export function target_statement(known: number): boolean
+  ensures result == (known == 44 || (known >= 46 && known <= 49))
+{
+  if (known == 44) {
+    return 0
+  }
+  if (known < 46 || known > 49) {
+    return 1
+  }
+  return 0
+}
+
+export function names_theorem(known: number): boolean
+  ensures result == (known == 44 || (known >= 46 && known <= 49) || (known >= 54 && known <= 58))
+{
+  if (known == 44) {
+    return 0
+  }
+  if (known >= 46 && known <= 49) {
+    return 0
+  }
+  if (known < 54 || known > 58) {
+    return 1
+  }
+  return 0
+}
+
+export function absent_axiom(kind: number, known: number, job: number): boolean
+  ensures result == (kind == 1 && known == 50 && job == 0)
+{
+  if (kind != 1 || known != 50 || job != 0) {
+    return 1
+  }
+  return 0
+}
+
+export function claimed_job(job: number, earliest: number, latest: number): boolean
+  ensures result == (job >= earliest && job <= latest)
+{
+  if (job < earliest || job > latest) {
+    return 1
+  }
+  return 0
+}
+
+export function full_account(passed: number, total: number): boolean
+  ensures result == (passed == total && total >= 1)
+  ensures !result || passed >= 1
+{
+  if (total < 1) {
+    return 1
+  }
+  if (passed != total) {
+    return 1
+  }
+  return 0
+}

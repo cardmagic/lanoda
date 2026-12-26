@@ -31,6 +31,7 @@ scripts/interpret-kernel.sh fixtures/hidden-index.ndjson
 
 | File | Content |
 |---|---|
+| `kernel/rules.lsh` | Small pure rules with proven contracts |
 | `kernel/arena.lsh` | Shared terms, substitution, universe comparison |
 | `kernel/natural.lsh` | Natural numbers of any size |
 | `kernel/check.lsh` | Type inference, reduction, conversion |
@@ -93,6 +94,37 @@ too large for its array.
   declaration. All five target statements must be
   present. `sorryAx` is the only challenge constant that can be absent from
   the solution.
+
+## Proven contracts
+
+`kernel/rules.lsh` contains 19 small pure rules with 22 `ensures` clauses. Z3
+proves each clause for all values of the arguments, through `lsc --verify`:
+
+```sh
+lsc --level strong --verify kernel/rules.lsh
+```
+
+| Rules | What Z3 proves |
+|---|---|
+| `permitted_axiom`, `names_axiom`, `absent_axiom` | The three permitted axioms, and the only challenge axiom that can be absent |
+| `names_family`, `names_constructor`, `names_operation`, `names_quotient`, `names_theorem` | The known names that are reserved for each kind of declaration |
+| `target_statement`, `full_account` | The five target statements. A full account has at least one declaration, and all declarations passed. |
+| `earlier_entry`, `claimed_job` | An index names an earlier record, and a job is in its range |
+| `bounded_digits`, `canonical_digits`, `regular_height` | Limits of numbers. A regular height stays between the two special heights. |
+| `high_surrogate`, `low_surrogate`, `joined_surrogates`, `unicode_character` | Valid characters. Two surrogates give a code from 65536 to 1114111. |
+
+A rule has no `requires` clause, so its callers have no condition to meet. The
+compiler refuses a rule that has one. It also refuses a rule that reads or
+changes a table or a variable, or that calls a function.
+
+A proof uses exact numbers. In the compiled kernel, a sum, a difference or a
+product in a rule that does not fit in a signed 64-bit number stops the run with status 2. The
+compiled rule does not check the `ensures` clauses again. The interpreter does.
+
+These proofs cover the rules only. They do not cover the calls of the rules or
+the other functions of the kernel, and they do not show that the kernel is
+correct. `tests/kernel-rules.test.lsh` compares the numbers in the rules with
+the names in `kernel/check.lsh`.
 
 ## Native arithmetic
 
@@ -165,6 +197,7 @@ checkers are test references only. They do not decide a verdict.
 | Command | Subject |
 |---|---|
 | `lvx lest tests/kernel.test.lsh` | All of the subjects below, with small samples |
+| `lvx lest tests/kernel-rules.test.lsh` | Proven contracts and the numbers of the known names |
 | `scripts/test-kernel-adversary.py` | Invalid exports, universes and arithmetic against Python models |
 | `scripts/test-kernel-mutations.py` | Changed Lean exports against an external checker |
 | `scripts/test-kernel-parity.py` | Compiled kernel against the interpreter |

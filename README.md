@@ -235,7 +235,10 @@ lsc --level strong --verify src/guards.lsh src/debruijn.lsh src/arity.lsh
 | `debruijn.lsh` | Shift and lowering bounds, context positions, binder cutoffs, field bounds and reversed projection slots |
 | `arity.lsh` | Family sizes, argument counts, recursor saturation, minor positions and the bounds of the equality recursor spine |
 
-CI requires all 27 postconditions to be proven and checks that reversing the
+The compiled kernel has 22 more proven postconditions in `kernel/rules.lsh`. See
+[its contracts](docs/compiled-kernel.md#proven-contracts).
+
+CI requires all of these postconditions to be proven and checks that reversing the
 child-order postcondition produces a counterexample. The proofs assume each
 function’s preconditions and use exact arithmetic. Calls involving mutable
 shell state or test blocks can report a skip. Their preconditions remain

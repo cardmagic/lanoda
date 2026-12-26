@@ -11,11 +11,21 @@ if ! lsc --level strong --verify mod.lsh bin/*.lsh src/*.lsh scripts/*.lsh tests
   exit 1
 fi
 cat "$scratch/guards"
-lsc --level strong --verify kernel/*.lsh compiler/*.lsh
+if ! lsc --level strong --verify kernel/*.lsh compiler/*.lsh > "$scratch/kernel" 2>&1; then
+  cat "$scratch/kernel" >&2
+  exit 1
+fi
+cat "$scratch/kernel"
 var expected: number = "$(awk '/^[[:space:]]+ensures / { n++ } END { print n+0 }' src/*.lsh)"
 var proven: number = "$(grep -c '^src/.*: note: proven .ensures ' "$scratch/guards" || true)"
 if (( expected < 27 || proven != expected )); then
   echo "Incomplete verification ($proven of $expected postconditions proven)" >&2
+  exit 1
+fi
+expected="$(awk '/^[[:space:]]+ensures / { n++ } END { print n+0 }' kernel/*.lsh)"
+proven="$(grep -c '^kernel/.*: note: proven .ensures ' "$scratch/kernel" || true)"
+if (( expected < 22 || proven != expected )); then
+  echo "Incomplete kernel verification ($proven of $expected postconditions proven)" >&2
   exit 1
 fi
 sed 's/ensures result == true/ensures result == false/' src/guards.lsh > "$scratch/broken.lsh"
@@ -28,4 +38,13 @@ if [[ "$code" != 1 ]] || ! grep -q 'check_dag_order.*counterexample' "$scratch/r
   exit 1
 fi
 grep 'check_dag_order.*counterexample' "$scratch/report"
+sed 's/known != 40 && known != 42/known != 40 \&\& known != 50 \&\& known != 42/' kernel/rules.lsh > "$scratch/axioms.lsh"
+code=0
+lsc --level strong --verify "$scratch/axioms.lsh" > "$scratch/report" 2>&1 || code=$?
+if [[ "$code" != 1 ]] || ! grep -q 'permitted_axiom.*counterexample.*known=50' "$scratch/report"; then
+  cat "$scratch/report" >&2
+  echo "Expected a counterexample for permitted_axiom and exit status 1, got status $code" >&2
+  exit 1
+fi
+grep 'permitted_axiom.*counterexample' "$scratch/report"
 lvx lest tests

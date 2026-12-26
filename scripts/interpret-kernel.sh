@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 bundle=$(mktemp "${TMPDIR:-/tmp}/lanoda-kernel.XXXXXX")
 trap 'rm -f "$bundle"' EXIT
 {
-  for module in arena natural check inductive primitive certificate load verify host; do
+  for module in rules arena natural check inductive primitive certificate load verify host; do
     sed -e '/^import /d' "$here/kernel/$module.lsh"
   done
   printf 'hostSecondPath="${2:-}"\nhost_open "$1"\nmain\n'

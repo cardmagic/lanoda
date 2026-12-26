@@ -1,0 +1,55 @@
+# typed: strong
+import { emit, refuse } from "./output.lsh"
+import { known_global } from "./unit.lsh"
+import { compile_rule_number, compile_rule_test, new_local, set_scalar } from "./expression.lsh"
+import { finish_function, start_function } from "./body.lsh"
+declare -gA localIndex
+declare -ga sourceText functionFirst functionLast
+declare -gi localCount=0 sourceLine=0
+
+function add_rule_constant(name: string, value: string): boolean {
+  known_global "$name" && refuse "constant $name hides a global"
+  [[ -z "${localIndex[$name]:-}" ]] || refuse "repeated constant $name"
+  compile_rule_number "$value"
+  localIndex["$name"]="$localCount"
+  new_local
+  set_scalar "$name"
+  return 0
+}
+
+function compile_rule_return(text: string): boolean {
+  case "$text" in
+    'return 0') emit '\x41\x00\x0f' ;;
+    'return 1') emit '\x41\x01\x0f' ;;
+    *) refuse "a rule cannot contain $text" ;;
+  esac
+  return 0
+}
+
+export function compile_rule(index: number): boolean {
+  local last: number = "$(( functionLast[index] ))"
+  local line: number = 0
+  local text: string = ""
+  start_function "$index"
+  for (( line = functionFirst[index]; line < last - 1; line++ )); do
+    (( sourceLine = line ))
+    text="${sourceText[line - 1]}"
+    if [[ "$text" =~ ^\ \ const\ ([A-Za-z_][A-Za-z0-9_]*):\ number\ =\ (.+)$ ]]; then
+      add_rule_constant "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+      continue
+    fi
+    [[ "$text" =~ ^\ \ if\ \((.+)\)\ \{$ ]] || refuse "a rule cannot contain $text"
+    compile_rule_test "${BASH_REMATCH[1]}"
+    emit '\x04\x40'
+    [[ "${sourceText[line]}" == "    "* && "${sourceText[line + 1]}" == "  }" ]] || refuse "a rule condition must have one return"
+    compile_rule_return "${sourceText[line]#    }"
+    emit '\x0b'
+    (( line += 2 ))
+  done
+  (( line == last - 1 )) || refuse "a rule must end with return"
+  (( sourceLine = line ))
+  [[ "${sourceText[line - 1]}" == "  "* ]] || refuse "a rule must end with return"
+  compile_rule_return "${sourceText[line - 1]#  }"
+  finish_function
+  return 0
+}

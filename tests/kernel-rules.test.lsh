@@ -1,0 +1,90 @@
+# typed: strong
+import { it, expect, run } from "gh:lucash-org/lest@^0"
+import { absent_axiom, bounded_digits, canonical_digits, claimed_job, earlier_entry, full_account, high_surrogate, joined_surrogates, low_surrogate, names_axiom, names_constructor, names_family, names_operation, names_quotient, names_theorem, permitted_axiom, regular_height, target_statement, unicode_character } from "../kernel/rules.lsh"
+
+declare -gA known
+while read -r word name value; do
+  [[ "$word" == const && "$name" == known* ]] && known["${name%:}"]="${value##*= }"
+done < kernel/check.lsh
+
+function follows_rule(rule: string, number: number): boolean {
+  case "$rule" in
+    names_family) names_family "$number" ;;
+    names_constructor) names_constructor "$number" ;;
+    names_operation) names_operation "$number" ;;
+    names_quotient) names_quotient "$number" ;;
+    names_axiom) names_axiom "$number" ;;
+    names_theorem) names_theorem "$number" ;;
+    permitted_axiom) permitted_axiom "$number" ;;
+    target_statement) target_statement "$number" ;;
+    *) return 2 ;;
+  esac
+}
+
+function accepted_names(rule: string): string {
+  local name: string = ""
+  for name in "${!known[@]}"; do
+    follows_rule "$rule" "${known[$name]}" && printf '%s\n' "${name#known}"
+  done | LC_ALL=C sort | tr '\n' ' '
+}
+
+it "permits exactly the three axioms" do
+  expect "$(accepted_names permitted_axiom)" to-be "Choice PropositionExtensionality QuotSound "
+  expect "$(accepted_names names_axiom)" to-be "Choice PropositionExtensionality QuotSound Sorry "
+done
+
+it "names the primitive constants of each kind" do
+  expect "$(accepted_names names_family)" to-be "Bool Char Eq Iff List Nat NatOrder Nonempty String "
+  expect "$(accepted_names names_constructor)" to-be "BoolFalse BoolTrue EqReflexive IffIntroduction ListCons ListNil NatOrderReflexive NatOrderStep NatSuccessor NatZero NonemptyIntroduction "
+  expect "$(accepted_names names_operation)" to-be "NatAdd NatAtMost NatDivide NatEqual NatGcd NatMultiply NatPower NatPredecessor NatRemainder NatShiftLeft NatShiftRight NatSubtract "
+  expect "$(accepted_names names_quotient)" to-be "Quot QuotInduction QuotLift QuotMake "
+  expect "$(accepted_names names_theorem)" to-be "DivisionByZero DivisionIdentity DivisorStep DivisorZero FunctionTarget HalfTarget PrimitiveTarget RemainderBound Target ZetaTarget "
+  expect "$(accepted_names target_statement)" to-be "FunctionTarget HalfTarget PrimitiveTarget Target ZetaTarget "
+done
+
+it "accepts only a full account" do
+  run -0 { full_account 5 5 }
+  run -1 { full_account 4 5 }
+  run -1 { full_account 6 5 }
+  run -1 { full_account 0 0 }
+done
+
+it "keeps numbers and entries in their range" do
+  run -0 { earlier_entry 4 5 }
+  run -1 { earlier_entry 5 5 }
+  run -1 { earlier_entry -1 5 }
+  run -0 { bounded_digits 18 }
+  run -1 { bounded_digits 19 }
+  run -1 { bounded_digits 0 }
+  run -0 { canonical_digits 48 1 }
+  run -1 { canonical_digits 48 2 }
+  run -0 { claimed_job 3 3 3 }
+  run -1 { claimed_job 4 3 3 }
+  run -0 { regular_height 4294967295 4294967297 }
+  run -1 { regular_height 4294967296 4294967298 }
+  run -1 { regular_height 7 8 }
+  run -0 { absent_axiom 1 "${known[knownSorry]}" 0 }
+  run -1 { absent_axiom 1 "${known[knownSorry]}" 4 }
+  run -1 { absent_axiom 3 "${known[knownSorry]}" 0 }
+done
+
+it "accepts only Unicode characters" do
+  run -0 { high_surrogate 55296 }
+  run -1 { high_surrogate 56320 }
+  run -0 { low_surrogate 57343 }
+  run -1 { low_surrogate 57344 }
+  run -0 { joined_surrogates 56319 57343 1114111 }
+  run -1 { joined_surrogates 56319 57343 1114110 }
+  run -0 { unicode_character 1114111 65536 }
+  run -1 { unicode_character 1114112 65536 }
+  run -1 { unicode_character 55296 2048 }
+  run -1 { unicode_character 127 128 }
+done
+
+it "proves each contract of the kernel for all values" do
+  local clauses: number = "$(grep -c '^  ensures ' kernel/rules.lsh)"
+  run -0 { lsc --level strong --verify kernel/rules.lsh }
+  expect "$(grep -c ': note: proven .ensures ' <<< "$output$stderr")" to-be "$clauses"
+  expect "$output$stderr" not to-contain "skipped"
+  expect "$(grep -c '^  requires ' kernel/rules.lsh)" to-be 0
+done
