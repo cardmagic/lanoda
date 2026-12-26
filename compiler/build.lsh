@@ -1,0 +1,53 @@
+# typed: strong
+import { compile_program } from "./module.lsh"
+
+declare -ga kernelModules
+kernelModules=(arena natural check inductive primitive certificate load verify machine digest)
+
+export function build_kernel(folder: string, output: string): boolean {
+  local name: string = ""
+  local -a paths
+  paths=()
+  for name in "${kernelModules[@]}"; do
+    paths+=("$folder/$name.lsh")
+  done
+  compile_program "$folder/storage.txt" "$output" "${paths[@]}" || return 1
+  return 0
+}
+
+function source_text(root: string): string {
+  local path: string = ""
+  env "$BASH" --version
+  for path in "$root"/compiler/*.lsh "$root"/kernel/*.lsh "$root/kernel/storage.txt"; do
+    printf '%s\n' "${path#"$root"/}"
+    printf '%s\n' "$(< "$path")"
+  done
+}
+
+function find_kernel(cache: string, text: string): boolean {
+  local folder: string = ""
+  for folder in "$cache"/kernel.*; do
+    [[ -s "$folder/kernel.wasm" && -f "$folder/source.txt" ]] || continue
+    if [[ "$(< "$folder/source.txt")" == "$text" ]]; then
+      kernelProgram="$folder/kernel.wasm"
+      return 0
+    fi
+  done
+  return 1
+}
+
+var kernelProgram: string = ""
+
+export function prepare_kernel(): boolean {
+  local root: string = "$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)"
+  local cache: string = "${LANODA_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/lanoda}"
+  local text: string = "$(source_text "$root")"
+  local folder: string = ""
+  find_kernel "$cache" "$text" && return 0
+  mkdir -p "$cache" || return 1
+  folder="$(mktemp -d "$cache/kernel.XXXXXX")" || return 1
+  build_kernel "$root/kernel" "$folder/kernel.wasm" || return 1
+  printf '%s\n' "$text" > "$folder/source.txt" || return 1
+  kernelProgram="$folder/kernel.wasm"
+  return 0
+}

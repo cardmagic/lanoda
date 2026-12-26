@@ -1,0 +1,83 @@
+# typed: strong
+declare -ga byteText
+declare -gi sourceLine=0
+var code: string = ""
+var encoded: string = ""
+var sourcePath: string = ""
+var sourceFunction: string = ""
+
+export function prepare_bytes(): boolean {
+  local value: number = 0
+  for (( value = 0; value < 256; value++ )); do
+    printf -v "byteText[value]" '\\x%02x' "$value"
+  done
+  return 0
+}
+
+export function refuse(message: string): boolean {
+  local place: string = "$sourcePath"
+  if (( sourceLine > 0 )); then
+    place+=":$sourceLine"
+  fi
+  if [[ -n "$sourceFunction" ]]; then
+    place+=": function $sourceFunction"
+  fi
+  printf '%s: %s\n' "$place" "$message" >&2
+  exit 1
+}
+
+export function emit(text: string): boolean {
+  code+="$text"
+  return 0
+}
+
+export function encode_unsigned(value: number): boolean {
+  encoded=""
+  while (( value > 127 )); do
+    encoded+="${byteText[(value & 127) | 128]}"
+    (( value = value >> 7 ))
+  done
+  encoded+="${byteText[value]}"
+  return 0
+}
+
+export function encode_signed(value: number): boolean {
+  encoded=""
+  while (( value > 63 || value < -64 )); do
+    encoded+="${byteText[(value & 127) | 128]}"
+    (( value = value >> 7 ))
+  done
+  encoded+="${byteText[value & 127]}"
+  return 0
+}
+
+export function emit_index(operation: string, index: number): boolean {
+  if (( index < 128 )); then
+    code+="$operation${byteText[index]}"
+    return 0
+  fi
+  encode_unsigned "$index"
+  code+="$operation$encoded"
+  return 0
+}
+
+export function emit_constant(value: number): boolean {
+  encode_signed "$value"
+  code+="\\x42$encoded"
+  return 0
+}
+
+export function encode_text(text: string): boolean {
+  local LC_ALL: string = "C"
+  local index: number = 0
+  local value: number = 0
+  local bytes: string = ""
+  for (( index = 0; index < ${#text}; index++ )); do
+    printf -v value '%d' "'${text:index:1}"
+    (( value >= 32 && value < 127 )) || refuse "fixed text must be printable ASCII"
+    bytes+="${byteText[value]}"
+  done
+  encode_unsigned "${#text}"
+  encoded+="$bytes"
+  return 0
+}

@@ -1,0 +1,195 @@
+# typed: strong
+import { emit, emit_index, encode_unsigned, refuse } from "./output.lsh"
+import { compile_effects, compile_test } from "./expression.lsh"
+import { compile_condition, compile_simple } from "./command.lsh"
+import { split_commands } from "./words.lsh"
+declare -gA localIndex functionSize
+declare -ga commandText commandLine loopBreak loopContinue sourceText functionNames functionFirst functionLast functionParameters
+declare -gi commandAt=0 localCount=0 blockDepth=0 loopDepth=0 sourceLine=0
+var code: string = ""
+var encoded: string = ""
+var sourceFunction: string = ""
+
+function take_command(): boolean {
+  (( commandAt < ${#commandText[@]} )) || refuse "function without end"
+  command="${commandText[commandAt]}"
+  (( sourceLine = commandLine[commandAt], commandAt += 1 ))
+  return 0
+}
+
+var command: string = ""
+
+function take_keyword(name: string): boolean {
+  take_command
+  [[ "$command" == "$name" ]] && return 0
+  [[ "$command" == "$name "* && "$name" != fi && "$name" != done ]] || refuse "expected $name, got $command"
+  (( commandAt -= 1 ))
+  command="${command#"$name"}"
+  commandText[commandAt]="${command#"${command%%[![:space:]]*}"}"
+  return 0
+}
+
+function open_block(operation: string): boolean {
+  emit "$operation"
+  (( blockDepth += 1 ))
+  return 0
+}
+
+function close_block(): boolean {
+  (( blockDepth -= 1 ))
+  emit '\x0b'
+  return 0
+}
+
+function compile_branches(): boolean {
+  local opened: number = 1
+  compile_condition "${command#if }"
+  open_block '\x04\x40'
+  take_keyword "then"
+  while :; do
+    compile_block
+    take_command
+    case "$command" in
+      'elif '*)
+        emit '\x05'
+        compile_condition "${command#elif }"
+        open_block '\x04\x40'
+        (( opened += 1 ))
+        take_keyword "then"
+        ;;
+      else*)
+        (( commandAt -= 1 ))
+        take_keyword "else"
+        emit '\x05'
+        compile_block
+        take_keyword "fi"
+        break
+        ;;
+      fi) break ;;
+      *) refuse "unexpected $command" ;;
+    esac
+  done
+  while (( opened > 0 )); do
+    close_block
+    (( opened -= 1 ))
+  done
+  return 0
+}
+
+function enter_loop(): boolean {
+  open_block '\x02\x40'
+  loopBreak[loopDepth]="$blockDepth"
+  open_block '\x03\x40'
+  loopContinue[loopDepth]="$blockDepth"
+  (( loopDepth += 1 ))
+  return 0
+}
+
+function leave_loop(): boolean {
+  emit '\x0c\x00'
+  close_block
+  close_block
+  (( loopDepth -= 1 ))
+  return 0
+}
+
+function compile_while(): boolean {
+  enter_loop
+  compile_condition "${command#while }"
+  emit '\x45\x0d\x01'
+  take_keyword "do"
+  compile_block
+  take_keyword "done"
+  leave_loop
+  return 0
+}
+
+function compile_for(): boolean {
+  local step: string = ""
+  local check: string = ""
+  [[ "$command" =~ ^for\ \(\(([^\;]*)\;([^\;]*)\;([^\;]*)\)\)$ ]] || refuse "loop $command"
+  check="${BASH_REMATCH[2]}"
+  step="${BASH_REMATCH[3]}"
+  compile_effects "${BASH_REMATCH[1]}"
+  enter_loop
+  compile_test "$check"
+  emit '\x45\x0d\x01'
+  open_block '\x02\x40'
+  (( loopContinue[loopDepth - 1] = blockDepth ))
+  take_keyword "do"
+  compile_block
+  take_keyword "done"
+  close_block
+  compile_effects "$step"
+  leave_loop
+  return 0
+}
+
+function compile_block(): boolean {
+  local count: number = 0
+  while :; do
+    take_command
+    (( count += 1 ))
+    case "$command" in
+      'elif '*|else|'else '*|fi|done|'}')
+        (( count > 1 )) || refuse "a block without a command"
+        (( commandAt -= 1 ))
+        return 0
+        ;;
+      'if '*) compile_branches ;;
+      'while '*) compile_while ;;
+      'for '*) compile_for ;;
+      *) compile_simple "$command" ;;
+    esac
+  done
+}
+
+function read_commands(first: number, last: number): boolean {
+  local index: number = 0
+  local text: string = ""
+  commandText=()
+  commandLine=()
+  for (( index = first; index <= last; index++ )); do
+    text="${sourceText[index - 1]}"
+    [[ "$text" =~ ^[[:space:]]*(#.*)?$ ]] && continue
+    (( sourceLine = index ))
+    split_commands "$text"
+    while (( ${#commandLine[@]} < ${#commandText[@]} )); do
+      commandLine+=("$index")
+    done
+  done
+  (( commandAt = 0 ))
+  return 0
+}
+
+function check_end(): boolean {
+  (( commandAt == ${#commandText[@]} - 1 && commandAt > 0 )) || refuse "text after the function body"
+  [[ "${commandText[commandAt - 1]}" =~ ^(return\ [01]|reject\ .*)$ ]] || refuse "a function must end with return or reject"
+  return 0
+}
+
+export function compile_function(index: number): boolean {
+  local name: string = ""
+  sourceFunction="${functionNames[index]}"
+  localIndex=()
+  (( localCount = 0, blockDepth = 0, loopDepth = 0 ))
+  local -a parameters
+  read -ra parameters <<< "${functionParameters[index]}"
+  for name in "${parameters[@]}"; do
+    localIndex["$name"]="$localCount"
+    (( localCount += 1 ))
+  done
+  read_commands "$(( functionFirst[index] ))" "$(( functionLast[index] ))"
+  code=""
+  compile_block
+  check_end
+  emit '\x41\x01\x0b'
+  local body: string = "$code"
+  code=""
+  emit_index '\x01' "$(( localCount - ${functionSize[$sourceFunction]} ))"
+  code+="\\x7e$body"
+  encode_unsigned "$(( ${#code} / 4 ))"
+  code="$encoded$code"
+  sourceFunction=""
+  return 0
+}

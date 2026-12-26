@@ -1,0 +1,552 @@
+# typed: strong
+import { emit, emit_constant, emit_index, refuse } from "./output.lsh"
+import { bounded_literal, emit_function, emit_literal, width_shift } from "./unit.lsh"
+declare -gA localIndex constantText globalIndex arrayBits arrayWidth arrayClass arrayDeclared arrayMemory arrayOffset
+declare -ga tokens ranks
+declare -gi tokenAt=0 localCount=0 shiftBits=0
+var valueKind: string = "number"
+var literalValue: string = ""
+
+const tokenPattern: string = '^[[:space:]]*([0-9]+|[A-Za-z_][A-Za-z0-9_]*|<<=|>>=|\+\+|--|<=|>=|==|!=|&&|\|\||<<|>>|[-+*/%&|^]=|[-+*/%&|^~!<>=?:,()]|\[|\])'
+
+function token_rank(token: string): boolean {
+  case "$token" in
+    '||') ranks+=(1) ;;
+    '&&') ranks+=(2) ;;
+    '|') ranks+=(3) ;;
+    '^') ranks+=(4) ;;
+    '&') ranks+=(5) ;;
+    '=='|'!=') ranks+=(6) ;;
+    '<'|'<='|'>'|'>=') ranks+=(7) ;;
+    '<<'|'>>') ranks+=(8) ;;
+    '+'|'-') ranks+=(9) ;;
+    '*'|'/'|'%') ranks+=(10) ;;
+    *) ranks+=(0) ;;
+  esac
+  return 0
+}
+
+export function read_tokens(text: string): boolean {
+  local rest: string = "${text%"${text##*[![:space:]]}"}"
+  tokens=()
+  ranks=()
+  (( tokenAt = 0 ))
+  while [[ -n "$rest" ]]; do
+    [[ "$rest" =~ $tokenPattern ]] || refuse "arithmetic text $rest"
+    tokens+=("${BASH_REMATCH[1]}")
+    token_rank "${BASH_REMATCH[1]}"
+    rest="${rest:${#BASH_REMATCH[0]}}"
+  done
+  tokens+=("end")
+  ranks+=(0)
+  return 0
+}
+
+function expect_token(wanted: string): boolean {
+  [[ "${tokens[tokenAt]}" == "$wanted" ]] || refuse "expected $wanted, got ${tokens[tokenAt]} in ${tokens[*]}"
+  (( tokenAt += 1 ))
+  return 0
+}
+
+export function expect_end(): boolean {
+  (( tokenAt == ${#tokens[@]} - 1 )) || refuse "unexpected ${tokens[tokenAt]} in ${tokens[*]}"
+  return 0
+}
+
+export function to_number(): boolean {
+  if [[ "$valueKind" == test ]]; then
+    emit '\xad'
+    valueKind="number"
+  fi
+  return 0
+}
+
+export function to_test(): boolean {
+  if [[ "$valueKind" == number ]]; then
+    emit '\x42\x00\x52'
+    valueKind="test"
+  fi
+  return 0
+}
+
+export function new_local(): boolean {
+  (( localCount += 1 ))
+  return 0
+}
+
+function reserve(name: string): boolean {
+  if [[ -z "${localIndex[$name]:-}" ]]; then
+    localIndex["$name"]="$localCount"
+    new_local
+  fi
+  return 0
+}
+
+export function get_scalar(name: string): boolean {
+  if [[ -n "${localIndex[$name]:-}" ]]; then
+    emit_index '\x20' "${localIndex[$name]}"
+  elif [[ -n "${globalIndex[$name]:-}" ]]; then
+    emit_index '\x23' "${globalIndex[$name]}"
+  elif [[ -n "${constantText[$name]:-}" ]]; then
+    emit_constant "${constantText[$name]}"
+    literalValue="${constantText[$name]}"
+  else
+    refuse "undeclared scalar $name"
+  fi
+  return 0
+}
+
+export function set_scalar(name: string): boolean {
+  if [[ -n "${localIndex[$name]:-}" ]]; then
+    emit_index '\x21' "${localIndex[$name]}"
+  elif [[ -n "${globalIndex[$name]:-}" ]]; then
+    emit_index '\x24' "${globalIndex[$name]}"
+  else
+    refuse "cannot assign to $name"
+  fi
+  return 0
+}
+
+function fault_unless_inside(name: string, slot: string): boolean {
+  if [[ "${arrayClass[$name]}" == window ]]; then
+    emit_index '\x20' "${localIndex[$slot]}"
+    get_scalar lineLimit
+  else
+    emit_index '\x20' "${localIndex[$slot]}"
+    emit_constant "$(( 1 << ${arrayBits[$name]} ))"
+  fi
+  emit '\x5a\x04\x40'
+  array_fault "$name" "$slot"
+  return 0
+}
+
+function array_fault(name: string, slot: string): boolean {
+  emit_literal "$name"
+  emit_index '\x20' "${localIndex[$slot]}"
+  emit_function array_fault 3
+  emit '\x1a\x00\x0b'
+  return 0
+}
+
+function memory_operand(operation: string, alignment: number, name: string): boolean {
+  emit "$operation"
+  emit_index '' "$(( alignment | 64 ))"
+  emit_index '' "${arrayMemory[$name]}"
+  emit_index '' "${arrayOffset[$name]}"
+  return 0
+}
+
+function push_address(name: string, slot: string): boolean {
+  emit_index '\x20' "${localIndex[$slot]}"
+  if [[ "${arrayClass[$name]}" == window ]]; then
+    get_scalar lineStart
+    emit '\x7c\xa7'
+    return 0
+  fi
+  emit '\xa7'
+  width_shift "$name"
+  if (( shiftBits > 0 )); then
+    emit_index '\x41' "$shiftBits"
+    emit '\x74'
+  fi
+  return 0
+}
+
+function need_array(name: string): boolean {
+  [[ -n "${arrayDeclared[$name]:-}" ]] || refuse "undeclared array $name"
+  return 0
+}
+
+function load_slot(name: string, slot: string): boolean {
+  local source: string = "$name"
+  fault_unless_inside "$name" "$slot"
+  push_address "$name" "$slot"
+  if [[ "${arrayClass[$name]}" == window ]]; then
+    source="hostBytes"
+  fi
+  case "${arrayWidth[$name]}" in
+    u8) memory_operand '\x31' 0 "$source" ;;
+    u16) memory_operand '\x33' 1 "$source" ;;
+    u32) memory_operand '\x35' 2 "$source" ;;
+    *) memory_operand '\x29' 3 "$source" ;;
+  esac
+  valueKind="number"
+  literalValue=""
+  return 0
+}
+
+function guard_store(name: string): boolean {
+  local region: string = ""
+  case "${arrayClass[$name]}" in
+    window) refuse "the program cannot store to $name" ;;
+    frozen)
+      get_scalar frozen
+      emit '\x50\x45\x04\x40'
+      phase_fault "$name"
+      ;;
+    private)
+      get_scalar frozen
+      emit '\x50\x04\x40'
+      phase_fault "$name"
+      ;;
+    region*)
+      region="${arrayClass[$name]#region }"
+      emit_index '\x20' "${localIndex['store index']}"
+      get_scalar "${region}Low"
+      emit '\x7d'
+      get_scalar "${region}Span"
+      emit '\x5a\x04\x40'
+      array_fault "$name" 'store index'
+      ;;
+  esac
+  return 0
+}
+
+function phase_fault(name: string): boolean {
+  emit_literal "$name"
+  emit_function phase_fault 2
+  emit '\x1a\x00\x0b'
+  return 0
+}
+
+function guard_value(name: string): boolean {
+  local limit: number = 255
+  case "${arrayWidth[$name]}" in
+    i64) return 0 ;;
+    u16) (( limit = 65535 )) ;;
+    u32) (( limit = 4294967295 )) ;;
+  esac
+  emit_index '\x20' "${localIndex['store value']}"
+  emit_constant "$limit"
+  emit '\x56\x04\x40'
+  emit_literal "$name"
+  emit_index '\x20' "${localIndex['store value']}"
+  emit_function value_fault 3
+  emit '\x1a\x00\x0b'
+  return 0
+}
+
+function store_slot(name: string): boolean {
+  to_number
+  emit_index '\x21' "${localIndex['store value']}"
+  fault_unless_inside "$name" 'store index'
+  guard_store "$name"
+  guard_value "$name"
+  push_address "$name" 'store index'
+  emit_index '\x20' "${localIndex['store value']}"
+  case "${arrayWidth[$name]}" in
+    u8) memory_operand '\x3c' 0 "$name" ;;
+    u16) memory_operand '\x3d' 1 "$name" ;;
+    u32) memory_operand '\x3e' 2 "$name" ;;
+    *) memory_operand '\x37' 3 "$name" ;;
+  esac
+  return 0
+}
+
+function parse_name(name: string): boolean {
+  [[ "$name" =~ ^[A-Za-z_] ]] || refuse "unexpected $name in ${tokens[*]}"
+  if [[ "${tokens[tokenAt]}" != "[" ]]; then
+    get_scalar "$name"
+    valueKind="number"
+    return 0
+  fi
+  need_array "$name"
+  (( tokenAt += 1 ))
+  parse_ternary
+  to_number
+  expect_token "]"
+  reserve 'load index'
+  emit_index '\x21' "${localIndex['load index']}"
+  load_slot "$name" 'load index'
+  return 0
+}
+
+function parse_literal(digits: string): boolean {
+  [[ "$digits" =~ ^0[0-9] ]] && refuse "octal literal"
+  bounded_literal "$digits" || refuse "literal exceeds 63 bits"
+  emit_constant "$digits"
+  literalValue="$digits"
+  valueKind="number"
+  return 0
+}
+
+function parse_unary(): boolean {
+  local token: string = "${tokens[tokenAt]}"
+  (( tokenAt += 1 ))
+  literalValue=""
+  case "$token" in
+    -)
+      emit '\x42\x00'
+      parse_unary
+      to_number
+      emit '\x7d'
+      ;;
+    '~')
+      parse_unary
+      to_number
+      emit '\x42\x7f\x85'
+      ;;
+    '!')
+      parse_unary
+      if [[ "$valueKind" == test ]]; then emit '\x45'; else emit '\x50'; fi
+      valueKind="test"
+      ;;
+    '(')
+      parse_ternary
+      expect_token ")"
+      return 0
+      ;;
+    [0-9]*)
+      parse_literal "$token"
+      return 0
+      ;;
+    *)
+      parse_name "$token"
+      return 0
+      ;;
+  esac
+  literalValue=""
+  return 0
+}
+
+function emit_number_fault(): boolean {
+  emit '\x04\x40'
+  emit_function number_fault 0
+  emit '\x1a\x00\x0b'
+  return 0
+}
+
+function emit_division(operator: string): boolean {
+  local operation: string = '\x7f'
+  if [[ "$operator" == "%" ]]; then
+    operation='\x81'
+  fi
+  if [[ -n "$literalValue" && "$literalValue" != 0 && "$literalValue" != -* ]]; then
+    emit "$operation"
+    return 0
+  fi
+  reserve 'right operand'
+  reserve 'left operand'
+  emit_index '\x22' "${localIndex['right operand']}"
+  emit '\x50'
+  emit_number_fault
+  emit_index '\x21' "${localIndex['left operand']}"
+  emit_index '\x20' "${localIndex['right operand']}"
+  emit '\x42\x7f\x51\x04\x7e\x42\x00'
+  if [[ "$operator" == "/" ]]; then
+    emit_index '\x20' "${localIndex['left operand']}"
+    emit '\x7d'
+  fi
+  emit '\x05'
+  emit_index '\x20' "${localIndex['left operand']}"
+  emit_index '\x20' "${localIndex['right operand']}"
+  emit "$operation"
+  emit '\x0b'
+  return 0
+}
+
+function emit_shift(operation: string): boolean {
+  if [[ -n "$literalValue" && "$literalValue" != -* ]] && (( literalValue < 64 )); then
+    emit "$operation"
+    return 0
+  fi
+  reserve 'right operand'
+  emit_index '\x22' "${localIndex['right operand']}"
+  emit '\x42\x3f\x56'
+  emit_number_fault
+  emit_index '\x20' "${localIndex['right operand']}"
+  emit "$operation"
+  return 0
+}
+
+function emit_operator(operator: string): boolean {
+  valueKind="number"
+  case "$operator" in
+    '+') emit '\x7c' ;;
+    '-') emit '\x7d' ;;
+    '*') emit '\x7e' ;;
+    '/'|'%') emit_division "$operator" ;;
+    '&') emit '\x83' ;;
+    '|') emit '\x84' ;;
+    '^') emit '\x85' ;;
+    '<<') emit_shift '\x86' ;;
+    '>>') emit_shift '\x87' ;;
+    *) emit_comparison "$operator" ;;
+  esac
+  return 0
+}
+
+function emit_comparison(operator: string): boolean {
+  valueKind="test"
+  case "$operator" in
+    '==') emit '\x51' ;;
+    '!=') emit '\x52' ;;
+    '<') emit '\x53' ;;
+    '>') emit '\x55' ;;
+    '<=') emit '\x57' ;;
+    '>=') emit '\x59' ;;
+    *) refuse "operator $operator" ;;
+  esac
+  return 0
+}
+
+function parse_choice(operator: string, rank: number): boolean {
+  to_test
+  if [[ "$operator" == "&&" ]]; then
+    emit '\x04\x7f'
+  else
+    emit '\x04\x7f\x41\x01\x05'
+  fi
+  parse_binary "$(( rank + 1 ))"
+  to_test
+  if [[ "$operator" == "&&" ]]; then
+    emit '\x05\x41\x00'
+  fi
+  emit '\x0b'
+  return 0
+}
+
+function parse_binary(least: number): boolean {
+  local operator: string = ""
+  local rank: number = 0
+  parse_unary
+  while (( ranks[tokenAt] >= least && ranks[tokenAt] > 0 )); do
+    operator="${tokens[tokenAt]}"
+    (( rank = ranks[tokenAt], tokenAt += 1 ))
+    if (( rank < 3 )); then
+      parse_choice "$operator" "$rank"
+    else
+      to_number
+      parse_binary "$(( rank + 1 ))"
+      to_number
+      emit_operator "$operator"
+    fi
+    literalValue=""
+  done
+  return 0
+}
+
+export function parse_ternary(): boolean {
+  parse_binary 1
+  [[ "${tokens[tokenAt]}" == "?" ]] || return 0
+  (( tokenAt += 1 ))
+  to_test
+  emit '\x04\x7e'
+  parse_ternary
+  to_number
+  expect_token ":"
+  emit '\x05'
+  parse_ternary
+  to_number
+  emit '\x0b'
+  literalValue=""
+  return 0
+}
+
+function assign_scalar(name: string, operator: string): boolean {
+  case "$operator" in
+    '++'|'--')
+      get_scalar "$name"
+      emit '\x42\x01'
+      ;;
+    '=')
+      parse_ternary
+      to_number
+      set_scalar "$name"
+      return 0
+      ;;
+    '+='|'-='|'*='|'|='|'&='|'^=')
+      get_scalar "$name"
+      parse_ternary
+      to_number
+      ;;
+    *) refuse "an arithmetic statement must assign, got $operator" ;;
+  esac
+  literalValue=""
+  emit_operator "${operator:0:1}"
+  set_scalar "$name"
+  return 0
+}
+
+function assign_array(name: string, operator: string): boolean {
+  case "$operator" in
+    '=')
+      parse_ternary
+      store_slot "$name"
+      return 0
+      ;;
+    '++'|'--')
+      load_slot "$name" 'store index'
+      emit '\x42\x01'
+      ;;
+    '+='|'-='|'*='|'|='|'&='|'^=')
+      load_slot "$name" 'store index'
+      parse_ternary
+      to_number
+      ;;
+    *) refuse "an arithmetic statement must assign, got $operator" ;;
+  esac
+  literalValue=""
+  emit_operator "${operator:0:1}"
+  store_slot "$name"
+  return 0
+}
+
+function parse_effect(): boolean {
+  local name: string = "${tokens[tokenAt]}"
+  local operator: string = ""
+  (( tokenAt += 1 ))
+  if [[ "$name" == "++" || "$name" == "--" ]]; then
+    operator="$name"
+    name="${tokens[tokenAt]}"
+    (( tokenAt += 1 ))
+    assign_scalar "$name" "$operator"
+    return 0
+  fi
+  [[ "$name" =~ ^[A-Za-z_] ]] || refuse "an arithmetic statement must assign"
+  if [[ "${tokens[tokenAt]}" == "[" ]]; then
+    need_array "$name"
+    (( tokenAt += 1 ))
+    parse_ternary
+    to_number
+    expect_token "]"
+    reserve 'store index'
+    reserve 'store value'
+    emit_index '\x21' "${localIndex['store index']}"
+    operator="${tokens[tokenAt]}"
+    (( tokenAt += 1 ))
+    assign_array "$name" "$operator"
+    return 0
+  fi
+  operator="${tokens[tokenAt]}"
+  (( tokenAt += 1 ))
+  assign_scalar "$name" "$operator"
+  return 0
+}
+
+export function compile_number(text: string): boolean {
+  read_tokens "$text"
+  parse_ternary
+  to_number
+  expect_end
+  return 0
+}
+
+export function compile_test(text: string): boolean {
+  read_tokens "$text"
+  parse_ternary
+  to_test
+  expect_end
+  return 0
+}
+
+export function compile_effects(text: string): boolean {
+  read_tokens "$text"
+  parse_effect
+  while [[ "${tokens[tokenAt]}" == "," ]]; do
+    (( tokenAt += 1 ))
+    parse_effect
+  done
+  expect_end
+  return 0
+}
