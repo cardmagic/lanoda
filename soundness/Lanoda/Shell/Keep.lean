@@ -859,7 +859,7 @@ theorem note_node_any {n s i j l r} {Q : Int → State → Prop} (hj : 0 ≤ j �
     have cap : (program.width "nodeTag").capacity = 536870912 := rfl
     simp at a b c d
     simp [noteTail, f_note_node, binary, truth, a, b, c, d]
-    refine fun _ c1 _ _ _ _ _ _ _ _ _ _ _ _ _ _ => ⟨fun _ _ _ _ _ => ?_, fun _ => ?_⟩ <;>
+    refine fun _ c1 _ _ _ _ _ _ _ _ _ _ _ _ _ _ => ⟨fun _ _ _ _ _ => ?_, fun _ => ⟨fun _ _ _ _ _ => ?_, fun _ => ?_⟩⟩ <;>
       refine h _ ⟨fun x q => ?_, fun _ _ => rfl⟩ (by omega) (by simp) (by simp) ⟨g "open", e, by simp⟩ (fun x q k hk => ?_)
     all_goals first
       | (simp at q; simp [q]; done)

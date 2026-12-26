@@ -182,7 +182,7 @@ theorem note_tail {n s f g m} {Q : Flow → Frame → State → Prop} (hs : Core
   have nf : (program.width "nodeFree").high = 65535 := rfl
   have fin := fun q => h (g "open") k.plain (by omega) q k.nested (by omega)
   simp only [written, ← k.left, ← k.right, ← b, ← t] at fin
-  refine ⟨fun _ _ _ _ _ => fin (by omega), fun z => ?_⟩
+  refine ⟨fun _ _ _ _ _ => fin (by omega), fun z => ⟨fun _ _ _ _ _ => fin (by omega), fun _ => ?_⟩⟩
   replace fin := fin (by omega)
   rw [z] at fin
   have e : setAt (s.array "nodeFree") (s.scalar "nodeCount") 0 = s.array "nodeFree" := by

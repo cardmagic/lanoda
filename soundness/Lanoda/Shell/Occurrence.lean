@@ -1,5 +1,5 @@
 import Lanoda.Shell.Strict
-/-! The checks of the fields of a constructor prove positivity in the theory. No earlier declaration of the file has a family, so the kernel adds no nested family. -/
+/-! The checks of the fields of a constructor prove positivity in the theory. Each earlier family has no parameters, so the kernel adds no nested family. -/
 namespace Lanoda.Shell
 open Kernel Lanoda.Full Lanoda.Full.Form
 variable {W : World} {us : List Nat} {R : Setting}
@@ -70,27 +70,83 @@ theorem matched_head {t Ps P x0 h y0} (m : Matches (typing sw inj uniq cons R e)
         exact .app (vy.grow ty) (by simpa using Sees.free (S := S.push Ps.reverse.length E) (k := 0) (n := Ps.reverse.length) (by simp [Scope.push]))
 end
 
-/-- No earlier declaration has a family. -/
-def Lone (z : State) : Prop := ∀ c, z.array "constantKind" c = 6 → ¬z.array "constantJob" c < z.scalar "currentDeclaration"
+/-- Each family of an earlier declaration has no parameters. Then the group cannot be in a parameter of an earlier family, so the kernel adds no nested family. -/
+def Lone (z : State) : Prop := ∀ c, z.array "constantKind" c = 6 → z.array "constantJob" c < z.scalar "currentDeclaration" → z.array "inductiveParameters" c = 0
 
-theorem Widens.none {z m G} (l : Lone z) (h : Widens z m G) : G = [] := by
+theorem Mentions.args {C : Int → Prop} {h : Term} : ∀ {ws : List Term}, (applied h ws).Mentions C → h.Mentions C ∨ ∃ a ∈ ws, a.Mentions C
+  | [], m => .inl m
+  | w :: ws, m => by
+    rcases m with m | m
+    · rcases Mentions.args (ws := ws) m with m | ⟨a, x, y⟩
+      · exact .inl m
+      · exact .inr ⟨a, List.mem_cons_of_mem _ x, y⟩
+    · exact .inr ⟨w, List.mem_cons_self .., m⟩
+
+/-- A type of an earlier family does not contain the group. -/
+theorem Lone.quiet {z t c ls us ws p} (l : Lone z) (i : Instance z t c ls us ws p) (early : z.array "constantJob" c < z.scalar "currentDeclaration") :
+    ¬t.Mentions (Current z) := by
+  intro m
+  have n := i.parameters
+  rw [l c i.kind early] at n
+  obtain rfl : us = [] := List.eq_nil_of_length_eq_zero (by omega)
+  rw [← i.whole, ← i.head] at m
+  rcases Mentions.args m with m | ⟨a, x, y⟩
+  · have m : z.array "constantJob" c = z.scalar "currentDeclaration" := m
+    omega
+  · exact i.positive a x y
+
+theorem Widens.none {z m G} (l : Lone z) (q : m.Mentions (Current z)) (h : Widens z m G) : G = [] := by
   rcases h with h | ⟨c, ls, us, ws, p, i, n⟩
   · exact h
-  · exact absurd n.earlier (l c i.kind)
+  · exact absurd q (l.quiet i n.earlier)
+
+theorem Positive.mentions {C L t Is m} (h : Positive R C L t Is m) : m.Mentions C := by
+  cases h with
+  | nil _ _ q => exact q
+  | snoc _ _ _ q => exact q
 
 theorem Fielded.none {T : Typing R} {z L l0 t Hs Fs m Hs'} (l : Lone z) (h : Fielded T z L l0 t Hs Fs m Hs') : Hs' = Hs := by
   induction h with
   | nil => rfl
   | snoc _ _ _ a ih =>
     subst ih
-    rcases a with ⟨rfl, _⟩ | ⟨_, _, _, w, _⟩
+    rcases a with ⟨rfl, _⟩ | ⟨_, _, _, w, q, _⟩
     · simp
-    · simp [w.none l]
+    · simp [w.none l q.mentions]
 
-theorem Expanded.none {T : Typing R} {z L types l0 Hs0 Hs k i d} (l : Lone z) (h : Expanded T z L types l0 Hs0 Hs k i d) : Hs = Hs0 := by
+theorem applied_heads {c d : Int} {ls ms : List Level} : ∀ {vs ws : List Term}, applied (.const c ls) vs = applied (.const d ms) ws → c = d
+  | [], [], h => (Term.const.inj h).1
+  | [], _ :: _, h => by cases h
+  | _ :: _, [], h => by cases h
+  | _ :: _, _ :: _, h => applied_heads (Term.app.inj h).1
+
+/-- The result of a constructor belongs to a family of the group. Thus it does not add a family. -/
+theorem Constructed.none {T : Typing R} {z L l0 k fam t Hs Fs m Hs' G} {c : Int} {ls : List Level} {vs : List Term} (l : Lone z) (cur : Current z c)
+    (q : Hs[fam]? = some (c, applied (.const c ls) vs)) (h : Constructed T z L l0 k fam t Hs Fs m Hs' G) : G = [] := by
+  rcases h.widens with w | ⟨c2, ls2, us2, ws2, p2, i2, n2⟩
+  · exact w
+  · obtain ⟨c1, ls1, us1, ws1, p1, h1, i1, e, o⟩ := h.belongs
+    rw [h.fields.none l, List.getElem?_append_left (List.getElem?_eq_some_iff.1 q).1, q] at e
+    obtain rfl := Option.some.inj e
+    have same : c2 = c1 := by
+      have := i2.whole.trans i1.whole.symm
+      rw [← i2.head, ← i1.head, ← applied_append, ← applied_append] at this
+      exact applied_heads this
+    have : c1 = c := by
+      rcases o with o | ⟨o, _⟩
+      · rw [← i1.head] at o; exact applied_heads o
+      · exact o.symm
+    have x := n2.earlier
+    have cur : z.array "constantJob" c = z.scalar "currentDeclaration" := cur
+    rw [same, this] at x
+    omega
+
+theorem Expanded.none {T : Typing R} {z L types l0 Hs0 Hs k i d} (l : Lone z) (own : ∀ h ∈ Hs0, Current z h.1) (h : Expanded T z L types l0 Hs0 Hs k i d) : Hs = Hs0 := by
   induction h with
   | start => rfl
-  | constructor _ _ _ _ _ _ c ih => rw [c.fields.none l, c.widens.none l, List.append_nil, ih]
+  | constructor _ q _ _ _ _ c ih =>
+    subst ih
+    rw [c.fields.none l, c.none l (own _ (List.mem_of_getElem? q)) q, List.append_nil]
   | next _ _ _ _ ih => exact ih
 
 /-- The table of the families when it has only the families `name j` of the group. -/
@@ -107,6 +163,12 @@ theorem heads_get {names ls Ps types k h} (q : (headsOf names ls Ps types)[k]? =
   rw [headsOf_length] at lt
   refine ⟨lt, ?_⟩
   simpa [headsOf] using q.symm
+
+theorem OwnTable.own {ps z Ps names name types} (o : OwnTable W us ps z Ps names name types) {ls} : ∀ h ∈ headsOf names ls Ps types, Current z h.1 := by
+  intro h m
+  obtain ⟨k, q⟩ := List.getElem?_of_mem m
+  obtain ⟨lt, rfl⟩ := heads_get q
+  simpa [o.names k lt] using o.current k lt
 
 section
 variable {z : State} {Ps : List Term} {names : Int → Int} {name : Nat → Nat} {types : Nat}
@@ -270,12 +332,12 @@ theorem OwnTable.shapely (o : OwnTable W us us z Ps names name types) {l0 m0 Fs 
       rw [← len] at al
       rcases al with ⟨_, a⟩ | ⟨Is, n, k, w, po, be⟩
       · exact absent_strict sw e o.unused a f sD tD
-      · rw [w.none o.lone, List.append_nil] at be
+      · rw [w.none o.lone po.mentions, List.append_nil] at be
         refine positive_strict sw e o.unused po (fun S G y B f v t => ?_) S G _ _ f sD tD
         obtain ⟨lt, h, es, A, rfl, q, u⟩ := o.found (Xs := Fs ++ Is) be (by simpa using f) v t
         exact .family lt q u
 end
-/-- Without an earlier family, `open_recursive_field` does not change the table of families. This is the condition `ReopenSpec` of
+/-- When each earlier family has no parameters, `open_recursive_field` does not change the table of families. This is the condition `ReopenSpec` of
 the theorems about the recursors. -/
 theorem reopen_lone {R : Setting} {T : Typing R} {ok : Nat → Term → Prop} (K : Limits R ok) {n base z Hs}
     (hf : ∀ m, TotalSpec R "reduce_full" [] m) (he : ∀ m, EqualSpec T m) (lone : Lone z)
@@ -284,7 +346,7 @@ theorem reopen_lone {R : Setting} {T : Typing R} {ok : Nat → Term → Prop} (K
   refine open_recursive_field_step K hf o dz pb paid zn few hd cl lt no fun k v Is m j ov gv cv fw po cm lm hm => ?_
   refine match_family_step he ov dz hh (by omega) zn hm cm (fun c ls vs a b => have q := (so Is m po).narrow c ls vs a b; ⟨q.1, q.2.1⟩)
     (so Is m po).pair (fun _ _ _ q => absurd q (by decide))
-    (fun x c ls us ws p k h ox cx gx ins eh eq mt _ => ?_) fun _ _ c _ _ _ _ _ _ _ _ ins _ early _ => absurd early (lone c ins.kind)
+    (fun x c ls us ws p k h ox cx gx ins eh eq mt _ => ?_) fun _ _ c _ _ _ _ _ _ _ _ ins _ early _ => absurd po.mentions (lone.quiet ins early)
   have cr := (Calmly.refl (R := R) ox.went.inv).result j
   exact yes _ Is m k (ox.later cr.1 (Int.le_refl _) cr.2) ((gv.trans gx).trans cr.1.grow)
     (by rw [show cost { x with scalar := set x.scalar "result" j } = cost x by simp [cost]]; omega) fw po ⟨c, ls, us, ws, p, h, ins, eh, eq⟩

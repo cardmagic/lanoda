@@ -108,7 +108,7 @@ theorem Basis.regularity (h : Basis W) (as : Assembled W) : Regularity W := ⟨h
 theorem file_sound_basis (basis : ∀ W, Assembled W → Basis W) {W s w} (f : Filed bare s) (p : Passes bare s W w) : WellTyped W :=
   whole_file_sound (fun V as => (basis V as).regularity as) f p
 
-/-- When the kernel accepts a group after a file without families, the theory with the new rules is correct. In this theory, a recursor of the group with a
+/-- When the kernel accepts a group whose earlier families have no parameters, the theory with the new rules is correct. In this theory, a recursor of the group with a
 constructor of its family is equal to its reduct. The reduct starts with the value of the rule in the file. -/
 theorem group_contracts (as : Assembled W) (df : Definitional W) (reg : ∀ V, Assembled V → Regularity V)
     {c start types pcount number name type starts maker form recursor params shape} {F M : Nat}

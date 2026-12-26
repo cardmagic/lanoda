@@ -1,4 +1,5 @@
 import Lanoda.Shell.Member
+import Lanoda.Shell.Crowd
 /-! `check_constructor_fields`: each field of a constructor has a small universe and is positive, and the result is the family itself. -/
 namespace Lanoda.Shell
 open Kernel
@@ -103,19 +104,29 @@ def fieldsLoop : Stmt := match dropParts 8 f_check_constructor_fields.body with
   | .seq l _ => l
   | _ => .skip
 
-theorem fields_loop (K : Limits R ok) (P : Comparing R) {n base z s Ps l0 t Hs} {f : Frame}
+theorem fields_loop (K : Limits R ok) (P : Comparing R) {n base z s Ps l0 t Hs} {F : Nat} {f : Frame}
     (hs : ∀ m, SortSpec T m) (hf : ∀ m, TotalSpec R "reduce_full" [] m) (he : ∀ m, EqualSpec T m)
     (dz : Defines R z) (pb : z.scalar "parameterBase" = base) (dl : Den z (z.scalar "familyLevel") l0)
     (paid : cost s + 2 ^ 38 ≤ cost z) (zn : cost z ≤ 2 ^ 61)
     (prop : f "proposition" ≠ 0 → l0.Equiv .zero)
-    (so : ∀ Fs D b Hs' Is m, Fielded T z Ps.length l0 t Hs Fs (.pi D b) Hs' → Positive R (Current z) (Ps.length + Fs.length) D Is m → Sound T z m Hs')
+    (f0 : f "" = 0)
+    (so : ∀ Fs D b Hs' Is m, Fielded T z Ps.length l0 t Hs Fs (.pi D b) Hs' → Hs'.length ≤ F → Positive R (Current z) (Ps.length + Fs.length) D Is m → Sound T z m Hs')
     (start : Checking T ok z s base Ps l0 t Hs f s [] t Hs) :
-    Wp program n fieldsLoop f s fun r g x => r = .next ∧ (∀ y ∈ ["name", "family", "base"], g y = f y) ∧ tagOf x (g "type") ≠ 6 ∧
-      ∃ Fs m Hs', Checking T ok z s base Ps l0 t Hs g x Fs m Hs' := by
+    Wp program n fieldsLoop f s fun r g x => r = .next ∧ (∀ y ∈ ["name", "family", "base"], g y = f y) ∧ ((tagOf x (g "type") ≠ 6 ∧
+      ∃ Fs m Hs', Checking T ok z s base Ps l0 t Hs g x Fs m Hs' ∧ Hs'.length ≤ F) ∨ Crowded F x) := by
   simp only [fieldsLoop, dropParts, f_check_constructor_fields]
-  refine wp_loop (fun g x => (∀ y ∈ ["name", "family", "base", "proposition"], g y = f y) ∧
-    ∃ Fs m Hs', Checking T ok z s base Ps l0 t Hs g x Fs m Hs') ⟨fun _ _ => rfl, [], t, Hs, start⟩ ?_
+  refine wp_loop_or (fun g x => (∀ y ∈ ["name", "family", "base", "proposition", ""], g y = f y) ∧
+    ∃ Fs m Hs', Checking T ok z s base Ps l0 t Hs g x Fs m Hs')
+    (fun g x => (∀ y ∈ ["name", "family", "base", "proposition", ""], g y = f y) ∧ Crowded F x) ⟨fun _ _ => rfl, [], t, Hs, start⟩ ?_ ?_
+  · rintro m g x ⟨keep, cr⟩ r g' u e
+    exact ⟨(exec_quiet (ys := []) m _ (by decide) e).1, fun y q => ((exec_quiet (ys := ["name", "family", "base"]) m _ (by decide) e).2 y q).trans (keep y (by revert y; decide)),
+      .inr (wp_crowded [] cr (by decide +kernel) (by decide) (by rw [keep _ (by simp)]; exact f0) _ _ _ e).2.2⟩
   rintro k g x _ ⟨keep, Fs, m, Hs', a⟩
+  have hc := a.heads.count
+  have hw := a.heads.few
+  by_cases big : F < Hs'.length
+  · exact .inl ⟨keep, by rw [hc]; omega, by rw [hc]; omega⟩
+  refine .inr ?_
   have fw := a.few
   have pd := a.paid
   have gp : g "proposition" = f "proposition" := keep _ (by simp)
@@ -127,7 +138,7 @@ theorem fields_loop (K : Limits R ok) (P : Comparing R) {n base z s Ps l0 t Hs} 
   have sm := a.reached.same
   simp [binary, truth]
   intros
-  refine ⟨fun tag => ⟨⟨keep _ (by simp), keep _ (by simp), keep _ (by simp)⟩, tag, Fs, m, Hs', a⟩, fun tag => ?_⟩
+  refine ⟨fun tag => ⟨⟨keep _ (by simp), keep _ (by simp), keep _ (by simp)⟩, .inl ⟨tag, Fs, m, Hs', a, by omega⟩⟩, fun tag => ?_⟩
   obtain ⟨D, b, rfl, dD, db⟩ := a.body.pi_parts tag
   have cDb := a.closed
   simp only [Closes, Term.bound] at cDb
@@ -143,7 +154,7 @@ theorem fields_loop (K : Limits R ok) (P : Comparing R) {n base z s Ps l0 t Hs} 
       (l0.Equiv .zero ∨ AtMost l l0 0) → Allowed T z (Ps.length + Fs.length) D Hs' G →
       Runs program k "push_local" [y.array "nodeLeft" (g "type")] y fun _ p => 0 ≤ g "type" → g "type" < (program.width "nodeRight").capacity →
         Runs program k "instantiate" [p.array "nodeRight" (g "type"), wrap (p.scalar "stackTop" - 1), 1] p fun _ q =>
-          (g "name" = f "name" ∧ g "family" = f "family" ∧ g "base" = f "base" ∧ g "proposition" = f "proposition") ∧
+          (g "name" = f "name" ∧ g "family" = f "family" ∧ g "base" = f "base" ∧ g "proposition" = f "proposition" ∧ g "" = f "") ∧
             ∃ Fs m Hs', Checking T ok z s base Ps l0 t Hs
               (set (set (set g "inner" c) "type" (q.scalar "result")) "count" (wrap (g "count" + 1))) q Fs m Hs' := by
     intro c y G oy cy gy hy lv al
@@ -163,7 +174,7 @@ theorem fields_loop (K : Limits R ok) (P : Comparing R) {n base z s Ps l0 t Hs} 
     have hy' : Heads p (Hs' ++ G) := hy.rich.went op.went
     have rp : Reached R base z ((Ps ++ Fs) ++ [D]) p := oy.chain op.reached (by omega)
     rw [Nat.zero_add] at hp
-    refine ⟨⟨keep _ (by simp), keep _ (by simp), keep _ (by simp), gp⟩, Fs ++ [D], b.fill [.free (Ps ++ Fs).length D] 0, Hs' ++ G, ?_⟩
+    refine ⟨⟨keep _ (by simp), keep _ (by simp), keep _ (by simp), gp, keep _ (by simp)⟩, Fs ++ [D], b.fill [.free (Ps ++ Fs).length D] 0, Hs' ++ G, ?_⟩
     refine ⟨?_, by simpa using rp, by simp; omega, by simp; omega, by simpa using hp, ?_, ?_, ?_, hy', ?_⟩
     · simp only [set_same, a.count, List.length_append, List.length_singleton]
       rw [wrap_small (by omega) (by omega)]; rfl
@@ -179,21 +190,21 @@ theorem fields_loop (K : Limits R ok) (P : Comparing R) {n base z s Ps l0 t Hs} 
           Runs program k "push_local" [w.array "nodeLeft" (g "type")] { w with scalar := set w.scalar "stackTop" c }
             fun _ p => 0 ≤ g "type" → g "type" < (program.width "nodeRight").capacity →
               Runs program k "instantiate" [p.array "nodeRight" (g "type"), wrap (p.scalar "stackTop" - 1), 1] p fun _ q =>
-                (g "name" = f "name" ∧ g "family" = f "family" ∧ g "base" = f "base" ∧ g "proposition" = f "proposition") ∧
+                (g "name" = f "name" ∧ g "family" = f "family" ∧ g "base" = f "base" ∧ g "proposition" = f "proposition" ∧ g "" = f "") ∧
                   ∃ Fs m Hs', Checking T ok z s base Ps l0 t Hs
                     (set (set (set g "inner" c) "type" (q.scalar "result")) "count" (wrap (g "count" + 1))) q Fs m Hs') ∧
         (¬r = 0 → 0 ≤ g "type" → g "type" < (program.width "nodeLeft").capacity →
           Runs program k "push_local" [w.array "nodeLeft" (g "type")] w
             fun _ p => 0 ≤ g "type" → g "type" < (program.width "nodeRight").capacity →
               Runs program k "instantiate" [p.array "nodeRight" (g "type"), wrap (p.scalar "stackTop" - 1), 1] p fun _ q =>
-                (g "name" = f "name" ∧ g "family" = f "family" ∧ g "base" = f "base" ∧ g "proposition" = f "proposition") ∧
+                (g "name" = f "name" ∧ g "family" = f "family" ∧ g "base" = f "base" ∧ g "proposition" = f "proposition" ∧ g "" = f "") ∧
                   ∃ Fs m Hs', Checking T ok z s base Ps l0 t Hs
                     (set (set (set g "inner" c) "type" (q.scalar "result")) "count" (wrap (g "count" + 1))) q Fs m Hs') := by
     intro v ov cv c ec lv
     have gv := (grow_rich x).trans ov.went.grow
     rw [gv.node "nodeLeft" (by simp) _ live]
     refine open_recursive_field_full K hf he ov dx a.heads.rich (by rw [sm.scalars _ (by decide) (by decide), pb]) (by omega) (by omega) a.few
-      (gv.holds dD) cD ?_ (fun Is m po => sm.sound (so Fs D b Hs' Is m a.fields (by rwa [sm.current, ln] at po)))
+      (gv.holds dD) cD ?_ (fun Is m po => sm.sound (so Fs D b Hs' Is m a.fields (by omega) (by rwa [sm.current, ln] at po)))
       (fun w ab ow cw => ⟨fun q => absurd q (by decide), fun _ _ _ => ?_⟩)
       fun w Is m G i rw' cw _ hw wi po be _ _ _ _ => ⟨fun _ _ _ => ?_, fun q => absurd rfl q⟩
     · exact K.domain a.limited
@@ -260,7 +271,7 @@ structure Constructed (T : Typing R) (z : State) (L : Nat) (l0 : Level) (k : Int
   belongs : Belongs T z m (Hs' ++ G) fam
 
 /-- The real function `check_constructor_fields`. -/
-theorem check_fields (K : Limits R ok) (P : Comparing R) {n base s Ps Hs c ls us ns t k l0} {fam : Nat} {Q : Int → State → Prop}
+theorem check_fields (K : Limits R ok) (P : Comparing R) {n base s Ps Hs c ls us ns t k l0} {fam F : Nat} {Q : Int → State → Prop}
     (hs : ∀ m, SortSpec T m) (hf : ∀ m, TotalSpec R "reduce_full" [] m) (he : ∀ m, EqualSpec T m)
     (o : Opened R base s 0 Ps s) (df : Defines R s) (hh : Heads s Hs) (hk : Hs[fam]? = some (c, applied (.const c ls) us))
     (pc : s.array "inductiveParameters" c = us.length) (few : us.length ≤ 65535) (fewer : Ps.length ≤ 65535)
@@ -268,10 +279,11 @@ theorem check_fields (K : Limits R ok) (P : Comparing R) {n base s Ps Hs c ls us
     (room : cost s + 2 ^ 39 ≤ 2 ^ 61)
     (ready : ∀ a m, Like a (t.instLevels (assign ns ls)) → Strip a us.reverse m → T.ready 1 m ∧ ok Ps.length m ∧ Closes m)
     (field : ∀ a m0, Like a (t.instLevels (assign ns ls)) → Strip a us.reverse m0 → ∀ Fs D b Hs' Is m,
-      Fielded T (wealthy s) Ps.length l0 m0 Hs Fs (.pi D b) Hs' → Positive R (Current (wealthy s)) (Ps.length + Fs.length) D Is m →
+      Fielded T (wealthy s) Ps.length l0 m0 Hs Fs (.pi D b) Hs' → Hs'.length ≤ F → Positive R (Current (wealthy s)) (Ps.length + Fs.length) D Is m →
       Sound T (wealthy s) m Hs')
     (result : ∀ a m0, Like a (t.instLevels (assign ns ls)) → Strip a us.reverse m0 → ∀ Fs m Hs',
-      Fielded T (wealthy s) Ps.length l0 m0 Hs Fs m Hs' → Sound T (wealthy s) m Hs')
+      Fielded T (wealthy s) Ps.length l0 m0 Hs Fs m Hs' → Hs'.length ≤ F → Sound T (wealthy s) m Hs')
+    (crowd : ∀ r v, Crowded F v → Q r v)
     (h : ∀ v a m0 Fs m Hs' G, Reached R base (wealthy s) Ps v → Like a (t.instLevels (assign ns ls)) → Strip a us.reverse m0 →
       Constructed T (wealthy s) Ps.length l0 k fam m0 Hs Fs m Hs' G → Heads v (Hs' ++ G) → Q 0 v) :
     Runs program n "check_constructor_fields" [k, fam] s Q := by
@@ -313,24 +325,27 @@ theorem check_fields (K : Limits R ok) (P : Comparing R) {n base s Ps Hs c ls us
       refine family_member_step ou (by omega) (by omega) hu hk (by rw [wu.arrays _ (by decide)]; exact pc) few
         (en.grow wu.grow (wu.arrays _ (by decide)) (wu.arrays _ (by decide))) fun x a m0 ox gx cx lk st hx => ?_
       obtain ⟨rd, lm, cm⟩ := ready a m0 lk st
-      have loop := fun (f : Frame) pr start => fields_loop (f := f) K P (n := n) (base := base) (s := x) (t := m0) hs hf he dfz
-        (by rw [eq1 _ (by decide)]; exact pb) dlz (by omega) (by omega) pr (field a m0 lk st) start
+      have loop := fun (f : Frame) pr f0 start => fields_loop (F := F) (f := f) K P (n := n) (base := base) (s := x) (t := m0) hs hf he dfz
+        (by rw [eq1 _ (by decide)]; exact pb) dlz (by omega) (by omega) pr f0 (field a m0 lk st) start
       simp only [fieldsLoop, dropParts, f_check_constructor_fields] at loop
-      refine (loop _ (by first | exact fun _ => eq r0 | (intro q; simp at q))
+      refine (loop _ (by first | exact fun _ => eq r0 | (intro q; simp at q)) (by simp)
         ⟨by simp, by simpa using ox.reached, by simp, by simpa using fewer, by simpa using hx, cm, by simpa using lm, rd, hz.went ox.went, .nil⟩).mono
-          fun r g y ⟨er, keep, tag, Fs, m, Hs', b⟩ => ⟨fun _ => ?_, fun q => absurd er q⟩
+          fun r g y ⟨er, keep, alt⟩ => ⟨fun _ => ?_, fun q => absurd er q⟩
       have kn : g "name" = k := by rw [keep _ (by simp)]; simp
       have kf : g "family" = fam := by rw [keep _ (by simp)]; simp
       have kb : g "base" = s.scalar "stackTop" := by rw [keep _ (by simp)]; simp
       rw [kn, kf, kb]
       intro _ _ cn
+      rcases alt with ⟨tag, Fs, m, Hs', b, lf⟩ | cr
+      rotate_left
+      · exact (crowded_keep n "match_family" (by decide) _ _ (proper_none fun k q => by cases q; decide) cr).mono fun _ v hv _ _ => crowd _ _ (hv.moved (by simp))
       rw [b.reached.arrays "constructorFields" (by decide) (by decide) (by decide), b.count] at cn
       have fw := b.few
       simp only [List.length_append] at fw
       have cb := b.paid
       have rc := rich_cost y
       refine match_family_full he b.reached.again (b.reached.defines dfz) b.heads.rich (by omega) (by omega) b.body b.closed
-        (b.reached.same.sound (result a m0 lk st Fs m Hs' b.fields)) (fun _ q => absurd q (by decide)) fun v G i rv cv gv hv wd be mt _ mf => ?_
+        (b.reached.same.sound (result a m0 lk st Fs m Hs' b.fields lf)) (fun _ q => absurd q (by decide)) fun v G i rv cv gv hv wd be mt _ mf => ?_
       obtain rfl : i = fam := by omega
       have back := rv.restore (b := s.scalar "stackTop") ot
       have cb' : cost { v with scalar := set v.scalar "stackTop" (s.scalar "stackTop") } = cost v := by simp [cost]

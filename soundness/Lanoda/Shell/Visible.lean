@@ -185,7 +185,7 @@ theorem recursor_places {V : World}
   obtain ⟨dv, nd, ty, cst, tu, mst, fv⟩ := gt
   have tv : ∀ j, j < types → ∃ l, Judge V vs [] (typed (type j) (.sort l)) := fun j q => let ⟨l, h⟩ := tu j q; ⟨l, Judge.widen sub h⟩
   obtain ⟨gx, ax, dx, pl, o, fams⟩ := group_facts dv inj uniq cons fv g b nd cst tv lone current e sub pr rd
-  have eh := gc.fields.history.none o.lone
+  have eh := gc.fields.history.none o.lone o.own
   subst eh
   have bq := gc.beyond
   have br : Beyond [] [] q r := (beyond_rich q).trans ov.went.beyond
@@ -298,7 +298,7 @@ def _root_.Lanoda.Full.World.group (W : World) (us : List Nat) (types : Nat) (nu
     (form : Nat → Nat → Expr) (recursor : Nat → Nat) (params : Nat → List Nat) (shape : Nat → Expr) : World :=
   ((W.families us name type types).declares us (makerList types number maker form)).declares (params 0) (recursorList types recursor shape)
 
-/-- When the kernel accepts a group after a file without families, the theory with the families, the constructors, and the recursors is ready. Each constant
+/-- When the kernel accepts a group whose earlier families have no parameters, the theory with the families, the constructors, and the recursors is ready. Each constant
 has a correct type. -/
 theorem recursors_theory (as : Assembled W) (df : Definitional W) (reg : ∀ V, Assembled V → Regularity V)
     {c start types pcount number name type starts maker form recursor params shape} {F M : Nat}

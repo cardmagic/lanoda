@@ -265,7 +265,7 @@ theorem step_last (hq : QuickSpec T n) (dz : Defines R z) (zn : cost z ≤ 2 ^ 6
     (a : LeavesTerms T base B z t m Q) {f v t' m'}
     (c : Compares T base B z (f "left") (f "right") t' m' v) (paid : cost v + 2 ^ 30 ≤ cost z)
     (k : Came T t m t' m') :
-    Wp program n (stepRest 9) f v fun r _ u => Ends Q r u := by
+    Wp program n (stepRest 10) f v fun r _ u => Ends Q r u := by
   simp [stepRest, dropParts, f_delta_step, binary, truth]
   have lw := c.low
   have tp := c.top
@@ -284,15 +284,15 @@ theorem step_unfold (rr : Reduces R.rel) (F : Follows T) (K : Classified T) (hq 
     (k : Came T t m t' m')
     (hl : bits (· &&& ·) (f "difference") 1 ≠ 0 → Expandable v cl t')
     (hr : bits (· &&& ·) (f "difference") 2 ≠ 0 → Expandable v cr m') :
-    Wp program n (stepRest 7) f v fun r _ u => Ends Q r u := by
-  rw [show stepRest 7 = .seq (stepPart 7) (.seq (stepPart 8) (stepRest 9)) from rfl]
+    Wp program n (stepRest 8) f v fun r _ u => Ends Q r u := by
+  rw [show stepRest 8 = .seq (stepPart 8) (.seq (stepPart 9) (stepRest 10)) from rfl]
   have lw := c.low
   have tp := c.top
   have last : ∀ g u t' m', Compares T base B z (g "left") (g "right") t' m' u →
       cost u + 2 ^ 30 ≤ cost z → Came T t m t' m' →
-      Wp program n (stepRest 9) g u fun r _ u => Ends Q r u := fun g u t' m' c p k =>
+      Wp program n (stepRest 10) g u fun r _ u => Ends Q r u := fun g u t' m' c p k =>
     step_last hq dz zn a c p k
-  generalize stepRest 9 = rest at last ⊢
+  generalize stepRest 10 = rest at last ⊢
   have right : ∀ g u t', g "right" = f "right" → g "difference" = f "difference" →
       Compares T base B z (g "left") (f "right") t' m' u → cost u ≤ cost v + 3 → Grow v u →
       (bits (· &&& ·) (f "difference") 2 ≠ 0 → Expandable u cr m') →
@@ -421,20 +421,20 @@ theorem step_choose (rr : Reduces R.rel) (P : Comparing R) (C : Congruent T) (F 
     (hl : f "leftName" ≠ 0 → Expandable v (f "leftName") t)
     (hr : f "rightName" ≠ 0 → Expandable v (f "rightName") m)
     (some : ¬(f "leftName" = 0 ∧ f "rightName" = 0)) :
-    Wp program n (stepRest 5) f v fun r _ u => Ends Q r u := by
-  rw [show stepRest 5 = .seq (stepPart 5) (.seq (stepPart 6) (stepRest 7)) from rfl]
+    Wp program n (stepRest 6) f v fun r _ u => Ends Q r u := by
+  rw [show stepRest 6 = .seq (stepPart 6) (.seq (stepPart 7) (stepRest 8)) from rfl]
   have unfolds : ∀ g u t' m', Compares T base B z (g "left") (g "right") t' m' u → cost u ≤ cost v →
       Came T t m t' m' →
       (bits (· &&& ·) (g "difference") 1 ≠ 0 → Expandable u (f "leftName") t') →
       (bits (· &&& ·) (g "difference") 2 ≠ 0 → Expandable u (f "rightName") m') →
-      Wp program n (stepRest 7) g u fun r _ u => Ends Q r u := fun g u t' m' c p k x y =>
+      Wp program n (stepRest 8) g u fun r _ u => Ends Q r u := fun g u t' m' c p k x y =>
     step_unfold rr F K D.quick (fun k hk => D.core k (Nat.le_of_lt hk)) dz zn a c (by omega) k x y
   have head : ∀ {l x}, Holds v l x → Closes x → R.able x → ∀ {Q' : Int → State → Prop},
       (∀ r u, Went R (v.scalar "stackTop") v u → u.scalar "stackTop" = v.scalar "stackTop" →
         (r = 0 → ∃ m, Holds u (u.scalar "result") m ∧ R x m ∧ Closes m) → Q' r u) →
       Runs program n "unfold_projection_head" [l] v Q' := fun hd cl ab _ h =>
     unfold_projection_head_step (a := 0) (b := 0) (fun k hk => D.core k (Nat.le_of_lt hk)) dz c hd cl ab h
-  generalize stepRest 7 = rest at unfolds ⊢
+  generalize stepRest 8 = rest at unfolds ⊢
   have b0 : bits (· &&& ·) 0 1 = 0 ∧ bits (· &&& ·) 0 2 = 0 := by decide
   have b1 : bits (· &&& ·) 1 2 = 0 := by decide
   have b2 : bits (· &&& ·) 2 1 = 0 := by decide
@@ -525,7 +525,7 @@ theorem delta_step_step (rr : Reduces R.rel) (P : Comparing R) (C : Congruent T)
         (f "leftName" ≠ 0 → Expandable u (f "leftName") t) →
         (f "rightName" ≠ 0 → Expandable u (f "rightName") m) →
         ¬(f "leftName" = 0 ∧ f "rightName" = 0) →
-        Wp program n (stepRest 5) f u fun r _ u => Ends Q r u := fun f u h1 h2 c' k x y e =>
+        Wp program n (stepRest 6) f u fun r _ u => Ends Q r u := fun f u h1 h2 c' k x y e =>
       step_choose rr P C F K (D n (by omega)) dz zn a (by rw [h1, h2]; exact c') (by omega) x y e
     have stop : ∀ u, Compares T base B z i j t m u → Q 0 (nothing u i j) := fun u c' => by
       have w1 := Went.terms (b := B) c'.went.inv i j
@@ -534,8 +534,8 @@ theorem delta_step_step (rr : Reduces R.rel) (P : Comparing R) (C : Congruent T)
       refine a _ (c'.went.trans w2 c'.low) (by simpa using tp) (by simp) fun _ => ?_
       exact ⟨t, m, by simpa using w2.grow.holds c'.left, by simpa using w2.grow.holds c'.right, c'.fit, .start rr⟩
     rw [show f_delta_step.body = .seq (stepPart 0) (.seq (stepPart 1) (.seq (stepPart 2)
-      (.seq (stepPart 3) (.seq (stepPart 4) (stepRest 5))))) from rfl]
-    generalize stepRest 5 = rest at go ⊢
+      (.seq (stepPart 3) (.seq (stepPart 4) (.seq (stepPart 5) (stepRest 6)))))) from rfl]
+    generalize stepRest 6 = rest at go ⊢
     simp [stepPart, firstPart, dropParts, f_delta_step, binary, truth,
       show ∀ k, stepRest k = dropParts k f_delta_step.body from fun _ => rfl]
     have names : ∀ {l x} {s : State}, Holds s l x → Inv R s → ∀ {Q' : Int → State → Prop},
@@ -571,7 +571,7 @@ theorem delta_step_step (rr : Reduces R.rel) (P : Comparing R) (C : Congruent T)
           | .next => Q 1 u
           | _ => True := fun h => h.mono fun r _ u e => by cases r <;> exact e
     simp only [set_same]
-    let g0 : Frame := set (set (set (set (fun _ => 0) "right" j) "left" i) "leftName" 0) "rightName" 0
+    let g0 : Frame := set (set (set (set (set (fun _ => 0) "right" j) "left" i) "head" 0) "leftName" 0) "rightName" 0
     refine ⟨fun q => ?_, fun _ => ?_⟩
     · refine (rest2 (set g0 "leftName" k) (by simp [g0]) (by simp [g0]) (by simp [g0]) (by simpa using fun _ => e q)).mono
         fun r u ⟨x, y⟩ => ⟨fun q => ⟨fun h => ?_, fun h => ⟨fun h' => ?_, fun h' => ?_⟩⟩,

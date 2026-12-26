@@ -24,36 +24,30 @@ theorem release_caches_spec {n s} {Q : Int → State → Prop} (t : Touched s)
   | succ n =>
     refine runs_succ (k := f_release_caches) rfl rfl ?_
     simp [f_release_caches, binary, truth]
-    refine ⟨fun _ => ?_, fun _ => ?_⟩
-    · refine h _ ⟨fun a q => ?_, fun x q => ?_⟩ (by simp) fun a m i => ?_
-      · simp [cacheNames] at q; simp [q]
-      · simp at q; simp [q]
-      · simp only [cacheNames, List.mem_cons, List.not_mem_nil, or_false] at m
-        rcases m with rfl | rfl | rfl | rfl | rfl | rfl <;> simp
-    · refine wp_loop (fun _ u => Outside ("cacheTouched" :: cacheNames) ["touchedTotal", "cacheCount"] s u ∧ Touched u ∧
-        0 ≤ u.scalar "cacheCount" ∧ u.scalar "cacheCount" ≤ 2 ^ 60)
-        ⟨⟨fun _ _ => rfl, fun x q => by simp at q; simp [q]⟩, fun a m i q => by simpa using t a m i q, by simpa using low, by simpa using few⟩ ?_
-      rintro k g u _ ⟨o, t, low, few⟩
-      simp [binary, truth]
-      refine ⟨fun z => ?_, fun z => ?_⟩
-      · refine h u o (by omega) fun a m i => ?_
-        refine Classical.byContradiction fun q => ?_
-        obtain ⟨k, k0, k1, _⟩ := t a m i q
-        omega
-      · rw [wrap_small (by omega) (by omega)]
-        intros
-        refine ⟨⟨fun a q => ?_, fun x q => ?_⟩, fun a m i q => ?_, by omega, by omega⟩
-        · have := o.arrays a q
-          simp [cacheNames] at q; simp [q, this]
-        · have := o.scalars x q
-          simp at q; simp [q, this]
-        · have key : i ≠ u.array "cacheTouched" (u.scalar "cacheCount" - 1) ∧ u.array a i ≠ 0 := by
-            simp only [cacheNames, List.mem_cons, List.not_mem_nil, or_false] at m
-            rcases m with rfl | rfl | rfl | rfl | rfl | rfl <;> simpa [setAt] using q
-          obtain ⟨k, k0, k1, e⟩ := t a m i key.2
-          refine ⟨k, k0, ?_, by simpa using e⟩
-          have : k ≠ u.scalar "cacheCount" - 1 := fun x => key.1 (by rw [← x, e])
-          simp; omega
+    refine wp_loop (fun _ u => Outside ("cacheTouched" :: cacheNames) ["touchedTotal", "cacheCount"] s u ∧ Touched u ∧
+      0 ≤ u.scalar "cacheCount" ∧ u.scalar "cacheCount" ≤ 2 ^ 60)
+      ⟨⟨fun _ _ => rfl, fun x q => by simp at q; simp [q]⟩, fun a m i q => by simpa using t a m i q, by simpa using low, by simpa using few⟩ ?_
+    rintro k g u _ ⟨o, t, low, few⟩
+    simp [binary, truth]
+    refine ⟨fun z => ?_, fun z => ?_⟩
+    · refine h u o (by omega) fun a m i => ?_
+      refine Classical.byContradiction fun q => ?_
+      obtain ⟨k, k0, k1, _⟩ := t a m i q
+      omega
+    · rw [wrap_small (by omega) (by omega)]
+      intros
+      refine ⟨⟨fun a q => ?_, fun x q => ?_⟩, fun a m i q => ?_, by omega, by omega⟩
+      · have := o.arrays a q
+        simp [cacheNames] at q; simp [q, this]
+      · have := o.scalars x q
+        simp at q; simp [q, this]
+      · have key : i ≠ u.array "cacheTouched" (u.scalar "cacheCount" - 1) ∧ u.array a i ≠ 0 := by
+          simp only [cacheNames, List.mem_cons, List.not_mem_nil, or_false] at m
+          rcases m with rfl | rfl | rfl | rfl | rfl | rfl <;> simpa [setAt] using q
+        obtain ⟨k, k0, k1, e⟩ := t a m i key.2
+        refine ⟨k, k0, ?_, by simpa using e⟩
+        have : k ≠ u.scalar "cacheCount" - 1 := fun x => key.1 (by rw [← x, e])
+        simp; omega
 
 /-- The slot of a pair in `pairHead`. -/
 def pairSlot (s : State) (p : Int) : Int :=

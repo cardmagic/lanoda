@@ -188,9 +188,9 @@ theorem check_group_rest (K1 : Limits R1 ok1) (P1 : Comparing R1) (P2 : Comparin
     (og : x.scalar "originalCount" = types) (few : Ps.length ≤ 65535) (dl : Den x (x.scalar "familyLevel") l0) (room : cost x + 2 ^ 57 ≤ 2 ^ 61)
     (l1 : 0 ≤ start ∧ start ≤ 2 ^ 40) (l2 : types ≤ 65535)
     (counts : ∀ c, x.array "inductiveConstructorCount" c ≤ (M : Int)) (size : F * (M + 1) + M ≤ 65535) (small : recursors ≤ F)
-    (rows : ∀ Hs k d, Expanded T1 x Ps.length types l0 Hs0 Hs k 0 d → ∀ h, Hs[k]? = some h → ∃ ls us ks number count ns t,
-      RowSite T1 ok1 x Ps.length h ls us ks number count ns t ∧ ∀ Hs (i : Nat) d, Expanded T1 x Ps.length types l0 Hs0 Hs k i d → i < number → ∃ ns t,
-        CellSite T1 ok1 x Ps.length l0 Hs (x.array "constructorList" (ks + i)) ls us ns t)
+    (rows : ∀ Hs k d, Expanded T1 x Ps.length types l0 Hs0 Hs k 0 d → Hs.length ≤ F → ∀ h, Hs[k]? = some h → ∃ ls us ks number count ns t,
+      RowSite T1 ok1 x Ps.length h ls us ks number count ns t ∧ ∀ Hs (i : Nat) d, Expanded T1 x Ps.length types l0 Hs0 Hs k i d → i < number → Hs.length ≤ F → ∃ ns t,
+        CellSite T1 ok1 x Ps.length l0 F Hs (x.array "constructorList" (ks + i)) ls us ns t)
     (plain : Valueless x)
     (enter : ∀ v Hs d, Hs.length ≤ F → d ≤ 65535 → FieldsState T1 x base Ps types l0 Hs0 Hs.length 0 Hs d 0 v → R2.good (staged v 2) ∧ Carried R1 R2 v)
     (labels : ∀ q (count : Nat), recursors = count → Beyond ["familyHead", "familyName", "recursorName"] ["familyCount", "currentStage"] x q → ∀ i : Nat, i < count →
@@ -331,10 +331,10 @@ theorem check_inductive_step (K0 : Limits R0 ok0) (H0 : Sharing T0 ok0 framed0 s
       y.scalar "currentStage" = 1 → ∀ j : Nat, j < types → Makers y (y.array "groupNames" j) (starts j) (number j) ∧
         ∀ i : Nat, i < number j → ∃ t, TypeSite T1 ok1 shared1 y (y.array "constructorList" (starts j + i)) t)
     (later : ∀ p y x Ps l0, 0 < types → Prepared s start types p → GroupRead T0 T1 framed1 shared1 p y x (s.scalar "stackTop") Ps l0 ns types number →
-      (∀ Hs k d, Expanded T1 x Ps.length types l0 (headsOf (p.array "groupNames") (ns.map .param) Ps types) Hs k 0 d → ∀ h, Hs[k]? = some h →
+      (∀ Hs k d, Expanded T1 x Ps.length types l0 (headsOf (p.array "groupNames") (ns.map .param) Ps types) Hs k 0 d → Hs.length ≤ F → ∀ h, Hs[k]? = some h →
         ∃ ls us ks number count ns' t, RowSite T1 ok1 x Ps.length h ls us ks number count ns' t ∧ ∀ Hs (i : Nat) d,
-          Expanded T1 x Ps.length types l0 (headsOf (p.array "groupNames") (ns.map .param) Ps types) Hs k i d → i < number →
-          ∃ ns' t, CellSite T1 ok1 x Ps.length l0 Hs (x.array "constructorList" (ks + i)) ls us ns' t) ∧
+          Expanded T1 x Ps.length types l0 (headsOf (p.array "groupNames") (ns.map .param) Ps types) Hs k i d → i < number → Hs.length ≤ F →
+          ∃ ns' t, CellSite T1 ok1 x Ps.length l0 F Hs (x.array "constructorList" (ks + i)) ls us ns' t) ∧
       (∀ v Hs d, Hs.length ≤ F → d ≤ 65535 → FieldsState T1 x (s.scalar "stackTop") Ps types l0 (headsOf (p.array "groupNames") (ns.map .param) Ps types) Hs.length 0 Hs d 0 v →
         R2.good (staged v 2) ∧ Carried R1 R2 v) ∧
       (∀ q (count : Nat), recursors = count → Beyond ["familyHead", "familyName", "recursorName"] ["familyCount", "currentStage"] x q → ∀ i : Nat, i < count →

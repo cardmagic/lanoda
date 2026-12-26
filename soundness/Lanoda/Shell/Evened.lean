@@ -621,7 +621,7 @@ def RuleOf (V : World) (us vs : List Nat) (s : State) (q k : Nat) (i : Nat) (rul
     Sees (fun _ => none) 0 val rule.right ∧ rule.params = vs ∧
     ∃ built, Sees (fun _ => none) 0 (ruleValue Ts Fs cs P M) built ∧ Judge V vs [] (same built rule.right rule.type)
 
-/-- When the kernel accepts a group after a file without families, each constructor has a correct rule, and the theory with all these rules is correct. -/
+/-- When the kernel accepts a group whose earlier families have no parameters, each constructor has a correct rule, and the theory with all these rules is correct. -/
 theorem group_computes (as : Assembled W) (df : Definitional W) (reg : ∀ V, Assembled V → Regularity V)
     {c start types pcount number name type starts maker form recursor params shape} {F M : Nat}
     (apartness : ∀ V, Assembled V → Separate V (params 0) ∧ Present V (params 0))
@@ -647,7 +647,7 @@ theorem group_computes (as : Assembled W) (df : Definitional W) (reg : ∀ V, As
   intro V
   refine Runs.next ((recursors_theory as df reg f g b (by omega) one fresh apart new lone stocked current counts size recursors ml rl rk).mono fun _ _ h => h)
     fun ⟨av, _, gt, inc, alike, rst⟩ => ?_
-  refine (group_accepted as df reg f g b room one fresh apart new lone stocked current counts size recursors ml rl rk rv).mono fun _ _ ⟨_, _, u, ga⟩ => ?_
+  refine (group_accepted as df reg f g b room one fresh apart new lone stocked current counts size recursors ml rl rk rv).mono fun _ _ ⟨_, _, u, ga, _⟩ => ?_
   obtain ⟨sw, inj, uniq, cons, p, y, x, v, q, r, Ps, l0, Hs, d, large, e', _, e, pr, rd, gc, ov, la, rm⟩ := ga
   obtain ⟨sep, pre⟩ := apartness V av
   have quiet : ∀ j, j < types → Inert V (name j) ∧ Unspoken V (name j) := fun j lt =>

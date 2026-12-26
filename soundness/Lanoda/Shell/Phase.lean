@@ -92,10 +92,10 @@ theorem fields_phase (K : Limits R ok) (H : Sharing T ok framed shared) (P : Com
       y.scalar "currentStage" = 1 → ∀ j : Nat, j < types → Makers y (y.array "groupNames" j) (starts j) (number j) ∧
         ∀ i : Nat, i < number j → ∃ t, TypeSite T ok shared y (y.array "constructorList" (starts j + i)) t)
     (rows : ∀ p y x Ps l0, Prepared s start types p → GroupRead T T framed shared p y x (s.scalar "stackTop") Ps l0 ns types number →
-      ∀ Hs k d, Expanded T x Ps.length types l0 (headsOf (p.array "groupNames") (ns.map .param) Ps types) Hs k 0 d → ∀ h, Hs[k]? = some h →
+      ∀ Hs k d, Expanded T x Ps.length types l0 (headsOf (p.array "groupNames") (ns.map .param) Ps types) Hs k 0 d → Hs.length ≤ F → ∀ h, Hs[k]? = some h →
         ∃ ls us ks number count ns' t, RowSite T ok x Ps.length h ls us ks number count ns' t ∧ ∀ Hs (i : Nat) d,
-          Expanded T x Ps.length types l0 (headsOf (p.array "groupNames") (ns.map .param) Ps types) Hs k i d → i < number →
-          ∃ ns' t, CellSite T ok x Ps.length l0 Hs (x.array "constructorList" (ks + i)) ls us ns' t) :
+          Expanded T x Ps.length types l0 (headsOf (p.array "groupNames") (ns.map .param) Ps types) Hs k i d → i < number → Hs.length ≤ F →
+          ∃ ns' t, CellSite T ok x Ps.length l0 F Hs (x.array "constructorList" (ks + i)) ls us ns' t) :
     Runs program n "check_inductive" [start, types, recursors] s fun _ _ => FieldsKnown T framed shared s start ns types number F := by
   cases n with
   | zero => exact runs_zero

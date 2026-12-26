@@ -7,7 +7,8 @@ open Kernel
 def steadyNames : List String := ["constantKind", "constantJob", "nameKnown", "constantLevels", "constantType", "recursorParameters",
   "recursorMotives", "recursorMinors", "recursorIndices", "constantStage", "constructorParameters", "constantValue", "knownName", "declName",
   "declarationKind", "inductiveConstructorCount", "inductiveIndices", "constructorInductive", "inductiveRecursive",
-  "constructorIndex", "recursorRuleCount", "recursorRuleStart", "ruleConstructor", "ruleFields", "ruleValue", "recursorSingleton"]
+  "constructorIndex", "recursorRuleCount", "recursorRuleStart", "ruleConstructor", "ruleFields", "ruleValue", "recursorSingleton", "constructorList",
+  "inductiveParameters", "inductiveConstructorStart", "declarationStart", "declarationTypes", "declarationRecursors", "nameText", "textStart", "textLength"]
 def steadyCounts : List String := ["currentDeclaration", "fuelLimit", "propositionSort", "oneLevel"]
 
 /-- The state `s` has the constant tables of `p`. -/

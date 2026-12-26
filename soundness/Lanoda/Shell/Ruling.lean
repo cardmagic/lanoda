@@ -233,7 +233,7 @@ theorem group_rules {V : World} (sub : ∀ m ∈ us, m ∈ vs) {c start types pc
     exact (nr.unique (en.names.grow (pl.grow r rr))).trans (alike i hi)
   obtain ⟨gx, ax, dx, pl', o, fams⟩ := group_facts dv inj uniq cons fv g b nd cst tv lone current e sub pr rd
   have cells := group_cells dv inj uniq cons fv g b nd cst tv lone current e sub pr rd
-  have eh := gc.fields.history.none o.lone
+  have eh := gc.fields.history.none o.lone o.own
   subst eh
   intro fit z1 z2 z3 Ms Ns singleton tm dz
   have w2 := tm.motives.first.trans tm.motives.second

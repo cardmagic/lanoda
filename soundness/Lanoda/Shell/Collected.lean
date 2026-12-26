@@ -43,7 +43,7 @@ structure CaseOf (V : World) (us ps : List Nat) (s : State) (types : Nat) (numbe
   value : Rightly V s x.rule x.shared x.fields
   passable : Passable V x.rule x.family x.parameters (x.levels.map .param) x.shared x.fields x.places (types = 1 ∧ number j = 1)
 
-/-- When the kernel accepts a group after a file without families, its computation rules satisfy `Eliminators`. Thus the theory with
+/-- When the kernel accepts a group whose earlier families have no parameters, its computation rules satisfy `Eliminators`. Thus the theory with
 the rules is a theory of `Assembled`. -/
 theorem group_eliminators (as : Assembled W) (df : Definitional W) (reg : ∀ V, Assembled V → Regularity V)
     {c start types pcount number name type starts maker form recursor params shape} {F M : Nat}

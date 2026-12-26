@@ -134,13 +134,13 @@ structure RowSite (T : Typing R) (ok : Nat → Term → Prop) (s : State) (L : N
   typed : T.ready 1 h.2
 
 /-- The conditions for the type `t` of a constructor of a family with the levels `ls` and the parameters `us`. The table is `Hs`. -/
-structure CellSite (T : Typing R) (ok : Nat → Term → Prop) (s : State) (L : Nat) (l0 : Level) (Hs : List (Int × Term)) (k : Int) (ls : List Level)
+structure CellSite (T : Typing R) (ok : Nat → Term → Prop) (s : State) (L : Nat) (l0 : Level) (F : Nat) (Hs : List (Int × Term)) (k : Int) (ls : List Level)
     (us : List Term) (ns : List Nat) (t : Term) : Prop where
   entry : Entry s "constantType" k ns t
   ready : ∀ a m, Like a (t.instLevels (assign ns ls)) → Strip a us.reverse m → T.ready 1 m ∧ ok L m ∧ Closes m
   field : ∀ a m0, Like a (t.instLevels (assign ns ls)) → Strip a us.reverse m0 → ∀ Fs D b Hs' Is m,
-    Fielded T s L l0 m0 Hs Fs (.pi D b) Hs' → Positive R (Current s) (L + Fs.length) D Is m → Sound T s m Hs'
-  result : ∀ a m0, Like a (t.instLevels (assign ns ls)) → Strip a us.reverse m0 → ∀ Fs m Hs', Fielded T s L l0 m0 Hs Fs m Hs' → Sound T s m Hs'
+    Fielded T s L l0 m0 Hs Fs (.pi D b) Hs' → Hs'.length ≤ F → Positive R (Current s) (L + Fs.length) D Is m → Sound T s m Hs'
+  result : ∀ a m0, Like a (t.instLevels (assign ns ls)) → Strip a us.reverse m0 → ∀ Fs m Hs', Fielded T s L l0 m0 Hs Fs m Hs' → Hs'.length ≤ F → Sound T s m Hs'
 
 /-- The state of the loop. -/
 structure FieldsState (T : Typing R) (s : State) (base : Int) (Ps : List Term) (types : Nat) (l0 : Level) (Hs0 : List (Int × Term)) (k i : Nat)
@@ -174,15 +174,27 @@ theorem own_fields_loop (K : Limits R ok) (P : Comparing R) {n s base Ps l0 Hs0 
     (dl : Den s (s.scalar "familyLevel") l0) (room : cost s + 2 ^ 56 ≤ 2 ^ 61) (hk : Hs1[k]? = some (c, applied (.const c ls) us))
     (pc : s.array "inductiveParameters" c = us.length) (fu : us.length ≤ 65535) (mk : Makers s c ks number)
     (counts : ∀ c, s.array "inductiveConstructorCount" c ≤ (M : Int)) (size : F * (M + 1) + M ≤ 65535) (kf : k ≤ F)
-    (site : ∀ Hs (i : Nat) d, Expanded T s Ps.length types l0 Hs0 Hs k i d → i < number → ∃ ns t,
-      CellSite T ok s Ps.length l0 Hs (s.array "constructorList" (ks + i)) ls us ns t)
-    (f1 : f "owner" = c) (f2 : f "family" = k) (f3 : f "index" = 0) :
-    Wp program n ownFieldsLoop f x0 fun r g x => r = .next ∧ (∀ y, y ≠ "index" → g y = f y) ∧ ∃ Hs d, FieldsState T s base Ps types l0 Hs0 k number Hs d (2 ^ 39) x ∧
-      Hs[k]? = some (c, applied (.const c ls) us) := by
+    (site : ∀ Hs (i : Nat) d, Expanded T s Ps.length types l0 Hs0 Hs k i d → i < number → Hs.length ≤ F → ∃ ns t,
+      CellSite T ok s Ps.length l0 F Hs (s.array "constructorList" (ks + i)) ls us ns t)
+    (f1 : f "owner" = c) (f2 : f "family" = k) (f3 : f "index" = 0) (f0 : f "" = 0) :
+    Wp program n ownFieldsLoop f x0 fun r g x => r = .next ∧ (∀ y, y ≠ "index" → g y = f y) ∧ ((∃ Hs d, FieldsState T s base Ps types l0 Hs0 k number Hs d (2 ^ 39) x ∧
+      Hs[k]? = some (c, applied (.const c ls) us)) ∨ Crowded F x) := by
   simp only [ownFieldsLoop, fieldsGroupLoop, firstPart, dropParts, f_check_inductive]
-  refine wp_loop (fun g x => (∀ y, y ≠ "index" → g y = f y) ∧ ∃ i : Nat, g "index" = i ∧ i ≤ number ∧ ∃ Hs d, FieldsState T s base Ps types l0 Hs0 k i Hs d (2 ^ 39) x ∧
-      Hs[k]? = some (c, applied (.const c ls) us)) ⟨fun _ _ => rfl, 0, by simpa using f3, by omega, Hs1, d1, st, hk⟩ ?_
-  rintro m g x _ ⟨keep, i, gi, le, Hs, d, st, hk⟩
+  refine wp_loop_or (fun g x => (∀ y, y ≠ "index" → g y = f y) ∧ ((∃ i : Nat, g "index" = i ∧ i ≤ number ∧ ∃ Hs d, FieldsState T s base Ps types l0 Hs0 k i Hs d (2 ^ 39) x ∧
+      Hs[k]? = some (c, applied (.const c ls) us)) ∨ Crowded F x))
+    (fun g x => (∀ y, y ≠ "index" → g y = f y) ∧ Crowded F x) ⟨fun _ _ => rfl, .inl ⟨0, by simpa using f3, by omega, Hs1, d1, st, hk⟩⟩ ?_ ?_
+  · rintro m g x ⟨keep, cr⟩ r g' u e
+    refine ⟨(exec_quiet (ys := []) m _ (by decide) e).1, fun y q => ?_, .inr (wp_crowded [] cr (by decide +kernel) (by decide) (by rw [keep _ (by decide)]; exact f0) _ _ _ e).2.2⟩
+    rw [(exec_quiet (ys := [y]) m _ (by simp [Stmt.quiet, Ne.symm q]) e).2 y (by simp)]
+    exact keep y q
+  rintro m g x _ ⟨keep, ⟨i, gi, le, Hs, d, st, hk⟩ | cr⟩
+  rotate_left
+  · exact .inl ⟨keep, cr⟩
+  have hc := st.heads.count
+  have hw := st.heads.few
+  by_cases big : F < Hs.length
+  · exact .inl ⟨keep, by rw [hc]; omega, by rw [hc]; omega⟩
+  refine .inr ?_
   have g1 : g "owner" = c := by rw [keep _ (by decide)]; exact f1
   have g2 : g "family" = k := by rw [keep _ (by decide)]; exact f2
   have bx := st.beyond
@@ -194,10 +206,10 @@ theorem own_fields_loop (K : Limits R ok) (P : Comparing R) {n s base Ps l0 Hs0 
   intros
   refine ⟨fun e => ?_, fun lt => ?_⟩
   · obtain rfl : i = number := by omega
-    exact ⟨by simpa using keep, Hs, ⟨d, st⟩, hk⟩
+    exact ⟨by simpa using keep, .inl ⟨Hs, ⟨d, st⟩, hk⟩⟩
   rw [wrap_small (n := ks + i) (by omega) (by omega), wrap_small (n := (i : Int) + 1) (by omega) (by omega)]
   intros
-  obtain ⟨ns, t, si⟩ := site Hs i d st.history lt
+  obtain ⟨ns, t, si⟩ := site Hs i d st.history lt (by omega)
   have dn : d ≤ 65535 := by
     have a := st.history.steps counts
     have b := Nat.mul_le_mul_right (M + 1) kf
@@ -206,15 +218,16 @@ theorem own_fields_loop (K : Limits R ok) (P : Comparing R) {n s base Ps l0 Hs0 
   have cx := st.paid
   have sm := bx.same
   have wc := wealthy_cost x
-  refine check_fields (T := T) K P hs hf he ⟨.refl ox.went.inv, ox.context, ox.top⟩ st.defines st.heads hk (by rw [old _ (by decide) (by decide) (by decide)]; exact pc) fu few
+  refine check_fields (T := T) (F := F) K P hs hf he ⟨.refl ox.went.inv, ox.context, ox.top⟩ st.defines st.heads hk (by rw [old _ (by decide) (by decide) (by decide)]; exact pc) fu few
     (si.entry.grow bx.grow (bx.arrays _ (by decide) (by decide)) (bx.arrays _ (by decide) (by decide))) (by rw [bx.scalars _ (by decide) (by decide)]; exact pb)
     (by rw [bx.scalars _ (by decide) (by decide)]; exact bx.grow.level _ _ dl) (by omega) si.ready
-    (fun a m0 q1 q2 Fs D b Hs' Is m a1 a2 => sm.sound (si.field a m0 q1 q2 Fs D b Hs' Is m (sm.fielded a1) (sm.current ▸ a2)))
-    (fun a m0 q1 q2 Fs m Hs' a1 => sm.sound (si.result a m0 q1 q2 Fs m Hs' (sm.fielded a1))) fun v a m0 Fs m Hs' G re lk sp cn hv => ?_
+    (fun a m0 q1 q2 Fs D b Hs' Is m a1 a3 a2 => sm.sound (si.field a m0 q1 q2 Fs D b Hs' Is m (sm.fielded a1) a3 (sm.current ▸ a2)))
+    (fun a m0 q1 q2 Fs m Hs' a1 a3 => sm.sound (si.result a m0 q1 q2 Fs m Hs' (sm.fielded a1) a3))
+    (fun _ v cr => ⟨fun y q => by rw [set_other _ q]; exact keep y q, .inr cr⟩) fun v a m0 Fs m Hs' G re lk sp cn hv => ?_
   have vc := re.cost
   obtain ⟨E, rfl⟩ := cn.fields.extends
-  refine ⟨fun y q => by rw [set_other _ q]; exact keep y q, i + 1, by omega, by omega, Hs ++ E ++ G, ⟨d + 1, ⟨_, re.again⟩,
-    (re.defines st.defines.wealthy).went (rich_went (base := base) re.inv), bx.trans re.beyond, by omega, hv, ?_⟩, ?_⟩
+  refine ⟨fun y q => by rw [set_other _ q]; exact keep y q, .inl ⟨i + 1, by omega, by omega, Hs ++ E ++ G, ⟨d + 1, ⟨_, re.again⟩,
+    (re.defines st.defines.wealthy).went (rich_went (base := base) re.inv), bx.trans re.beyond, by omega, hv, ?_⟩, ?_⟩⟩
   · have := st.history.constructor hk (by rw [mk.total]; omega) (by rw [mk.start]; exact si.entry) lk sp (by rw [mk.start]; exact sm.constructed cn)
     exact this
   · obtain ⟨lh, eh⟩ := List.getElem?_eq_some_iff.1 hk
@@ -230,22 +243,24 @@ theorem fields_group_loop (K : Limits R ok) (P : Comparing R) {n s base z Ps l0 
     (o : Opened R base z 0 Ps s) (df : Defines R s) (hh : Heads s Hs0) (pb : s.scalar "parameterBase" = base) (pn : s.scalar "parameterCount" = Ps.length)
     (few : Ps.length ≤ 65535) (dl : Den s (s.scalar "familyLevel") l0) (room : cost s + 2 ^ 56 ≤ 2 ^ 61)
     (counts : ∀ c, s.array "inductiveConstructorCount" c ≤ (M : Int)) (size : F * (M + 1) + M ≤ 65535)
-    (rows : ∀ Hs k d, Expanded T s Ps.length types l0 Hs0 Hs k 0 d → ∀ h, Hs[k]? = some h → ∃ ls us ks number count ns t,
-      RowSite T ok s Ps.length h ls us ks number count ns t ∧ ∀ Hs (i : Nat) d, Expanded T s Ps.length types l0 Hs0 Hs k i d → i < number → ∃ ns t,
-        CellSite T ok s Ps.length l0 Hs (s.array "constructorList" (ks + i)) ls us ns t)
+    (rows : ∀ Hs k d, Expanded T s Ps.length types l0 Hs0 Hs k 0 d → Hs.length ≤ F → ∀ h, Hs[k]? = some h → ∃ ls us ks number count ns t,
+      RowSite T ok s Ps.length h ls us ks number count ns t ∧ ∀ Hs (i : Nat) d, Expanded T s Ps.length types l0 Hs0 Hs k i d → i < number → Hs.length ≤ F → ∃ ns t,
+        CellSite T ok s Ps.length l0 F Hs (s.array "constructorList" (ks + i)) ls us ns t)
     (f1 : f "types" = types) (f2 : f "family" = 0) (f3 : f "" = 0) :
     Wp program n fieldsGroupLoop f s fun r g x => r = .next ∧ (∀ y, y ≠ "index" → y ≠ "owner" → y ≠ "family" → g y = f y) ∧
       ((∃ Hs d, FieldsState T s base Ps types l0 Hs0 Hs.length 0 Hs d 0 x ∧ Hs.length ≤ F ∧ d ≤ 65535) ∨ Crowded F x) := by
   simp only [fieldsGroupLoop, firstPart, dropParts, f_check_inductive]
-  refine wp_loop_or (fun g x => (∀ y, y ≠ "index" → y ≠ "owner" → y ≠ "family" → g y = f y) ∧ ∃ k : Nat, g "family" = k ∧ ∃ Hs d, k ≤ Hs.length ∧
-      FieldsState T s base Ps types l0 Hs0 k 0 Hs d 0 x)
+  refine wp_loop_or (fun g x => (∀ y, y ≠ "index" → y ≠ "owner" → y ≠ "family" → g y = f y) ∧ ((∃ k : Nat, g "family" = k ∧ ∃ Hs d, k ≤ Hs.length ∧
+      FieldsState T s base Ps types l0 Hs0 k 0 Hs d 0 x) ∨ Crowded F x))
     (fun g x => (∀ y, y ≠ "index" → y ≠ "owner" → y ≠ "family" → g y = f y) ∧ Crowded F x)
-    ⟨fun _ _ _ _ => rfl, 0, by simpa using f2, Hs0, 0, by omega, ⟨z, o⟩, df, .refl s, by simp, hh, .start⟩ ?_ ?_
+    ⟨fun _ _ _ _ => rfl, .inl ⟨0, by simpa using f2, Hs0, 0, by omega, ⟨z, o⟩, df, .refl s, by simp, hh, .start⟩⟩ ?_ ?_
   · rintro m g x ⟨keep, cr⟩ r g' u e
     refine ⟨(exec_quiet (ys := []) m _ (by decide) e).1, fun y q1 q2 q3 => ?_, .inr (wp_crowded [] cr (by decide +kernel) (by decide) (by rw [keep _ (by decide) (by decide) (by decide)]; exact f3) _ _ _ e).2.2⟩
     rw [(exec_quiet (ys := [y]) m _ (by simp [Stmt.quiet, Ne.symm q1, Ne.symm q2, Ne.symm q3]) e).2 y (by simp)]
     exact keep y q1 q2 q3
-  rintro m g x _ ⟨keep, k, gi, Hs, d, le, st⟩
+  rintro m g x _ ⟨keep, ⟨k, gi, Hs, d, le, st⟩ | cr⟩
+  rotate_left
+  · exact .inl ⟨keep, cr⟩
   have g1 : g "types" = types := by rw [keep _ (by decide) (by decide) (by decide)]; exact f1
   have bx := st.beyond
   have hc := st.heads.count
@@ -262,7 +277,7 @@ theorem fields_group_loop (K : Limits R ok) (P : Comparing R) {n s base z Ps l0 
   · obtain rfl : k = Hs.length := by omega
     exact ⟨by simpa using keep, .inl ⟨Hs, d, st, by omega, dn⟩⟩
   have lt : k < Hs.length := by omega
-  obtain ⟨ls, us, ks, number, count, ns, t, row, cells⟩ := rows Hs k d st.history Hs[k] (List.getElem?_eq_getElem lt)
+  obtain ⟨ls, us, ks, number, count, ns, t, row, cells⟩ := rows Hs k d st.history (by omega) Hs[k] (List.getElem?_eq_getElem lt)
   have hk : Hs[k]? = some (Hs[k].1, applied (.const Hs[k].1 ls) us) := by rw [List.getElem?_eq_getElem lt, ← row.head]
   have rt := row.typed
   rw [row.head] at rt
@@ -287,17 +302,21 @@ theorem fields_group_loop (K : Limits R ok) (P : Comparing R) {n s base z Ps l0 
     ⟨by rw [oy.went.scalars _ (by decide)]; simpa [wealthy] using hc, hw,
       fun i q => by rw [oy.went.arrays _ (by decide)]; exact st.heads.name i q, fun i q => by
         rw [oy.went.arrays _ (by decide)]; exact ((wealthy_up x).trans oy.went.grow).holds (st.heads.head i q), st.heads.closed⟩, st.history⟩
-  have loop := fun (f : Frame) f1 f2 f3 => own_fields_loop (n := m) (f := f) (T := T) K P hs hf he st' pb few dl room hk row.parameters row.few row.makers counts size (show k ≤ F by omega) cells f1 f2 f3
+  have loop := fun (f : Frame) f1 f2 f3 f0 => own_fields_loop (n := m) (f := f) (T := T) K P hs hf he st' pb few dl room hk row.parameters row.few row.makers counts size (show k ≤ F by omega) cells f1 f2 f3 f0
   simp only [ownFieldsLoop, fieldsGroupLoop, firstPart, dropParts, f_check_inductive] at loop
-  refine (loop _ (by simp) (by simpa using gi) (by simp)).mono fun r g' v ⟨er, keep', Hs', d', sv, hk'⟩ => ?_
+  refine (loop _ (by simp) (by simpa using gi) (by simp) (by simp [keep _ (show "" ≠ "index" by decide) (by decide) (by decide), f3])).mono fun r g' v ⟨er, keep', alt⟩ => ?_
   subst er
   have g3 : g' "family" = k := by rw [keep' _ (by decide)]; simpa using gi
   simp only [g3]
   rw [wrap_small (by omega) (by omega)]
+  have kept : ∀ y, y ≠ "index" → y ≠ "owner" → y ≠ "family" → set g' "family" ((k : Int) + 1) y = f y := fun y q1 q2 q3 => by
+    rw [set_other _ q3, keep' _ q1]
+    simp [q1, q2]
+    exact keep y q1 q2 q3
+  rcases alt with ⟨Hs', d', sv, hk'⟩ | cr
+  rotate_left
+  · exact ⟨kept, .inr cr⟩
   have pv := sv.paid
-  refine ⟨fun y q1 q2 q3 => ?_, k + 1, by omega, Hs', (List.getElem?_eq_some_iff.1 hk').1, d' + 1, sv.opened, sv.defines, sv.beyond, by omega, sv.heads,
-    sv.history.next hk' row.makers.total ne⟩
-  rw [set_other _ q3, keep' _ q1]
-  simp [q1, q2]
-  exact keep y q1 q2 q3
+  exact ⟨kept, .inl ⟨k + 1, by omega, Hs', (List.getElem?_eq_some_iff.1 hk').1, d' + 1, sv.opened, sv.defines, sv.beyond, by omega, sv.heads,
+    sv.history.next hk' row.makers.total ne⟩⟩
 end Lanoda.Shell

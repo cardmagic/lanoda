@@ -17,12 +17,13 @@ structure Grouped (s : State) (c : Nat) (us : List Nat) (start : Int) (types pco
   families : ∀ j : Nat, j < types → s.array "constructorList" (start + j) = name j ∧ ∃ t, Holds s (s.array "constantType" (name j)) t ∧ Closes t ∧
     Sees (fun _ => none) 0 t (type j)
 
-/-- `check_declaration` for a group: each result of `check_inductive` is a result of the whole call. -/
-theorem group_declaration {F : Prop} {n c} {start : Int} {types : Nat} {number : Nat → Nat} (en : s.array "declName" (s.scalar "currentDeclaration") = c)
+/-- `check_declaration` for a group: the final state is the state after `pin_inductive`. -/
+theorem group_declaration_at {P : State → Prop} {n c} {start : Int} {types : Nat} {number : Nat → Nat} (en : s.array "declName" (s.scalar "currentDeclaration") = c)
     (ek : s.array "declarationKind" (s.scalar "currentDeclaration") = 6) (nm : Names s (s.array "constantLevels" c) us)
     (fresh : ∀ m : Nat, s.array "activeLevel" m ≠ s.scalar "currentDeclaration") (l : ∀ u, Begun us s u → GroupListed u start types number)
-    (h : ∀ u, Begun us s u → ∀ m r, r = s.array "declarationRecursors" (s.scalar "currentDeclaration") → Runs program m "check_inductive" [start, types, r] u fun _ _ => F) :
-    Runs program n "check_declaration" [] s fun _ _ => F := by
+    (h : ∀ u, Begun us s u → ∀ m r, r = s.array "declarationRecursors" (s.scalar "currentDeclaration") → Runs program m "check_inductive" [start, types, r] u fun _ x =>
+      ∀ m', Runs program m' "pin_inductive" [x.array "constructorList" start] x fun _ y => P y) :
+    Runs program n "check_declaration" [] s fun _ u => P u := by
   cases n with
   | zero => exact runs_zero
   | succ n =>
@@ -32,7 +33,15 @@ theorem group_declaration {F : Prop} {n c} {start : Int} {types : Nat} {number :
     refine activate_levels_spec (us := us) (nm.moved rfl rfl (by simp)) (by simpa using fresh) fun u ar sc mk nd => ?_
     have begun : Begun us s u := ⟨ar, fun x q => by
       simp at q; rw [sc]; simp [q], by simp [sc], by simp [sc], by simp [sc], by simpa using mk, nd⟩
-    exact (check_group_step (Q := fun _ _ => F) (l u begun) fun m _ _ => (h u begun m _ (by rw [begun.arrays _ (by decide), begun.scalars _ (by decide)])).mono fun _ _ f => runs_any fun _ _ => f).mono fun _ _ f _ => f
+    exact (check_group_step (Q := fun _ y => P y) (l u begun) fun m _ _ => (h u begun m _ (by rw [begun.arrays _ (by decide), begun.scalars _ (by decide)])).mono fun _ _ f => f m).mono fun _ _ f _ => f
+
+/-- `check_declaration` for a group: each result of `check_inductive` is a result of the whole call. -/
+theorem group_declaration {F : Prop} {n c} {start : Int} {types : Nat} {number : Nat → Nat} (en : s.array "declName" (s.scalar "currentDeclaration") = c)
+    (ek : s.array "declarationKind" (s.scalar "currentDeclaration") = 6) (nm : Names s (s.array "constantLevels" c) us)
+    (fresh : ∀ m : Nat, s.array "activeLevel" m ≠ s.scalar "currentDeclaration") (l : ∀ u, Begun us s u → GroupListed u start types number)
+    (h : ∀ u, Begun us s u → ∀ m r, r = s.array "declarationRecursors" (s.scalar "currentDeclaration") → Runs program m "check_inductive" [start, types, r] u fun _ _ => F) :
+    Runs program n "check_declaration" [] s fun _ _ => F :=
+  group_declaration_at (P := fun _ => F) en ek nm fresh l fun u e m r er => (h u e m r er).mono fun _ _ f _ => runs_any fun _ _ => f
 
 /-- When the kernel accepts a group after a definitional file, the type of each family is a type in the theory without the group. -/
 theorem families_typed (df : Definitional W) (inj : Injective W us) (uniq : Unique W us) (cons : Conservative W us) (fire : Firing W us) {c start types pcount number name type}

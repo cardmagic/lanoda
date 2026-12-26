@@ -1,6 +1,6 @@
 import Lanoda.Shell.Gate
-/-! The first conditions of `check_recursors`: the universe of the motives, the types of the families, and the fields of the constructors. The group comes after a
-file without families. -/
+/-! The first conditions of `check_recursors`: the universe of the motives, the types of the families, and the fields of the constructors. Each earlier family
+has no parameters. -/
 namespace Lanoda.Shell
 open Kernel Lanoda.Full Lanoda.Full.Form
 variable {W : World} {us vs : List Nat} {s u : State}
@@ -202,7 +202,7 @@ theorem group_ready {V : World} {vs : List Nat}
   have lw := dv.founded.lawful vs
   obtain ⟨gx, ax, dx, pl, o, fams⟩ := group_facts dv inj uniq cons fv g b nd cst tv lone current e sub pr rd
   have cells := group_cells dv inj uniq cons fv g b nd cst tv lone current e sub pr rd
-  have eh := gc.fields.history.none o.lone
+  have eh := gc.fields.history.none o.lone o.own
   subst eh
   have bq := gc.beyond
   have br : Beyond [] [] q r := (beyond_rich q).trans ov.went.beyond
@@ -250,7 +250,7 @@ theorem group_ready {V : World} {vs : List Nat}
       exact this.mono le
   · have lz : Lone z2 := fun d k => by
       rw [aq w _ (by decide) (by decide)] at k
-      rw [aq w _ (by decide) (by decide), dz w]
+      rw [aq w _ (by decide) (by decide), dz w, aq w _ (by decide) (by decide)]
       exact lone d k
     have kz : Stocked z2 := stocked.same fun a m => aq w a (by revert a; decide) (by revert a; decide)
     have hz : Heads z2 (headsOf (p.array "groupNames") (us.map .param) Ps types) := (gc.heads.since sr).since w

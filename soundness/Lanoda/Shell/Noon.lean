@@ -312,5 +312,5 @@ theorem noon_accepted (reg : ∀ V, Assembled V → Regularity V) {n} : Runs pro
       by_cases e : c = 5
       · subst e; decide
       · simp [noon, e])
-    (by decide) (by decide) noon_makers noon_recursors noon_kept noon_rules).mono fun _ _ h => h.2.2
+    (by decide) (by decide) noon_makers noon_recursors noon_kept noon_rules).mono fun _ _ h => h.2.2.imp fun _ q => q.1
 end Lanoda.Shell
