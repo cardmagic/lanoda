@@ -2,8 +2,9 @@
 import { emit, emit_index, encode_signed, encode_text, encode_unsigned, prepare_bytes, refuse } from "./output.lsh"
 import { declare_array, declare_constant, declare_scalar, emit_function, known_global, lay_out_memories, read_storage } from "./unit.lsh"
 import { compile_function } from "./body.lsh"
+import { compile_rule } from "./rule.lsh"
 import { emit_state } from "./command.lsh"
-declare -gA functionIndex functionSize globalValue arrayMemory arrayOffset localIndex
+declare -gA functionIndex functionSize functionRule globalValue arrayMemory arrayOffset localIndex
 declare -ga sourceText functionNames functionFirst functionLast functionParameters functionPath globalNames memoryPages memoryShared
 declare -gi sourceLine=0 sharedMemories=0 localCount=0
 var code: string = ""
@@ -69,6 +70,9 @@ function read_declaration(text: string): boolean {
 function read_module(path: string, use: string): boolean {
   local line: string = ""
   local inside: string = ""
+  local pending: string = ""
+  local parameters: string = ""
+  local clauses: number = 0
   sourcePath="$path"
   sourceLine=0
   [[ -f "$path" && -r "$path" ]] || refuse "cannot read the module"
@@ -84,7 +88,26 @@ function read_module(path: string, use: string): boolean {
       inside=""
       continue
     fi
+    if [[ -n "$pending" ]]; then
+      if [[ "$line" =~ ^\ \ ensures\ [^[:space:]{}][^{}]*$ && "$line" != *requires* ]]; then
+        (( clauses += 1 ))
+        continue
+      fi
+      [[ "$line" == "{" ]] && (( clauses > 0 )) || refuse "a rule has only ensures clauses before its body"
+      inside="$pending"
+      pending=""
+      [[ "$use" == globals ]] && continue
+      declare_function "$inside" "$parameters" "$(( sourceLine + 1 ))"
+      functionRule["$inside"]=1
+      continue
+    fi
     [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]] && continue
+    if [[ "$line" =~ ^(export\ )?function\ ([A-Za-z_][A-Za-z0-9_]*)\((.*)\):\ boolean$ ]]; then
+      pending="${BASH_REMATCH[2]}"
+      parameters="${BASH_REMATCH[3]}"
+      (( clauses = 0 ))
+      continue
+    fi
     if [[ "$line" =~ ^(export\ )?function\ ([A-Za-z_][A-Za-z0-9_]*)\((.*)\):\ boolean\ \{$ ]]; then
       inside="${BASH_REMATCH[2]}"
       [[ "$use" == globals ]] || declare_function "$inside" "${BASH_REMATCH[3]}" "$(( sourceLine + 1 ))"
@@ -92,7 +115,7 @@ function read_module(path: string, use: string): boolean {
     fi
     [[ "$use" == functions ]] || read_declaration "$line"
   done
-  [[ -z "$inside" ]] || refuse "function $inside without end"
+  [[ -z "$inside$pending" ]] || refuse "function $inside$pending without end"
   return 0
 }
 
@@ -210,7 +233,11 @@ function emit_code(): boolean {
       moduleName="${moduleName%.lsh}"
       mapfile -t sourceText < "$sourcePath"
     fi
-    compile_function "$index"
+    if [[ -n "${functionRule[${functionNames[index]}]:-}" ]]; then
+      compile_rule "$index"
+    else
+      compile_function "$index"
+    fi
     bodies+="$code"
   done
   code='\x00'

@@ -169,6 +169,7 @@ function account(): boolean {
     elif (( kind == constantQuotient )); then
       (( quotients += 1 ))
     else
+      permitted_axiom "$((nameKnown[declName[index]]))" || reject "disallowed axiom"
       (( axioms += 1 ))
       put_name "$((declName[index]))"
       echo ": permitted axiom assumption"
@@ -176,7 +177,7 @@ function account(): boolean {
   done
   echo "Checked $passed of $declarationCount declarations"
   echo "Checked $theorems theorems, $definitions definitions, $opaques opaque values, $groups inductive groups, $quotients quotient constants, $axioms axiom assumptions"
-  (( passed == declarationCount )) || return 1
+  full_account "$passed" "$declarationCount" || return 1
   return 0
 }
 

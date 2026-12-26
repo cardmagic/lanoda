@@ -168,21 +168,22 @@ function check_end(): boolean {
   return 0
 }
 
-export function compile_function(index: number): boolean {
+export function start_function(index: number): boolean {
   local name: string = ""
+  local -a parameters
   sourceFunction="${functionNames[index]}"
   localIndex=()
+  code=""
   (( localCount = 0, blockDepth = 0, loopDepth = 0 ))
-  local -a parameters
   read -ra parameters <<< "${functionParameters[index]}"
   for name in "${parameters[@]}"; do
     localIndex["$name"]="$localCount"
     (( localCount += 1 ))
   done
-  read_commands "$(( functionFirst[index] ))" "$(( functionLast[index] ))"
-  code=""
-  compile_block
-  check_end
+  return 0
+}
+
+export function finish_function(): boolean {
   emit '\x41\x01\x0b'
   local body: string = "$code"
   code=""
@@ -191,5 +192,15 @@ export function compile_function(index: number): boolean {
   encode_unsigned "$(( ${#code} / 4 ))"
   code="$encoded$code"
   sourceFunction=""
+  return 0
+}
+
+export function compile_function(index: number): boolean {
+  start_function "$index"
+  read_commands "$(( functionFirst[index] ))" "$(( functionLast[index] ))"
+  code=""
+  compile_block
+  check_end
+  finish_function
   return 0
 }

@@ -14,7 +14,7 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-MODULES = ("arena", "natural", "check", "inductive", "primitive", "certificate", "load", "verify", "machine", "digest")
+MODULES = ("rules", "arena", "natural", "check", "inductive", "primitive", "certificate", "load", "verify", "machine", "digest")
 BINARY = ("+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "==", "!=", "<", "<=", ">", ">=", "&&", "||")
 EDGES = (0, 1, 2, 3, 7, 30, 31, 62, 63, 255, 65535, 4294967295, 1073741823, 6364136223846793005, 9223372036854775807)
 
@@ -61,6 +61,10 @@ REFUSED = {
 }
 
 
+def rule(body, contract="  ensures result || !result\n"):
+    return f"function sample(first: number): boolean\n{contract}{{\n{body}}}\n"
+
+
 TOP_LEVEL = {
     "constant with the name of a variable": "const fuel: number = 1\n",
     "constant with the name of an array": "const nodeBound: number = 1\n",
@@ -75,6 +79,44 @@ TOP_LEVEL = {
     "copied array larger than half a memory": "declare -ga largeCopy\n",
     "wide constant": "const wideConstant: number = 9223372036854775808\n",
 }
+RULES = {
+    "rule with a condition for its callers": (rule("  if (first < 1) {\n    return 0\n  }\n  return 1\n", "  requires first > 0\n  ensures result == (first < 1)\n"), "only ensures clauses"),
+    "rule without a contract": (rule("  return 0\n", ""), "only ensures clauses"),
+    "contract without a body": ("function sample(first: number): boolean\n  ensures result\nconst last: number = 1\n", "only ensures clauses"),
+    "contract at the end": ("function sample(first: number): boolean\n  ensures result\n", "without end"),
+    "contract before a brace on the same line": ("function sample(first: number): boolean\n  ensures result {\n  return 0\n}\n", "only ensures clauses"),
+    "rule that reads a variable": (rule("  if (first < fuel) {\n    return 0\n  }\n  return 1\n"), "cannot use fuel"),
+    "rule that reads a constant": (rule("  if (first < zeroLevel) {\n    return 0\n  }\n  return 1\n"), "cannot use zeroLevel"),
+    "rule that reads an array": (rule("  if (work[first] < 1) {\n    return 0\n  }\n  return 1\n"), "cannot use work"),
+    "rule with a shell test": (rule("  if (( first < 1 )); then\n    return 0\n  fi\n  return 1\n"), "cannot contain"),
+    "rule with an effect": (rule("  (( fuel = 1 ))\n  return 0\n"), "cannot contain"),
+    "rule with a call": (rule("  spend\n  return 0\n"), "cannot contain"),
+    "rule with a bit operator": (rule("  if ((first & 1) == 1) {\n    return 0\n  }\n  return 1\n"), "cannot use &"),
+    "rule with a division": (rule("  if (first / 2 == 1) {\n    return 0\n  }\n  return 1\n"), "cannot use /"),
+    "rule with an unknown factor": (rule("  if (first * first == 1) {\n    return 0\n  }\n  return 1\n"), "only by a positive literal"),
+    "rule with a number as its condition": (rule("  if (first) {\n    return 0\n  }\n  return 1\n"), "must be a comparison"),
+    "rule with another status": (rule("  return 2\n"), "cannot contain return 2"),
+    "rule without a last return": (rule("  if (first < 1) {\n    return 0\n  }\n"), "must end with return"),
+    "rule with text after the return": (rule("  return 0\n  return 1\n"), "cannot contain"),
+    "rule with an open block": (rule("  if (first < 1) {\n    return 0\n  return 1\n"), "must have one return"),
+    "rule with an empty block": (rule("  if (first < 1) {\n  }\n  return 1\n"), "must have one return"),
+    "rule block that does not return": (rule("  if (first < 1) {\n    const next: number = first\n  }\n  return 1\n"), "cannot contain const"),
+    "rule with a repeated constant": (rule("  const first: number = 1\n  return 0\n"), "repeated constant first"),
+    "typed condition outside a rule": ("function sample(first: number): boolean {\n  if (first < 1) {\n    return 0\n  }\n  return 1\n}\n", "command (first < 1) {"),
+    "rule with a negation": (rule("  if (-first < 0) {\n    return 0\n  }\n  return 1\n"), "cannot negate"),
+    "rule that reads a variable with the name end": ("declare -gi end=5\n" + rule("  if (first < end) {\n    return 0\n  }\n  return 1\n"), "cannot use end"),
+    "rule with the opposite of a number": (rule("  if (!first) {\n    return 0\n  }\n  return 1\n"), "mixes a number and a comparison"),
+    "rule with a number after an operator": (rule("  if (first < 1 && first) {\n    return 0\n  }\n  return 1\n"), "mixes a number and a comparison"),
+    "rule with a number before an operator": (rule("  if (first || first < 1) {\n    return 0\n  }\n  return 1\n"), "mixes a number and a comparison"),
+    "rule with a sum of a comparison": (rule("  if ((first < 1) + 1 == 2) {\n    return 0\n  }\n  return 1\n"), "mixes a number and a comparison"),
+    "rule with two comparisons in a row": (rule("  if (first < 2 < 3) {\n    return 0\n  }\n  return 1\n"), "mixes a number and a comparison"),
+    "rule constant with a comparison": (rule("  const next: number = first < 1\n  return 0\n"), "constant must be a number"),
+    "empty contract": (rule("  return 0\n", "  ensures \n"), "only ensures clauses"),
+    "contract with a brace": (rule("  return 0\n", "  ensures result { }\n"), "only ensures clauses"),
+    "contract with a condition in parentheses": (rule("  return 0\n", "  ensures result requires(first > 0)\n"), "only ensures clauses"),
+    "contract with a condition after a tab": (rule("  return 0\n", "  ensures result\trequires first > 0\n"), "only ensures clauses"),
+    "contract with a condition on the same line": (rule("  return 0\n", "  ensures result requires first > 0\n"), "only ensures clauses"),
+}
 STORAGE = {
     "repeated storage row": "nodeBound u8 29\n",
     "unknown storage option": "work i64 24 share\n",
@@ -86,7 +128,7 @@ STORAGE = {
 LARGE_ROWS = {"largeArray": "largeArray u8 41 frozen\n", "largeCopy": "largeCopy u32 30 copied\n"}
 
 
-def write_kernel(folder, body, sample=""):
+def write_kernel(folder, body, sample="", last=""):
     for name in MODULES:
         text = (ROOT / "kernel" / f"{name}.lsh").read_text()
         if name == "verify":
@@ -94,6 +136,8 @@ def write_kernel(folder, body, sample=""):
         if name == "arena":
             first, rest = text.split("\n", 1)
             text = f"{first}\n{sample}{rest}"
+        if name == "digest":
+            text += last
         (folder / f"{name}.lsh").write_text(text)
     (folder / "storage.txt").write_text((ROOT / "kernel/storage.txt").read_text())
 
@@ -125,14 +169,54 @@ def expression(source, depth):
     return f"({left}) {operator} ({right})"
 
 
+def rule_number(source, depth):
+    if depth == 0 or source.random() < 0.3:
+        return source.choice(["first", "second", "third", "middle", str(source.choice([0, 1, 48, 65535, 1114111, 4294967298]))])
+    if source.random() < 0.2:
+        return f"({rule_number(source, depth - 1)}) * {source.choice([1, 2, 1024])}"
+    return f"{rule_number(source, depth - 1)} {source.choice('+-')} ({rule_number(source, depth - 1)})"
+
+
+def rule_test(source, depth):
+    shape = source.random()
+    if depth == 0 or shape < 0.3:
+        return f"{rule_number(source, 2)} {source.choice(['==', '!=', '<', '<=', '>', '>='])} {rule_number(source, 2)}"
+    if shape < 0.45:
+        return f"!({rule_test(source, depth - 1)})"
+    operator = source.choice(["&&", "||"])
+    return f"({rule_test(source, depth - 1)}) {operator} {rule_test(source, depth - 1)}"
+
+
+def random_rule(source, number):
+    verdict = source.choice([0, 1])
+    return f"""function rule{number}(first: number, second: number, third: number): boolean
+  ensures result || !result
+{{
+  const middle: number = first - second
+  if ({rule_test(source, 2)}) {{
+    return {verdict}
+  }}
+  if ({rule_test(source, 2)}) {{
+    return {1 - verdict}
+  }}
+  return {verdict}
+}}
+"""
+
+
 def arithmetic(source, count):
-    lines = ["function main(): boolean {", "  local first: number = 0", "  local second: number = 0", "  local third: number = 0", "  local value: number = 0"]
+    rules = [random_rule(source, number) for number in range(20)]
+    lines = [*rules, "function main(): boolean {", "  local first: number = 0", "  local second: number = 0", "  local third: number = 0", "  local value: number = 0"]
     for number in range(count):
         first, second, third = (source.choice([source.choice(EDGES), source.getrandbits(63), source.getrandbits(20)]) * source.choice([1, -1]) for _ in range(3))
         lines.append(f"  (( first = {first}, second = {second}, third = {third}, work[0] = third, work[1] = first, work[2] = second, work[3] = {number} ))")
         lines.append(f"  (( value = {expression(source, 3)} ))")
         lines.append(f"  if (( {expression(source, 2)} )); then")
         lines.append("    (( value ^= 5 ))")
+        lines.append("  fi")
+        first, second, third = (source.choice([source.choice([0, 1, 48, 65535]), source.getrandbits(40), -source.getrandbits(40)]) for _ in range(3))
+        lines.append(f"  if rule{number % 20} {first} {second} {third}; then")
+        lines.append("    (( value ^= 9 ))")
         lines.append("  fi")
         lines.append(f'  echo "{number} $value"')
     return "\n".join([*lines, "  return 0", "}", ""])
@@ -168,18 +252,32 @@ WORKER_FAULTS = {
 }
 
 
+RULE_FAULTS = {
+    "sum": ("first + 1 > 0", "9223372036854775807"),
+    "negative sum": ("first + first < 0", "-9223372036854775807"),
+    "difference": ("first - 2 < 0", "-9223372036854775807"),
+    "difference from zero": ("0 - first > 0", "$((-9223372036854775807 - 1))"),
+    "product": ("first * 1024 > 0", "18014398509481984"),
+}
+
+
 def refused_programs():
     for label, text in REFUSED.items():
-        yield label, "function sample(): boolean {\n" + text + "}\n", ""
+        yield label, "function sample(): boolean {\n" + text + "}\n", "", ""
     for label, text in TOP_LEVEL.items():
-        yield label, text, "".join(row for name, row in LARGE_ROWS.items() if name in text)
+        yield label, text, "".join(row for name, row in LARGE_ROWS.items() if name in text), ""
+    for label, (text, message) in RULES.items():
+        yield label, text, "", message
     for label, row in STORAGE.items():
-        yield label, "", row
+        yield label, "", row, ""
 
 
 def faulty_programs():
     for label, (statement, message) in FAULTS.items():
         yield label, f"function main(): boolean {{\n  {statement}\n  return 0\n}}\n", message
+    for label, (test, value) in RULE_FAULTS.items():
+        text = rule(f"  if ({test}) {{\n    return 0\n  }}\n  return 1\n")
+        yield f"rule with a large {label}", f'{text}function main(): boolean {{\n  sample "{value}" || return 0\n  return 0\n}}\n', "a rule exceeds 63 bits"
     for label, (statement, message) in WORKER_FAULTS.items():
         worker = f"function faulty_work(): boolean {{\n  next_job || return 0\n  {statement}\n  return 0\n}}\n\n"
         if statement == "faulty_work":
@@ -189,14 +287,15 @@ def faulty_programs():
 
 
 def check_refused(case):
-    label, sample, row = case
+    label, sample, row, message = case
+    first, last = ("", sample) if label == "contract at the end" else (sample, "")
     with tempfile.TemporaryDirectory() as folder:
         folder = pathlib.Path(folder)
-        write_kernel(folder, "function main(): boolean {\n  return 0\n}\n", sample)
+        write_kernel(folder, "function main(): boolean {\n  return 0\n}\n", first, last)
         with (folder / "storage.txt").open("a") as storage:
             storage.write(row)
         built = compile_kernel(folder, folder / "refused.wasm")
-    return [] if built.returncode == 1 and str(folder) in built.stderr else [f"refused {label}: status {built.returncode}: {built.stderr[:300]}"]
+    return [] if built.returncode == 1 and str(folder) in built.stderr and message in built.stderr else [f"refused {label}: status {built.returncode}: {built.stderr[:300]}"]
 
 
 def check_fault(case):

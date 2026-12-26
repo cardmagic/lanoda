@@ -2,7 +2,7 @@
 import { compile_program } from "./module.lsh"
 
 declare -ga kernelModules
-kernelModules=(arena natural check inductive primitive certificate load verify machine digest)
+kernelModules=(rules arena natural check inductive primitive certificate load verify machine digest)
 
 export function build_kernel(folder: string, output: string): boolean {
   local name: string = ""

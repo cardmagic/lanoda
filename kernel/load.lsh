@@ -12,10 +12,8 @@ function read_number(): boolean {
   while (( cursor < lineLength && lineBytes[cursor] >= 48 && lineBytes[cursor] <= 57 )); do
     (( value = value * 10 + lineBytes[cursor] - 48, cursor += 1 ))
   done
-  (( cursor > start && cursor - start <= 18 )) || reject "expected a bounded number"
-  if (( lineBytes[start] == 48 && cursor - start > 1 )); then
-    reject "number has a leading zero"
-  fi
+  bounded_digits "$((cursor - start))" || reject "expected a bounded number"
+  canonical_digits "$((lineBytes[start]))" "$((cursor - start))" || reject "number has a leading zero"
   (( result = value ))
   return 0
 }
@@ -35,9 +33,7 @@ function read_natural(): boolean {
     fi
   done
   (( cursor > start )) || reject "expected a natural number"
-  if (( lineBytes[start] == 48 && cursor - start > 1 )); then
-    reject "number has a leading zero"
-  fi
+  canonical_digits "$((lineBytes[start]))" "$((cursor - start))" || reject "number has a leading zero"
   (( workSize = size ))
   intern_work
   return 0
@@ -91,6 +87,7 @@ function read_hexadecimal(): boolean {
 function read_escape(): boolean {
   local byte: number = 0
   local high: number = 0
+  local low: number = 0
   (( cursor < lineLength )) || reject "invalid escape"
   (( byte = lineBytes[cursor], cursor += 1 ))
   if (( byte == 34 || byte == 92 || byte == 47 )); then
@@ -108,13 +105,14 @@ function read_escape(): boolean {
   elif (( byte == 117 )); then
     read_hexadecimal
     (( high = result ))
-    if (( high >= 55296 && high < 56320 )); then
+    if high_surrogate "$high"; then
       (( cursor + 1 < lineLength && lineBytes[cursor] == 92 && lineBytes[cursor + 1] == 117 )) || reject "invalid surrogate"
       (( cursor += 2 ))
       read_hexadecimal
-      (( result >= 56320 && result < 57344 )) || reject "invalid surrogate"
-      (( high = 65536 + ((high - 55296) << 10) + result - 56320 ))
-    elif (( high >= 56320 && high < 57344 )); then
+      (( low = result, result = 65536 + ((high - 55296) << 10) + low - 56320 ))
+      joined_surrogates "$high" "$low" "$result" || reject "invalid surrogate"
+      (( high = result ))
+    elif low_surrogate "$high"; then
       reject "invalid surrogate"
     fi
     put_character "$high"
@@ -146,7 +144,7 @@ function check_encoding(start: number, stop: number): boolean {
       (( (textBytes[start] & 192) == 128 )) || reject "invalid text encoding"
       (( value = (value << 6) | (textBytes[start] & 63), start += 1, more -= 1 ))
     done
-    (( value >= least && value <= 1114111 && (value < 55296 || value > 57343) )) || reject "invalid text encoding"
+    unicode_character "$value" "$least" || reject "invalid text encoding"
   done
   return 0
 }
@@ -353,7 +351,7 @@ function intern_name(parent: number, content: number, numeric: number, known: nu
 
 function map_name(): boolean {
   read_number
-  (( result < exportNameCount )) || reject "unknown name index"
+  earlier_entry "$result" "$exportNameCount" || reject "unknown name index"
   (( result = exportName[result] ))
   return 0
 }
@@ -366,14 +364,14 @@ function map_constant_name(): boolean {
 
 function map_level(): boolean {
   read_number
-  (( result < exportLevelCount )) || reject "unknown universe index"
+  earlier_entry "$result" "$exportLevelCount" || reject "unknown universe index"
   (( result = exportLevel[result] ))
   return 0
 }
 
 function map_node(): boolean {
   read_number
-  (( result < exportNodeCount )) || reject "unknown expression index"
+  earlier_entry "$result" "$exportNodeCount" || reject "unknown expression index"
   (( result = exportNode[result] ))
   return 0
 }
@@ -671,17 +669,17 @@ function agree(first: number, second: number): boolean {
 
 function reserved_kind(known: number): boolean {
   (( result = 0 ))
-  if (( known == knownNat || known == knownBool || known == knownString || known == knownList || known == knownChar || known == knownEq || known == knownIff || known == knownNonempty || known == knownNatOrder )); then
+  if names_family "$known"; then
     (( result = constantInductive ))
-  elif (( known == knownNatZero || known == knownNatSuccessor || known == knownBoolTrue || known == knownBoolFalse || known == knownListNil || known == knownListCons || known == knownEqReflexive || known == knownIffIntroduction || known == knownNonemptyIntroduction || known == knownNatOrderReflexive || known == knownNatOrderStep )); then
+  elif names_constructor "$known"; then
     (( result = constantConstructor ))
-  elif (( (known >= knownNatAdd && known <= knownNatPower) || known == knownNatPredecessor )); then
+  elif names_operation "$known"; then
     (( result = constantDefinition ))
-  elif (( known >= knownQuot && known <= knownQuotInduction )); then
+  elif names_quotient "$known"; then
     (( result = constantQuotient ))
-  elif (( known == knownPropositionExtensionality || known == knownChoice || known == knownQuotSound || known == knownSorry )); then
+  elif names_axiom "$known"; then
     (( result = constantAxiom ))
-  elif (( known == knownTarget || (known >= knownZetaTarget && known <= knownPrimitiveTarget) || (known >= knownRemainderBound && known <= knownDivisorStep) )); then
+  elif names_theorem "$known"; then
     (( result = constantTheorem ))
   fi
   return 0
@@ -691,7 +689,7 @@ function store_constant(name: number, kind: number, stage: number, levels: numbe
   (( nodeBound[type] == 0 )) || reject "declaration type has an unbound variable"
   if (( comparing == 1 )); then
     record_comparison "$name"
-    if (( kind == constantAxiom && nameKnown[name] == knownSorry && constantJob[name] == 0 )); then
+    if absent_axiom "$kind" "$((nameKnown[name]))" "$((constantJob[name]))"; then
       (( absentCount += 1 ))
       return 1
     fi
@@ -741,7 +739,7 @@ function expect_self_group(name: number, group: number): boolean {
 }
 
 function report_target(name: number): boolean {
-  (( nameKnown[name] == knownTarget || (nameKnown[name] >= knownZetaTarget && nameKnown[name] <= knownPrimitiveTarget) )) || return 0
+  target_statement "$((nameKnown[name]))" || return 0
   (( targetCount += 1 ))
   if (( comparing == 1 )); then
     put_name "$name"
@@ -792,8 +790,8 @@ function read_height(): boolean {
   else
     expect_text '{"regular":'
     read_number
-    (( result <= 4294967295 )) || reject "definition height is too large"
     (( height = result + 2 ))
+    regular_height "$result" "$height" || reject "definition height is too large"
     expect_text '}'
     (( result = height ))
   fi
