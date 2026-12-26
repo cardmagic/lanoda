@@ -1,0 +1,5 @@
+name = "lanoda-soundness"
+defaultTargets = ["Lanoda"]
+
+[[lean_lib]]
+name = "Lanoda"
